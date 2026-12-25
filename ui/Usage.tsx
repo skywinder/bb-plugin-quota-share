@@ -75,7 +75,7 @@ export function Breakdown({
   const n = all ? rows.length : 8;
   const localTitle = (row: Session) =>
     row.origin === "desktop"
-      ? "Codex Desktop"
+      ? "Codex outside BB"
       : row.origin === "bb-history"
         ? "BB · before install"
         : row.title || row.threadId;

@@ -55,13 +55,13 @@ The plugin rejects measurements with gaps, unassigned activity or conflicting re
 
 A subscription without a budget uses automatic estimates. The [estimator](../estimate.ts) divides weighted use by an estimated number of units per percentage point. For example, it assumes 400 weighted units for an entire Codex Pro week until it has usable local observations. This is a plugin assumption. Speed settings, other clients and concurrent work can change actual consumption. The estimate cannot exceed reported subscription use.
 
-A positive token count alongside a provider reading of zero has no attributable percentage yet. Missing rates, unsupported windows, incomplete counters and stale readings can also make a percentage unavailable. Automatic reviews contribute tokens to the Desktop total. The estimator excludes `codex-auto-review` unless you supply a rate for that model.
+A positive token count alongside a provider reading of zero has no attributable percentage yet. Missing rates, unsupported windows, incomplete counters and stale readings can also make a percentage unavailable. Automatic reviews contribute tokens to the total outside BB. The estimator excludes `codex-auto-review` unless you supply a rate for that model.
 
 In local mode, an unchanged meter keeps the opening observation. The plugin accepts single-model intervals of 15 seconds to 45 minutes with gaps of at most five minutes between polls, a rise of 0.5–10 percentage points and plausible changes in weight. It keeps up to 20 measurements from the last 28 days. With at least two existing rates, a new rate more than three times above or below their median is discarded.
 
 Three or more consistent observations covering at least three percentage points with rates within a factor of two qualify for the median rate. One sample spanning at least 15 minutes and three points supports only a preliminary estimate. The default stop additionally requires complete data and observations covering every model in use. Conflicting evidence reduces confidence for at least 15 minutes. Outside usage can still influence local measurements.
 
-**With Hub**, one device must hold 100% of its member's share for automatic estimates. The plugin can use existing local observations and model weights. It does not learn from changes in a shared meter. Set a common budget for a member with multiple computers. See [connecting Codex Desktop](GUIDE.md#include-codex-desktop-on-a-mac) for combined BB and Desktop totals.
+**With Hub**, one device must hold 100% of its member's share for automatic estimates. The plugin can use existing local observations and model weights. It does not learn from changes in a shared meter. Set a common budget for a member with multiple computers. See [counting Codex outside BB](GUIDE.md#count-codex-outside-bb) for combined totals.
 
 ## Warnings, stopping and forecasts
 

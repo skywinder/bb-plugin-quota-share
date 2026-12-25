@@ -4,7 +4,7 @@ import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } fro
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
-import { Peer, inviteTarget, issuedInvite, quotaPlan } from "./sync.js";
+import { Peer, displayName, inviteTarget, issuedInvite, quotaPlan } from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
 import { distribution } from "./distribution.js";
@@ -93,7 +93,20 @@ const action = z.discriminatedUnion("type", [
       .regex(/^[a-zA-Z0-9_-]{43}$/),
     pools: z.record(poolId, poolId).optional(),
     share: z.array(subscriptionId).max(32).optional(),
+    desktop: z.boolean().optional(),
   }),
+  z.strictObject({
+    type: z.literal("rename"),
+    member: poolId,
+    name: z.union([displayName, z.string().trim().length(0)]),
+  }),
+  z.strictObject({
+    type: z.literal("addPerson"),
+    name: displayName,
+    cap: percent,
+    pools: z.array(poolId).min(1).max(32),
+  }),
+  z.strictObject({ type: z.literal("removePerson"), member: poolId }),
   z.strictObject({ type: z.literal("continue"), threadId }),
   z.strictObject({
     type: z.literal("calibrate"),
@@ -139,6 +152,7 @@ const member = z.object({
   lastSeen: nullable,
   models: z.array(stat.pick({ model: true, tokens: true })),
 });
+const person = z.object({ member: z.string(), name: z.string(), color: amount.int() });
 const windowSummary = z.object({
   id: z.string(),
   subscription: z.string(),
@@ -174,7 +188,9 @@ const compact = z.strictObject({
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
         me: nullable,
-        peers: z.array(nullable).optional(),
+        peers: z
+          .array(person.pick({ name: true, color: true }).extend({ used: nullable }).strict())
+          .optional(),
         others: nullable,
       })
       .strict(),
@@ -241,6 +257,8 @@ const dashboard = z.object({
       inviteTargets: z.array(inviteTarget).optional(),
       quotas: z.array(quotaPlan).optional(),
       pools: z.record(z.string(), z.string()).optional(),
+      people: z.array(person).optional(),
+      admin: z.boolean().optional(),
       error: z.string().nullable(),
     })
     .nullable(),
@@ -354,12 +372,18 @@ export default async function plugin(bb: BbPluginApi) {
 
   const isStale = (w: QuotaWindow, now: number) =>
     w.stale || !w.asOf || now - w.asOf > STALE_MS || (w.end !== null && now >= w.end);
+  const hubView = (): Dashboard["hub"] => {
+    const c = peer.connection();
+    if (!c) return null;
+    const { names, ...hub } = c;
+    return { ...hub, people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member))) };
+  };
   // The rail is always mounted. Read only cached totals and project an
   // explicit allowlist, without copying sessions, user policy or identities.
   const compactSnapshot = (): CompactSnapshot => {
     const now = Date.now();
     const visible = windows.filter((w) => isVisible(w, display));
-    const hub = peer.connection();
+    const hub = hubView();
     return {
       now,
       ...(visible.length < windows.length && { hasHidden: true }),
@@ -375,7 +399,7 @@ export default async function plugin(bb: BbPluginApi) {
           partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
           estimated: w.estimate?.reliable === false,
-          ...(peers.length && { peers: peers.map((p) => p.used) }),
+          ...(peers.length && { peers: peers.map(({ name, color, used }) => ({ name, color, used })) }),
           me,
           others,
         };
@@ -392,7 +416,7 @@ export default async function plugin(bb: BbPluginApi) {
     })),
     paused: guard.paused,
     unassigned: ledger.unassigned(),
-    hub: peer.connection(),
+    hub: hubView(),
     now: Date.now(),
     error,
   });
@@ -567,25 +591,47 @@ export default async function plugin(bb: BbPluginApi) {
               const share = (input.share ?? []).map((key) => {
                 const sub = ledger.find(key);
                 const pool = sub && input.pools?.[sub.provider];
+                const desktop =
+                  sub?.provider === "codex"
+                    ? (input.desktop ?? !!sub.policy.includeDesktop)
+                    : !!sub?.policy.includeDesktop;
                 if (
                   !sub ||
                   !pool ||
                   sub.policy.pool ||
-                  (sub.policy.includeDesktop && !sub.account) ||
+                  (desktop && !sub.account) ||
                   ledger.subscriptions().some((s) => s.policy.pool === pool)
                 )
                   throw Error("Your link still works. Refresh and check what to share.");
                 return {
                   key,
-                  policy: { ...sub.policy, pool, shareDesktop: !!sub.policy.includeDesktop },
+                  policy: { ...sub.policy, pool, includeDesktop: desktop, shareDesktop: desktop },
                 };
               });
               if (new Set(share.map((s) => s.policy.pool)).size !== share.length)
                 throw Error("Your link still works. Refresh and check what to share.");
               await peer.join(input.url, input.invite, input.pools);
               for (const { key, policy } of share) ledger.configure(key, policy);
+              if (share.some((s) => s.policy.includeDesktop)) await refresh();
               break;
             }
+            // A private label. Nothing to recompute or send.
+            case "rename": {
+              const found = hubView()?.people ?? [];
+              const person = found.find((p) => p.member === input.member);
+              if (!person) throw Error("Refresh and try again.");
+              if (found.some((p) => p !== person && p.name.toLowerCase() === input.name.toLowerCase()))
+                throw Error("Someone else already has this name.");
+              peer.rename(person, input.name);
+              notify();
+              return snapshot();
+            }
+            case "addPerson":
+              await peer.addPerson(input.name, input.cap, [...new Set(input.pools)]);
+              break;
+            case "removePerson":
+              await peer.removePerson(input.member);
+              break;
             case "disconnect":
               await peer.disconnect();
               break;

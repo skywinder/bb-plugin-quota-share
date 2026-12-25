@@ -196,6 +196,9 @@ export type InviteTarget = {
   paired: boolean;
   pendingUntil: number | null;
 };
+// Another member as this BB shows them. The name can be a private label, and the
+// color slot stays with the person when others come and go.
+export type Person = { member: string; name: string; color: number };
 export type IssuedInvite = { code: string; expiresAt: number };
 export type Dashboard = {
   display?: { sharedOnly: boolean; hidden: string[] };
@@ -211,6 +214,9 @@ export type Dashboard = {
     inviteTargets?: InviteTarget[];
     quotas?: { pool: string; caps: Record<string, number> }[];
     pools?: Record<string, string>;
+    names?: Record<string, string>;
+    admin?: boolean;
+    people?: Person[];
     error: string | null;
   };
   now: number;
@@ -252,9 +258,9 @@ export type CompactWindow = Pick<
   budgetWeighted: boolean;
   estimated: boolean;
   // Shares in points of the plan, checked against the current reading.
-  // Anonymous, and peers are omitted without other members.
+  // Peers are omitted without other members and never carry a member ID.
   me: number | null;
-  peers?: (number | null)[];
+  peers?: (Pick<Person, "name" | "color"> & { used: number | null })[];
   // The confirmed remainder, or null when it cannot be attributed.
   others: number | null;
 };
@@ -281,7 +287,12 @@ export type Action =
       invite: string;
       pools?: Record<string, string>;
       share?: string[];
+      // Also count Codex used outside BB on this computer.
+      desktop?: boolean;
     }
+  | { type: "rename"; member: string; name: string }
+  | { type: "addPerson"; name: string; cap: number; pools: string[] }
+  | { type: "removePerson"; member: string }
   | { type: "disconnect" | "refresh" }
   | { type: "continue"; threadId: string }
   | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };

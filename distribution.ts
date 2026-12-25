@@ -1,6 +1,10 @@
-import type { Dashboard, Member, QuotaWindow } from "./types.js";
+import type { Dashboard, Member, Person, QuotaWindow } from "./types.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
+
+export function person(hub: Dashboard["hub"], member: string): Person {
+  return hub?.people?.find((p) => p.member === member) ?? { member, name: member, color: 0 };
+}
 
 // A clipped local estimate does not prove everyone else spent zero.
 export function clippedEstimate(w: QuotaWindow) {
@@ -18,7 +22,12 @@ export function distribution({ w, now, hub }: Props) {
   const { total, asOf, end, mac, personalUsed } = w;
   const own = w.shared && hub ? w.members.find((m) => m.member === hub.member) : undefined;
   const peers =
-    w.shared && hub ? w.members.filter((m) => m.member !== hub.member && m.lastSeen !== null) : [];
+    w.shared && hub
+      ? w.members
+          .filter((m) => m.member !== hub.member && m.lastSeen !== null)
+          .map((m) => ({ ...m, ...person(hub, m.member) }))
+          .sort((a, b) => a.color - b.color)
+      : [];
   const localTokens =
     w.deviceShare !== 100 && own?.lastSeen != null ? Math.max(w.tokens, own.tokens) : w.tokens;
   const known = (p: Member) =>
@@ -108,4 +117,3 @@ export function distribution({ w, now, hub }: Props) {
     note: "",
   };
 }
-

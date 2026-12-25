@@ -1,19 +1,19 @@
 # Using Quota Share
 
-Quota Share works locally in BB. You can track one computer, include Codex Desktop on a Mac or compare usage across computers through an optional [HTTPS Hub](../hub/README.md).
+Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](../hub/README.md).
 
 ## Install or update
 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.7.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.0'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install in the 0.6.x range, run `bb plugin update quota-share-peers --range '^0.7.0'` once. Plain `bb plugin update quota-share-peers` stays within the saved 0.6.x range. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install in the 0.7.x range, run `bb plugin update quota-share-peers --range '^0.8.0'` once. Plain `bb plugin update quota-share-peers` stays within the saved 0.7.x range. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.7.0/Quota-Share-0.7.0.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.0/Quota-Share-0.8.0.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -22,7 +22,7 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 | Mark | Meaning |
 | --- | --- |
 | Green, **Me** | Your estimated usage in points of the whole plan, next to your quota. |
-| Purple, a member's name | What that member reported, next to their quota. |
+| Another color, a person's name | What that person reported, next to their quota. The color stays with them. From the sixth person on, people share one neutral color. |
 | Grey, **Others** | The rest of the reported total. It can include your own untracked work, other clients, gaps and rounding. |
 | Stripes | Usage that can’t be attributed yet, for example before a member syncs. |
 | Tick | Your quota. |
@@ -32,7 +32,7 @@ An ≈ marks an estimate. A dash means there is no reliable value. If a percenta
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
-**Details** adds the reset time, a forecast, sync times, the BB and Codex Desktop split, sessions and models. The sidebar shows the same colors for all periods.
+**Details** adds the reset time, a forecast, sync times, the split between BB and Codex outside BB, sessions and models. The sidebar shows the same colors for all periods and names each person's share of the most urgent one.
 
 ## Set your quota
 
@@ -43,21 +43,32 @@ Open **Settings**. Each subscription has one line.
 - **Pause at quota** holds new BB messages at your quota until the period resets or you approve one turn. While the estimate is rough, BB does not pause by default. Settings says so and offers **Pause anyway**.
 - **Show** changes visibility immediately and only on this BB server. Hidden subscriptions keep their history, tracking, pausing and sharing. **Show shared only** filters out local subscriptions.
 
-An edited shared quota applies to the open period when each member uses one device, everyone synced within the last two minutes and the new quotas still cover what is already spent. Otherwise it starts after the reset, and Settings shows the numbers in effect until then.
+An edited shared quota applies to the open period when each member uses one device, everyone whose quota changes synced within the last two minutes and the new quotas still cover what is already spent. Otherwise it starts after the reset, and Settings shows the numbers in effect until then.
 
 **Rules from earlier versions.** Token budgets, model weights, device splits, warning thresholds and other limit actions are no longer in the interface. Saved ones still apply. Settings lists them under **Custom rules still apply**. Select **Use simple quota** and save to clear them. See [budgets and estimates](MEASUREMENT.md).
 
-## Include Codex Desktop on a Mac
+## Count Codex outside BB
 
-This requires a local BB server on the same Mac as Codex. The first connection needs at least one matching BB step in the current window. Quota Share compares BB records with the local index and logs under `~/.codex`.
+Nobody has to work only through BB. With this setting on, Quota Share also counts the Codex app, the terminal, VS Code and the SDK on this Mac.
+
+| Where someone works | Counted | Paused at quota |
+| --- | --- | --- |
+| BB, any provider | Yes | Yes |
+| Codex app, terminal, VS Code or SDK on the Mac that runs their BB | Yes, with this setting on | No |
+| Codex in the cloud or on a computer without BB | No, it appears in **Others** | No |
+| Other providers outside BB | No, it appears in **Others** | No |
+
+This requires a local BB server on the same Mac as Codex and signed in to the same account. The first connection needs at least one Codex message sent in BB in the current window. After that, BB only has to keep running. Quota Share compares BB records with the local index and logs under `~/.codex`.
 
 1. In **Settings**, turn off **Share** for Codex and save if it is on.
-2. Enable **Count Codex Desktop on this Mac** and save. **Usage → Details** shows BB and Desktop separately. Matched steps count once.
+2. Enable **Count Codex outside BB on this Mac** and save. **Usage → Details** shows the two separately. Matched steps count once.
 3. To sync the combined usage, turn on **Share** and select **Save and share**. Other members see combined model totals and available percentages from the start of the period, including earlier recorded usage. The app split stays on your Mac.
 
-Turning off **Share** or disconnecting from the Hub preserves the local Desktop snapshot. Totals already sent remain on the server. Turning off Desktop tracking itself removes the local snapshot and returns to BB-only tracking.
+Turning off **Share** or disconnecting from the Hub preserves the local snapshot. Totals already sent remain on the server. Turning off this setting removes the local snapshot and returns to BB-only tracking.
 
-Auto-stop in BB uses the combined total. It cannot stop work in Codex Desktop.
+Auto-stop in BB uses the combined total. It cannot stop Codex outside BB.
+
+Versions before 0.8 counted only the Codex app. If the setting was already on, terminal, VS Code and SDK sessions now count too.
 
 ## What happens at your quota
 
@@ -75,7 +86,13 @@ The operator [starts the Hub](../hub/README.md) and pairs the first device. Part
 
 **Invite someone.** In **Settings → Friends** select **Invite** next to their name. **Send…** opens the system share sheet where the browser supports it. **Copy invite** copies a message with the link. The link works once for 15 minutes. Closing the panel hides it. A new link replaces a pending one.
 
-**Accept an invite.** Open **Quota Share → Settings**, paste the link or the whole message and check the Hub address. Each subscription named in the link gets its own checkbox if you have exactly one of that kind. For Codex the label says whether Codex Desktop is included. Clear what you don’t want to share and select **Connect and share**.
+**Several people.** Each person has their own seat, link, name and color. Everyone sees everyone else's usage in the subscriptions they share.
+
+- **Rename** gives someone a name that only you see. Clear it to return to the original name.
+- **Add person** appears on the device the Hub operator [put in charge](../hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
+- **Remove** cuts that person's access at once and frees their quota. Their past usage stays in the open period.
+
+**Accept an invite.** Open **Quota Share → Settings**, paste the link or the whole message and check the Hub address. Each subscription named in the link gets its own checkbox if you have exactly one of that kind. For Codex, tick **Count Codex outside BB on this Mac** if you also use it there. Clear what you don’t want to share and select **Connect and share**.
 
 **Hub pool.** This field appears only when two of your subscriptions would use the same pool or the Hub can’t match one. Enter the name the operator gave that pool.
 

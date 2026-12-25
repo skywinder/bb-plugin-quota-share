@@ -51,7 +51,7 @@ Each `invite` command prints a **single-use secret valid for 15 minutes**. Send 
 2. In each BB, open **Quota Share → Settings**, paste the link and select **Connect and share**.
 3. After both clients report usage, allow about 30 seconds for sync. Compare the members under **Usage**.
 
-For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable **Count Codex Desktop on this Mac** before sharing Codex. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
+To count **Codex outside BB** as well, enable **Count Codex outside BB on this Mac** before sharing Codex. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves this local tracking and previously sent totals.
 
 Automatic estimates are available in a pool when one device has 100% of its member's share. The plugin does not learn from changes to the shared meter. For multiple devices per member, agree on a budget instead.
 
@@ -62,22 +62,36 @@ The operator can let one paired device issue codes for specific seats. Pair the 
 ```env
 HUB_INVITE_FROM=me/mac
 HUB_INVITE_TO=friend/pc
-HUB_QUOTA_FROM=me/mac
 ```
 
-`HUB_QUOTA_FROM` is optional and separate. It lets that one device edit member quotas from BB. Sending invitations never implies it.
+To let that device manage people and quotas too, see [the next section](#manage-people-and-quotas-from-bb).
 
-Run `docker compose up -d --build hub` with the same project and volume. If your reverse proxy filters paths, allow HTTPS `POST /v1/invite` and `POST /v1/quota` with the authorization header, and `GET /` for people who click a link instead of copying it. The endpoints accept the issuing device's existing credential.
+Run `docker compose up -d --build hub` with the same project and volume. If your reverse proxy filters paths, allow HTTPS `POST` to `/v1/invite`, `/v1/quota`, `/v1/member` and `/v1/member/remove` with the authorization header, and `GET /` for people who click a link instead of copying it. The endpoints accept the issuing device's existing credential.
 
 1. In **Settings → Friends** on the issuing device, select **Invite** and send the message. The link expires in 15 minutes and works once. It lists only pools where that member has a quota. A new link replaces a pending one.
 2. The recipient pastes the message into **Quota Share → Settings** and selects **Connect and share**.
 3. For an already paired seat, use **Reinvite** only to reconnect the original installation with its ledger intact. Its existing key keeps working until the link is used. Redemption replaces the key without clearing counters. Use a separate device ID for a fresh installation.
 
-The device in `HUB_QUOTA_FROM` can edit member quotas in **Settings** for every pool it belongs to. It cannot add members or change the split between devices. An edit applies to an open window only if every member has one device there, no rebalance is pending, everyone reported in the last two minutes and the new quotas cover what is already spent. Other windows keep their allocation until the next reset. A device that goes offline right after such an edit keeps its previous quota until it syncs again.
-
 `HUB_INVITE_TO` accepts up to 64 comma-separated `member/device` pairs belonging to other members. Both devices must appear together in a configured plan. A code grants the recipient that device's access across all pools, so list only seats the issuer is trusted to recover. Revoked seats and devices awaiting CLI rotation are unavailable. A member named `owner` gets no automatic permission.
 
-To disable in-app invitations or quota editing, remove the matching entries and recreate the service with the same Compose command. Pending in-app codes require an active grant and the original issuer credential at redemption. Previously paired devices keep their keys. Never log codes or response bodies.
+To disable in-app invitations or management, remove the matching entries and recreate the service with the same Compose command. Pending in-app codes require an active grant and the original issuer credential at redemption. Previously paired devices keep their keys. Never log codes or response bodies.
+
+## Manage people and quotas from BB
+
+Two settings put one paired device in charge of the pools it belongs to. Both are off by default, and `HUB_INVITE_FROM` implies neither.
+
+```env
+HUB_ADMIN=me/mac
+```
+
+`HUB_ADMIN` allows everything below. `HUB_QUOTA_FROM` takes the same value and allows only the first item. Clients need version 0.8 to manage people.
+
+- **Edit member quotas.** An edit applies to an open window only if every member has one device there, no rebalance is pending, everyone whose quota changes reported in the last two minutes and the new quotas cover what is already spent. Other windows keep their allocation until the next reset. A device that goes offline right after such an edit keeps its previous quota until it syncs again.
+- **Add a person.** Hub creates a permanent member ID from the name and one device called `bb`. The quota comes from the unassigned share first, then from the administrator's own quota, which stays at 1% or more. The person enters an open window only out of quota the administrator has verifiably not spent. The name is visible to everyone who shares a pool with them.
+- **Invite anyone in those pools**, without listing them in `HUB_INVITE_TO`.
+- **Remove a person** from those pools. If they are left without pools, their keys and pending links stop working at once. Recorded usage stays and the ID is never reused.
+
+It cannot change the split between devices, create pools or remove itself. Use the CLI for that. Treat this device's key as an administrator credential.
 
 ## Add subscriptions or computers
 
@@ -91,7 +105,7 @@ docker compose exec -T hub node cli.mjs status
 
 - Choose aliases for members and devices. Identifiers are 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
 - Member caps total at most 100%. Each member's device shares must total exactly 100%. Use at most two decimal places. The BB editor accepts your own quota from 1% to 100%.
-- The first usage report fixes the roster and plan for the full window. Running `plan` again changes **future windows**. Only a quota edit in BB can reach an open one. An offline device keeps its existing allocation.
+- The first usage report fixes the roster and plan for the full window. Running `plan` again changes **future windows**. Only the administrator's changes in BB can reach an open one. An offline device keeps its existing allocation.
 - Match the pool ID, window label, reset time and accounting mode. For a fixed budget, agree on the total, units and weights. Each model's cumulative counter belongs to one member and device in that window.
 
 If provider polls differ by **less than five seconds**, Hub can match a single open window with the same pool, label and budget. The response preserves each client's exact timestamp. Multiple candidates require an exact match. A gap of five seconds or more creates separate windows. Closed windows ignore late records. Use the timestamp from `status` for admin commands.

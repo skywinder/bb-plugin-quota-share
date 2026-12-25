@@ -225,7 +225,7 @@ it("holds only BB dispatches after the combined estimate crosses 50%, with a one
     ).action;
   expect(dispatch("claude-code")).toBe("proceed");
   expect(dispatch()).toBe("wait");
-  expect(guard.paused[0].reason).toContain("BB + Codex Desktop");
+  expect(guard.paused[0].reason).toContain("BB + Codex outside BB");
   await guard.resume("request");
   expect(dispatch()).toBe("proceed");
   expect(dispatch()).toBe("wait");
@@ -293,6 +293,28 @@ it("keeps confirmed spending through file loss, rejects links, then drops old ac
     blocked: false,
     mac: { bbTokens: 0, desktopTokens: 999 },
   });
+});
+
+it.each([
+  "codex-tui",
+  "codex_cli_rs",
+  "codex_exec",
+  "codex_vscode",
+  "codex_work_desktop",
+  "codex_sdk_ts",
+])("counts %s once per verified step, whether or not it names the trigger", async (client) => {
+  const { ledger, view, file } = setup();
+  file("plain", events(now - 9000, 1e6, null) + events(now - 8000, 1e6, "cli", { total: 2e6 }), client);
+  file("other-account", events(now - 7000, 5e6, null), client, "other");
+  file("other-plan", events(now - 6000, 5e6, null, { plan: "plus" }), client);
+  file("other-period", events(now - 5000, 5e6, null, { end: end - 10000 }), client);
+  file("unknown-client", events(now - 4000, 5e6, null), "something-else");
+  await ledger.desktop.refresh();
+  expect(view()).toMatchObject({
+    tokens: 12e6,
+    mac: { bbTokens: 10e6, desktopTokens: 2e6, skipped: 2 },
+  });
+  expect(view().sessions.filter((s) => s.origin === "desktop")[0].title).toBe("Codex outside BB");
 });
 
 it("requires a real BB anchor and never forwards Mac usage without explicit consent", async () => {

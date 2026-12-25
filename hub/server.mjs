@@ -48,7 +48,7 @@ export function createHubServer(hub) {
         })
         return res.end(LANDING)
       }
-      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite', '/v1/quota'].includes(req.url), 'not_found', 404)
+      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite', '/v1/quota', '/v1/member', '/v1/member/remove'].includes(req.url), 'not_found', 404)
       if (req.url === '/v1/join') {
         const payload = await readJSON(req)
         fields(payload, ['invite'])
@@ -59,6 +59,8 @@ export function createHubServer(hub) {
       const payload = await readJSON(req)
       if (req.url === '/v1/invite') return send(200, hub.issueInvite(auth[1], payload))
       if (req.url === '/v1/quota') return send(200, hub.setQuota(auth[1], payload))
+      if (req.url === '/v1/member') return send(200, hub.addMember(auth[1], payload))
+      if (req.url === '/v1/member/remove') return send(200, hub.removeMember(auth[1], payload))
       return send(200, hub.sync(auth[1], payload))
     } catch (error) {
       // Never include request bodies, headers, secrets or SQLite internals.

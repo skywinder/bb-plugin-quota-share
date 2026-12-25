@@ -25,7 +25,7 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   const hub = new Hub(join(dir, "hub"), Date.now, {
     HUB_INVITE_FROM: "alex/desktop",
     HUB_INVITE_TO: "max/work",
-    HUB_QUOTA_FROM: "alex/desktop",
+    HUB_ADMIN: "alex/desktop",
   });
   const harnesses = [];
   let server;
@@ -241,6 +241,35 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
       caps: { alex: 1, max: 1 },
     }),
   );
+  // The same owner brings in a third person, who works with their own key at once.
+  const joining = { name: "Анна", cap: 10, pools: providers };
+  await assert.rejects(b.action("addPerson", joining));
+  const grown = await a.action("addPerson", joining);
+  const caps = Object.fromEntries(grown.hub.quotas.map((q) => [q.pool, q.caps]));
+  assert.deepEqual(caps, {
+    codex: { alex: 50, max: 40, person: 10 },
+    "claude-code": { alex: 40, max: 50, person: 10 },
+  });
+  assert.deepEqual(
+    grown.hub.people.map(({ member, name }) => [member, name]),
+    [
+      ["max", "max"],
+      ["person", "Анна"],
+    ],
+  );
+  const private_ = await a.action("rename", { member: "person", name: "Аня" });
+  assert.equal(private_.hub.people.find((p) => p.member === "person").name, "Аня");
+  assert.equal(hub.sync(replacementDevice.token, { records: [] }).names, undefined);
+  const seat = private_.hub.inviteTargets.find((t) => t.member === "person");
+  const third = hub.join((await a.harness.callRpc("issueInvite", seat)).code);
+  assert.deepEqual(hub.sync(third.token, { records: [] }).names, { person: "Анна" });
+  await assert.rejects(b.action("removePerson", { member: "person" }));
+  const shrunk = await a.action("removePerson", { member: "person" });
+  assert.equal(
+    shrunk.hub.people.some((p) => p.member === "person"),
+    false,
+  );
+  assert.throws(() => hub.sync(third.token, { records: [] }), /unauthorized/);
   hub.revoke("alex", "desktop");
   const offline = await a.action("refresh");
   assert.match(offline.hub.error, /rejected/);

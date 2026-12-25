@@ -7,7 +7,14 @@ import { withInsights } from "./insights.js";
 import { weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, windowKey, type LocalWindow } from "./ledger.js";
-import type { Dashboard, InviteTarget, IssuedInvite, SharedRecord, SharedWindow } from "./types.js";
+import type {
+  Dashboard,
+  InviteTarget,
+  IssuedInvite,
+  Person,
+  SharedRecord,
+  SharedWindow,
+} from "./types.js";
 import { createHash } from "node:crypto";
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
@@ -26,12 +33,20 @@ export const issuedInvite = z.strictObject({
 });
 // Present only for the device the Hub operator put in charge.
 export const quotaPlan = z.object({ pool: id, caps: z.record(id, pct) });
+export const displayName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u);
 const joinResponse = identity.extend({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 const response = identity.extend({
   inviteTargets: z.array(inviteTarget).optional(),
   quotas: z.array(quotaPlan).optional(),
+  names: z.record(id, displayName).optional(),
+  admin: z.boolean().optional(),
   windows: z.array(
     z.object({
       pool: id,
@@ -168,6 +183,10 @@ async function post(url: string, path: string, payload: unknown, token?: string)
   }
 }
 
+// Names given on this BB and the color slots, kept per Hub across reconnects.
+type Labels = { names: Record<string, string>; slots: Record<string, number> };
+const PALETTE = 5;
+
 export class Peer {
   private pending?: Promise<void>;
   private epoch = 0;
@@ -205,24 +224,103 @@ export class Peer {
     const c = this.connection();
     if (c) this.ledger.set("connection", { ...c, pools: { ...c.pools, [subscription]: pool } });
   }
-  async setQuota(pool: string, caps: Record<string, number>) {
+  private labels(c: Connection): Labels {
+    return this.ledger.get<Labels>("people:" + c.url) ?? { names: {}, slots: {} };
+  }
+  // Everyone but me. A color never moves while its person is around, and one is
+  // reused only when the palette runs out. Beyond that, people share the last slot.
+  people(members: Iterable<string>): Person[] {
+    const c = this.connection();
+    if (!c) return [];
+    const present = new Set(
+      [...members, ...(c.quotas ?? []).flatMap((q) => Object.keys(q.caps))].concat(
+        (c.inviteTargets ?? []).map((t) => t.member),
+      ),
+    );
+    present.delete(c.member);
+    const { names, slots } = this.labels(c);
+    const next = { ...slots };
+    for (const member of [...present].sort()) {
+      if (next[member] !== undefined) continue;
+      const free = () =>
+        Array.from({ length: PALETTE }, (_, i) => i).find((i) => !Object.values(next).includes(i));
+      if (free() === undefined) {
+        const gone = Object.keys(next).find((m) => !present.has(m));
+        if (gone) delete next[gone];
+      }
+      const slot = free();
+      if (slot !== undefined) next[member] = slot;
+    }
+    if (JSON.stringify(next) !== JSON.stringify(slots))
+      this.ledger.set("people:" + c.url, { names, slots: next });
+    return [...present]
+      .map((member) => ({
+        member,
+        name: names[member] ?? c.names?.[member] ?? member,
+        color: next[member] ?? PALETTE,
+      }))
+      .sort((a, b) => a.color - b.color || a.member.localeCompare(b.member));
+  }
+  // A private label. It never leaves this BB, and an empty one restores the Hub name.
+  rename(person: Person, name: string) {
+    const c = this.connection();
+    if (!c) throw Error("Connect Hub first.");
+    const { names, slots } = this.labels(c);
+    const { [person.member]: _, ...rest } = names;
+    const original = c.names?.[person.member] ?? person.member;
+    if (name && name !== original) rest[person.member] = name;
+    this.ledger.set("people:" + c.url, { names: rest, slots });
+  }
+  // The Hub sends quotas and the admin flag only to a device allowed to use them.
+  private async manage<T>(path: string, payload: unknown, reply: z.ZodType<T>, failure: string) {
     const epoch = this.epoch;
     if (this.pending) await this.pending;
     const c = this.connection();
-    if (!c?.quotas?.some((q) => q.pool === pool) || epoch !== this.epoch)
-      throw Error("Refresh the Hub connection and try again.");
+    if (!c?.quotas || epoch !== this.epoch) throw Error("Refresh the Hub connection and try again.");
     try {
       const token = await this.secrets.read();
       if (!token || epoch !== this.epoch) throw Error();
-      const saved = quotaPlan.parse(await this.request(c.url, "/v1/quota", { pool, caps }, token));
+      const result = reply.parse(await this.request(c.url, path, payload, token));
       if (epoch !== this.epoch) throw Error();
-      this.ledger.set("connection", {
-        ...c,
-        quotas: c.quotas.map((q) => (q.pool === pool ? saved : q)),
-      });
+      return { c, result };
     } catch {
-      throw Error("The Hub didn’t save this quota. Refresh and try again.");
+      throw Error(failure);
     }
+  }
+  private requireAdmin() {
+    if (!this.connection()?.admin) throw Error("Refresh the Hub connection and try again.");
+  }
+  async setQuota(pool: string, caps: Record<string, number>) {
+    if (!this.connection()?.quotas?.some((q) => q.pool === pool))
+      throw Error("Refresh the Hub connection and try again.");
+    const { c, result } = await this.manage(
+      "/v1/quota",
+      { pool, caps },
+      quotaPlan,
+      "The Hub didn’t save this quota. Refresh and try again.",
+    );
+    this.ledger.set("connection", {
+      ...c,
+      quotas: c.quotas!.map((q) => (q.pool === pool ? result : q)),
+    });
+  }
+  async addPerson(name: string, cap: number, pools: string[]) {
+    this.requireAdmin();
+    await this.manage(
+      "/v1/member",
+      { name, cap, pools },
+      identity,
+      "The Hub didn’t add this person. Check the name and quota, then try again.",
+    );
+  }
+  async removePerson(member: string) {
+    this.requireAdmin();
+    await this.manage(
+      "/v1/member/remove",
+      { member },
+      z.object({ member: z.literal(member) }),
+      "The Hub didn’t remove this person. Refresh and try again.",
+    );
   }
   async issueInvite(target: InviteTarget): Promise<IssuedInvite> {
     // The RPC serializes changes to the connection. Drain any earlier heartbeat
@@ -419,6 +517,8 @@ export class Peer {
           lastSync: Date.now(),
           inviteTargets: result.inviteTargets,
           quotas: result.quotas,
+          names: result.names,
+          admin: result.admin,
           error: conflict
             ? "Pool budgets or units differ."
             : count < windows.length

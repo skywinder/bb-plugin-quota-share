@@ -13,6 +13,7 @@ import {
 } from "../ui/Compact.js";
 
 const now = Date.UTC(2026, 11, 25, 9);
+const peer = (color: number, used: number | null) => ({ name: "P" + color, color, used });
 const codex: CompactWindow = {
   id: "weekly",
   subscription: "one",
@@ -194,16 +195,16 @@ it("draws my share inside the plan, the rest in grey and my quota as a tick", ()
     others: 30.5,
   };
   const html = render([window]);
-  expect(html).toContain('class="aq-me" style="width:42.5%"');
+  expect(html).toContain('class="aq-me" title="Me ≈42.5%" style="width:42.5%"');
   expect(html).toContain('class="aq-rest" style="width:30.5%"');
   expect(html).toContain('class="aq-mark" style="left:85%"');
-  const friends = render([{ ...window, peers: [10, null], others: null }]);
-  expect(friends).toContain('class="aq-peer" style="width:10%"');
+  const friends = render([{ ...window, peers: [peer(0, 10), peer(1, null)], others: null }]);
+  expect(friends).toContain('class="aq-p0" title="P0 ≈10%" style="width:10%"');
   expect(friends).toContain('class="aq-unknown" style="width:20.5%"');
   expect(friends).not.toContain("aq-rest");
   // Shares above the provider reading contradict it, so none of them is drawn.
-  const over = render([{ ...window, me: 60, peers: [20], others: null }]);
-  expect(over).not.toMatch(/aq-me|aq-peer|aq-rest/);
+  const over = render([{ ...window, me: 60, peers: [peer(0, 20)], others: null }]);
+  expect(over).not.toMatch(/aq-me|aq-p0|aq-rest/);
   expect(over).toContain('class="aq-unknown" style="width:73%"');
   const unknown = render([{ ...window, me: null, others: null }]);
   expect(unknown).not.toContain("aq-me");
@@ -215,15 +216,38 @@ it("draws my share inside the plan, the rest in grey and my quota as a tick", ()
       label="Plan"
       attributed
       parts={[
-        { kind: "me", value: 20 },
-        { kind: "peer", value: 15 },
-        { kind: "peer", value: null },
+        { value: 20 },
+        { value: 15, person: { name: "Ann", color: 1 } },
+        { value: null, person: { name: "Bo", color: 2 } },
       ]}
     />,
   );
   expect(bar).toContain('aria-valuenow="60"');
-  expect(bar.match(/aq-peer/g)).toHaveLength(1);
+  expect(bar).toContain('class="aq-p1" title="Ann ≈15%"');
+  expect(bar).not.toContain("aq-p2");
   expect(bar).toContain('class="aq-rest" style="width:25%"');
+});
+
+it("names every person with their own color in the sidebar", () => {
+  const people = Array.from({ length: 7 }, (_, i) => peer(Math.min(i, 5), i === 6 ? null : 1 + i));
+  people[6].name = "Последний";
+  const window = { ...codex, shared: true, peers: people, others: 0 };
+  const mini = (folded: boolean) =>
+    renderToStaticMarkup(
+      <Mini
+        data={{ now, attention: false, paused: 0, windows: [window] }}
+        open={() => {}}
+        refresh={() => {}}
+        busy={false}
+        initialFold={folded}
+      />,
+    );
+  const html = mini(false);
+  expect(html).toContain('class="qs-dot aq-p4"></i><span class="clip">P4</span><strong>≈5%</strong>');
+  expect(html).toContain(
+    'class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>—</strong>',
+  );
+  expect(mini(true)).not.toContain("Последний");
 });
 
 it("never mixes token budgets with plan ticks or assigns usage to missing data", () => {

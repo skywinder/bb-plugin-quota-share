@@ -10,7 +10,14 @@ export function Styles() {
   --tint:color-mix(in srgb,var(--ink) 5%,transparent);
   --brand:color-mix(in oklch, #0ba78e 67%, var(--ink));
   --alert:color-mix(in oklch, #db8c0c 62%, var(--ink));
-  --peer:color-mix(in oklch, #7377ee 80%, var(--ink));
+  /* Fixed order, checked for color blindness and contrast in both themes. */
+  --mine:color-mix(in oklch, #0a9a7c 94%, var(--ink));
+  --p0:color-mix(in oklch, #6f6fe8 92%, var(--ink));
+  --p1:color-mix(in oklch, #e8622a 95%, var(--ink));
+  --p2:color-mix(in oklch, #2f86e6 95%, var(--ink));
+  --p3:color-mix(in oklch, #d9508c 95%, var(--ink));
+  --p4:color-mix(in oklch, #c48a00 96%, var(--ink));
+  --p5:color-mix(in srgb,var(--ink) 62%,transparent);
   --rest:color-mix(in srgb,var(--ink) 30%,transparent);
   --stop:color-mix(in oklch, #ef4c53 76%, var(--ink));
   color:var(--ink); font:inherit; font-size:13px; line-height:1.46;
@@ -121,6 +128,10 @@ export function Styles() {
 .aqs .aq-spacer {flex:1}
 .aqs button.aq-icon {width:22px;height:22px; display:inline-grid;place-items:center; padding:0;flex-shrink:0}
 .aqs button.aq-brief {width:100%; padding:2px 3px; margin-top:2px}
+.aqs .aq-people {display:flex; flex-wrap:wrap; gap:2px 12px; padding:2px 3px; color:var(--soft)}
+.aqs .aq-people > span {display:inline-flex; align-items:center; gap:3px; min-width:0; max-width:100%}
+.aqs .aq-people .qs-dot {margin:0; flex:none}
+.aqs .aq-people strong {color:var(--ink); white-space:nowrap}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
 .aqs.aq-main .pad {max-width:940px; padding:14px 18px;gap:10px}
 .aqs :is(.aq-line,.aq-icon,.aq-brief):focus-visible {outline-offset:-1px}
@@ -143,8 +154,13 @@ export function Styles() {
 }
 .aqs .aq-fill {display:flex; gap:1px; height:100%; overflow:hidden; border-radius:inherit}
 .aqs .aq-fill i {display:block; height:100%; flex:none; min-width:2px}
-.aqs i.aq-me {background:var(--brand)}
-.aqs i.aq-peer {background:var(--peer)}
+.aqs i.aq-me {background:var(--mine)}
+.aqs i.aq-p0 {background:var(--p0)}
+.aqs i.aq-p1 {background:var(--p1)}
+.aqs i.aq-p2 {background:var(--p2)}
+.aqs i.aq-p3 {background:var(--p3)}
+.aqs i.aq-p4 {background:var(--p4)}
+.aqs i.aq-p5 {background:var(--p5)}
 .aqs i.aq-rest {background:var(--rest)}
 .aqs i.aq-unknown {background:repeating-linear-gradient(120deg,var(--rest) 0 3px,transparent 3px 5px)}
 .aqs .qs-rows {display:grid; border-block:1px solid var(--line)}
@@ -170,6 +186,7 @@ export function Styles() {
 .aqs .qs-set-notes {grid-column:1/-1}
 .aqs .qs-set-notes:empty {display:none}
 .aqs .qs-percent {display:inline-flex; align-items:center; gap:4px; color:var(--soft)}
+.aqs input.qs-name {width:180px; margin:0; padding:4px 6px}
 .aqs input.qs-pool {width:150px; margin:0; padding:4px 6px}
 .aqs .qs-percent input {width:62px; margin:0; padding:4px 6px; text-align:right}
 @container (max-width:620px) {

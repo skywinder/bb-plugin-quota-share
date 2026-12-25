@@ -53,6 +53,10 @@ function label(s, maxLength) {
   return typeof s === 'string' && s.length > 0 && s.length <= maxLength && s.trim() === s && !/[\u0000-\u001f\u007f-\u009f]/.test(s)
 }
 
+export function displayName(s) {
+  return label(s, 40) && !/[\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(s)
+}
+
 export function windowKey(item) {
   identifier(item.pool)
   requireThat(label(item.window, 100), 'invalid_window')

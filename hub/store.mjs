@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { fields, identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
+import { HubError, displayName, fields, identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
 
 const digest = secret => createHash('sha256').update(secret).digest('hex')
 const secret = () => randomBytes(32).toString('base64url')
@@ -11,6 +11,7 @@ const secret = () => randomBytes(32).toString('base64url')
 const issuedDigest = (issuer, code) => digest(issuer + ':' + code)
 const FRESH = 120_000
 const RESET_JITTER = 5_000
+const NEW_DEVICE = 'bb'
 
 // No alias carries authority on its own. The operator grants one exact device
 // access to a finite set of member/device pairs. Invalid settings fail closed.
@@ -29,8 +30,9 @@ function invitationGrant({HUB_INVITE_FROM: from, HUB_INVITE_TO: to}) {
   } catch { return null }
 }
 
-// Editing quotas is a separate authority. Sending invitations never implies it.
-function quotaEditor({HUB_QUOTA_FROM: from}) {
+// HUB_QUOTA_FROM may edit member quotas. HUB_ADMIN may also add, invite and
+// remove people. Being allowed to send particular invitations implies neither.
+function onlyDevice(from) {
   try {
     const [member, device, ...rest] = (from ?? '').trim().split('/')
     return from && !rest.length ? {member: identifier(member), device: identifier(device)} : null
@@ -45,7 +47,8 @@ export class Hub {
   constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now, env = process.env) {
     this.now = clock
     this.grant = invitationGrant(env)
-    this.editor = quotaEditor(env)
+    this.admin = onlyDevice(env.HUB_ADMIN)
+    this.editor = onlyDevice(env.HUB_QUOTA_FROM)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(dir, 'quota.sqlite'))
     this.db.exec(`
@@ -57,6 +60,7 @@ export class Hub {
         PRIMARY KEY(member,device)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS names (member TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS allocations (
         pool TEXT, label TEXT, reset INTEGER, member TEXT, state TEXT NOT NULL,
         PRIMARY KEY(pool,label,reset,member)
@@ -109,31 +113,165 @@ export class Hub {
     return caller
   }
 
-  inviteTargets(caller, now) {
-    if (!this.grant || !sameDevice(caller, this.grant.owner)) return undefined
-    const plans = this.db.prepare('SELECT config FROM plans').all()
+  // Every seat this device may invite, or null without any such right.
+  seats(caller) {
+    const seats = []
+    const add = seat => { if (!seats.some(s => sameDevice(s, seat))) seats.push(seat) }
+    const plans = this.db.prepare('SELECT config FROM plans ORDER BY pool').all()
       .map(row => JSON.parse(row.config)).filter(plan => inPlan(plan, caller))
+    const grant = this.grant && sameDevice(caller, this.grant.owner)
+    const admin = this.isAdmin(caller)
+    if (!grant && !admin) return null
+    if (grant) for (const target of this.grant.targets) add({...target, active: plans.some(plan => inPlan(plan, target))})
+    if (admin) for (const plan of plans) for (const [member, {devices}] of Object.entries(plan))
+      if (member !== caller.member) for (const device of Object.keys(devices)) add({member, device, active: true})
+    return seats
+  }
+
+  inviteTargets(caller, now) {
+    const seats = this.seats(caller)
+    if (!seats) return undefined
     const lookup = this.db.prepare(`
       SELECT token IS NOT NULL AS paired, revoked OR (token IS NULL AND lastSeen IS NOT NULL) AS unavailable,
         CASE WHEN invite IS NOT NULL AND expires>? THEN expires END AS pendingUntil
       FROM devices d WHERE member=? AND device=?
     `)
     const targets = []
-    for (const target of this.grant.targets) {
-      if (!plans.some(plan => inPlan(plan, target))) continue
-      const row = lookup.get(now, target.member, target.device)
-      if (!row?.unavailable) targets.push({...target, paired: !!row?.paired, pendingUntil: row?.pendingUntil ?? null})
+    for (const {member, device, active} of seats) {
+      if (!active) continue
+      const row = lookup.get(now, member, device)
+      if (!row?.unavailable) targets.push({member, device, paired: !!row?.paired, pendingUntil: row?.pendingUntil ?? null})
     }
     return targets
   }
 
-  // The editing device sees and changes member caps, never the device split.
+  isAdmin(caller) {
+    return !!this.admin && sameDevice(caller, this.admin)
+  }
+
+  // Whoever may edit quotas sees and changes member caps, never the device split.
   quotas(caller) {
-    if (!this.editor || !sameDevice(caller, this.editor)) return undefined
+    if (!this.isAdmin(caller) && !(this.editor && sameDevice(caller, this.editor))) return undefined
     return this.db.prepare('SELECT pool,config FROM plans ORDER BY pool').all()
       .map(row => ({pool: row.pool, plan: JSON.parse(row.config)}))
       .filter(({plan}) => inPlan(plan, caller))
       .map(({pool, plan}) => ({pool, caps: Object.fromEntries(Object.entries(plan).map(([m, {cap}]) => [m, cap]))}))
+  }
+
+  config(pool) {
+    return JSON.parse(this.db.prepare('SELECT config FROM plans WHERE pool=?').get(pool).config)
+  }
+
+  // Add a person with one device. Their share comes from the free part of the
+  // plan first and then from the administrator's own quota, never from others.
+  addMember(token, payload) {
+    return this.atomic(() => {
+      const caller = this.authenticate(token)
+      requireThat(this.isAdmin(caller), 'forbidden', 403)
+      const allowed = this.quotas(caller)
+      fields(payload, ['name', 'cap', 'pools'])
+      const {name, cap, pools} = payload
+      requireThat(displayName(name), 'invalid_name')
+      requireThat(Array.isArray(pools) && pools.length > 0 && new Set(pools).size === pools.length)
+      requireThat(pools.every(pool => allowed.some(q => q.pool === pool)), 'forbidden', 403)
+      // A removed person's name is free again. Their ID and past usage are not.
+      const present = [...new Set(allowed.flatMap(q => Object.keys(q.caps)))]
+      const names = this.names(present)
+      requireThat(!present.some(m => (names[m] ?? m).toLowerCase() === name.toLowerCase()), 'name_taken', 409)
+      const member = this.freeMember(name)
+      for (const pool of pools) {
+        const plan = this.config(pool)
+        const free = 100 - Object.values(plan).reduce((sum, p) => sum + p.cap, 0)
+        const own = plan[caller.member]
+        const left = Math.round((own.cap - Math.max(0, cap - free)) * 100) / 100
+        requireThat(left === own.cap || left >= 1, 'quota_too_large', 409)
+        own.cap = left
+        plan[member] = {cap, devices: {[NEW_DEVICE]: 100}}
+        this.plan(pool, plan)
+        this.admit(pool, plan, caller, member)
+      }
+      this.db.prepare('INSERT INTO names VALUES (?,?)').run(member, name)
+      return {member, device: NEW_DEVICE}
+    })
+  }
+
+  // Identifiers are permanent, so a removed person's ID is never handed out again.
+  freeMember(name) {
+    const base = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'person'
+    const used = new Set(this.db.prepare(
+      'SELECT member FROM devices UNION SELECT member FROM names UNION SELECT member FROM allocations UNION SELECT member FROM counters',
+    ).all().map(r => r.member))
+    for (const row of this.db.prepare('SELECT config FROM plans').all()) for (const m of Object.keys(JSON.parse(row.config))) used.add(m)
+    let id = base
+    for (let n = 2; used.has(id); n++) id = base + '-' + n
+    return id
+  }
+
+  // Let a new person into an open window right away. Only the administrator
+  // gives something up, and only what they verifiably haven't spent. Otherwise
+  // that window keeps its roster and the person joins after the reset.
+  admit(pool, plan, caller, member) {
+    for (const {key, members} of this.openWindows(pool)) {
+      const roster = Object.keys(plan).filter(m => m !== member)
+      const own = members.find(m => m.member === caller.member)
+      if (!own || members.length !== roster.length || !roster.every(m => members.some(x => x.member === m))) continue
+      const others = members.reduce((sum, m) => m === own ? sum : sum + m.state.cap, 0)
+      const {cap: added, devices} = plan[member]
+      const cap = Math.min(own.state.cap, Math.round((100 - others - added) * 100) / 100)
+      if (cap < 0) continue
+      if (cap < own.state.cap) {
+        if (own.state.waiting || Object.keys(own.state.devices).length !== 1) continue
+        const spent = this.spent(key, caller.member)
+        if (spent === null || spent > cap) continue
+        this.save(key, caller.member, {...own.state, cap, grants: split(cap, own.state.devices), version: own.state.version + 1})
+      }
+      this.db.prepare('INSERT INTO allocations VALUES (?,?,?,?,?)').run(...key, member,
+        JSON.stringify({cap: added, devices, grants: split(added, devices), version: 1, waiting: null}))
+    }
+  }
+
+  // Removing revokes the key at once. Open windows keep the recorded usage.
+  removeMember(token, payload) {
+    return this.atomic(() => {
+      const caller = this.authenticate(token)
+      requireThat(this.isAdmin(caller), 'forbidden', 403)
+      const allowed = this.quotas(caller)
+      fields(payload, ['member'])
+      const {member} = payload
+      identifier(member)
+      const pools = allowed.filter(q => Object.hasOwn(q.caps, member)).map(q => q.pool)
+      requireThat(member !== caller.member && pools.length, 'forbidden', 403)
+      for (const pool of pools) {
+        const plan = this.config(pool)
+        delete plan[member]
+        this.plan(pool, plan)
+      }
+      const remains = this.db.prepare('SELECT config FROM plans').all().some(r => Object.hasOwn(JSON.parse(r.config), member))
+      if (!remains) this.db.prepare('UPDATE devices SET revoked=1,token=NULL,invite=NULL,expires=NULL WHERE member=?').run(member)
+      return {member}
+    })
+  }
+
+  openWindows(pool) {
+    const windows = new Map()
+    for (const row of this.db.prepare('SELECT label,reset,member,state FROM allocations WHERE pool=? AND reset>?').all(pool, this.now())) {
+      const id = JSON.stringify([row.label, row.reset])
+      if (!windows.has(id)) windows.set(id, {key: [pool, row.label, row.reset], members: []})
+      windows.get(id).members.push({member: row.member, state: JSON.parse(row.state)})
+    }
+    return [...windows.values()]
+  }
+
+  // Null unless every counter is recent and known.
+  spent(key, member) {
+    const rows = this.rows(key, member)
+    return rows.length && rows.every(r => r.seen >= this.now() - FRESH) ? totalUsed(rows) : null
+  }
+
+  // Display names of the people this caller already sees by ID.
+  names(ids) {
+    const known = new Map(this.db.prepare('SELECT member,name FROM names').all().map(r => [r.member, r.name]))
+    return Object.fromEntries([...new Set(ids)].filter(id => known.has(id)).map(id => [id, known.get(id)]))
   }
 
   setQuota(token, payload) {
@@ -145,7 +283,7 @@ export class Hub {
       const current = allowed.find(q => q.pool === pool)
       requireThat(current, 'forbidden', 403)
       fields(caps, Object.keys(current.caps))
-      const plan = JSON.parse(this.db.prepare('SELECT config FROM plans WHERE pool=?').get(pool).config)
+      const plan = this.config(pool)
       for (const member of Object.keys(plan)) plan[member].cap = caps[member]
       this.plan(pool, plan)
       this.applyCaps(pool, plan)
@@ -154,28 +292,23 @@ export class Hub {
   }
 
   // An explicit edit also reaches an open window, but only when that is safe:
-  // one device per member, no rebalance under way, everyone in touch right now
-  // and the new caps still cover what is already spent. Any other window keeps
-  // its frozen allocation until the next reset.
+  // one device per member, no rebalance under way, everyone whose cap changes
+  // in touch right now, and the new caps still covering what they spent. Any
+  // other window keeps its frozen allocation until the next reset.
   applyCaps(pool, plan) {
-    const windows = new Map()
-    for (const row of this.db.prepare('SELECT label,reset,member,state FROM allocations WHERE pool=? AND reset>?').all(pool, this.now())) {
-      const id = JSON.stringify([row.label, row.reset])
-      if (!windows.has(id)) windows.set(id, {key: [pool, row.label, row.reset], members: []})
-      windows.get(id).members.push({member: row.member, state: JSON.parse(row.state)})
-    }
-    for (const {key, members} of windows.values()) {
+    for (const {key, members} of this.openWindows(pool)) {
       const simple = members.length === Object.keys(plan).length && members.every(({member, state}) =>
         Object.hasOwn(plan, member) && !state.waiting && Object.keys(state.devices).length === 1)
       if (!simple) continue
       const reserved = members.map(({member, state}) => {
+        const {cap} = plan[member]
         const [device] = Object.keys(state.devices)
         const seat = this.db.prepare('SELECT token,lastSeen FROM devices WHERE member=? AND device=?').get(member, device)
         // A seat nobody ever connected cannot hold or spend an allowance.
-        if (!seat?.token && !seat?.lastSeen) return plan[member].cap
-        const rows = this.rows(key, member)
-        const spent = rows.length && rows.every(r => r.seen >= this.now() - FRESH) ? totalUsed(rows) : null
-        return spent === null ? Infinity : Math.max(plan[member].cap, spent)
+        if (!seat?.token && !seat?.lastSeen) return cap
+        const spent = this.spent(key, member)
+        if (state.cap === cap) return Math.max(cap, spent ?? 0)
+        return spent === null ? Infinity : Math.max(cap, spent)
       })
       if (reserved.reduce((a, b) => a + b, 0) > 100 + 1e-9) continue
       for (const {member, state} of members) {
@@ -197,7 +330,7 @@ export class Hub {
       identifier(device)
       requireThat(typeof paired === 'boolean')
       requireThat(pendingUntil === null || (Number.isSafeInteger(pendingUntil) && pendingUntil > 0))
-      requireThat(this.grant.targets.some(t => sameDevice(t, payload)), 'forbidden', 403)
+      requireThat(this.seats(caller).some(t => sameDevice(t, payload)), 'forbidden', 403)
       const current = targets.find(t => sameDevice(t, payload))
       requireThat(current && current.paired === paired && current.pendingUntil === pendingUntil, 'invite_changed', 409)
       return this.createInvite(member, device, digest(token))
@@ -250,14 +383,16 @@ export class Hub {
       `)
       const cli = redeem.get(digest(token), now, digest(invite), now, 0)
       if (cli) return {token, ...cli}
-      const owner = this.grant?.owner
-      const issuer = owner && this.db.prepare('SELECT token FROM devices WHERE member=? AND device=? AND revoked=0')
-        .get(owner.member, owner.device)?.token
-      requireThat(issuer, 'invalid_invite', 401)
-      const seat = redeem.get(digest(token), now, issuedDigest(issuer, invite), now, 1)
-      // Roll back the entire exchange if the operator withdrew the grant or plan.
-      requireThat(seat && this.inviteTargets(owner, now).some(t => sameDevice(t, seat)), 'invalid_invite', 401)
-      return {token, ...seat}
+      for (const owner of [this.grant?.owner, this.admin]) {
+        const issuer = owner && this.db.prepare('SELECT token FROM devices WHERE member=? AND device=? AND revoked=0')
+          .get(owner.member, owner.device)?.token
+        const seat = issuer && redeem.get(digest(token), now, issuedDigest(issuer, invite), now, 1)
+        if (!seat) continue
+        // Roll back the entire exchange if the operator withdrew the right or plan.
+        requireThat(this.inviteTargets(owner, now).some(t => sameDevice(t, seat)), 'invalid_invite', 401)
+        return {token, ...seat}
+      }
+      throw new HubError('invalid_invite', 401)
     })
   }
 
@@ -432,6 +567,14 @@ export class Hub {
       if (targets) result.inviteTargets = targets
       const quotas = this.quotas(owner)
       if (quotas) result.quotas = quotas
+      if (this.isAdmin({member, device})) result.admin = true
+      const names = this.names([
+        member,
+        ...result.windows.flatMap(w => w.members.map(m => m.member)),
+        ...(quotas ?? []).flatMap(q => Object.keys(q.caps)),
+        ...(targets ?? []).map(t => t.member),
+      ])
+      if (Object.keys(names).length) result.names = names
       return result
     })
   }

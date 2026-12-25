@@ -433,6 +433,76 @@ describe("private invitation RPC transport", () => {
   });
 });
 
+describe("people", () => {
+  const caps = { alice: 60, bob: 20, cat: 20 };
+  function setup(request: (path: string, payload: unknown) => unknown = () => ({})) {
+    const db = new Database(":memory:");
+    cleanup.push(() => db.close());
+    const ledger = new Ledger(db);
+    const connect = (quotas?: { pool: string; caps: Record<string, number> }[], extra = {}) =>
+      ledger.set("connection", {
+        member: "alice",
+        device: "mac",
+        url: endpoint,
+        lastSync: Date.now(),
+        error: null,
+        quotas,
+        ...extra,
+      });
+    const send = vi.fn(async (_url: string, path: string, payload: unknown) => request(path, payload));
+    const peer = new Peer(ledger, { read: async () => "a".repeat(43), write: async () => {} }, send);
+    return { peer, send, connect, ledger };
+  }
+  it("keeps each color with its person and reuses one only when the palette runs out", () => {
+    const { peer, connect } = setup();
+    connect();
+    const colors = (...members: string[]) =>
+      Object.fromEntries(peer.people(["alice", ...members]).map((p) => [p.member, p.color]));
+    expect(colors("bob", "cat")).toEqual({ bob: 0, cat: 1 });
+    expect(colors("cat")).toEqual({ cat: 1 });
+    expect(colors("ann", "bob", "cat")).toEqual({ bob: 0, cat: 1, ann: 2 });
+    expect(colors("cat", "d", "e", "f")).toEqual({ cat: 1, d: 3, e: 4, f: 0 });
+    expect(colors("cat", "d", "e", "f", "g", "h")).toEqual({ cat: 1, d: 3, e: 4, f: 0, g: 2, h: 5 });
+  });
+  it("prefers my private name, falls back to the Hub name and never sends mine", async () => {
+    const { peer, connect, send } = setup();
+    connect(undefined, { names: { bob: "Bob B." } });
+    const name = () => peer.people(["bob", "cat"]).map((p) => p.name);
+    expect(name()).toEqual(["Bob B.", "cat"]);
+    peer.rename(peer.people(["bob"])[0], "Боря");
+    expect(name()).toEqual(["Боря", "cat"]);
+    expect(send).not.toHaveBeenCalled();
+    await peer.disconnect();
+    expect(peer.people(["bob"])).toEqual([]);
+    connect(undefined, { names: { bob: "Bob B." } });
+    expect(name()).toEqual(["Боря", "cat"]);
+    peer.rename(peer.people(["bob"])[0], "");
+    expect(name()).toEqual(["Bob B.", "cat"]);
+  });
+  it("adds and removes people only with the Hub's permission", async () => {
+    const reply = (path: string) =>
+      path === "/v1/member" ? { member: "dan", device: "bb" } : { member: "bob" };
+    const { peer, connect, send } = setup(reply);
+    connect();
+    await expect(peer.addPerson("Dan", 10, [pool])).rejects.toThrow(/Refresh/);
+    await expect(peer.removePerson("bob")).rejects.toThrow(/Refresh/);
+    expect(send).not.toHaveBeenCalled();
+    connect([{ pool, caps }]); // Quotas alone are not enough.
+    await expect(peer.addPerson("Dan", 10, [pool])).rejects.toThrow(/Refresh/);
+    expect(send).not.toHaveBeenCalled();
+    connect([{ pool, caps }], { admin: true });
+    await peer.addPerson("Dan", 10, [pool]);
+    expect(send.mock.lastCall!.slice(1, 3)).toEqual([
+      "/v1/member",
+      { name: "Dan", cap: 10, pools: [pool] },
+    ]);
+    await peer.removePerson("bob");
+    expect(send.mock.lastCall!.slice(1, 3)).toEqual(["/v1/member/remove", { member: "bob" }]);
+    // A reply about somebody else is not a confirmation.
+    await expect(peer.removePerson("cat")).rejects.toThrow(/didn’t remove/);
+  });
+});
+
 it("sends an incomplete period without confirmed steps as unknown, not zero", async () => {
   const { computer } = group();
   const client = computer("bob", "work", 100);

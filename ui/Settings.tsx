@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { defaultPool, inviteLink, parseInvite } from "../invite.js";
 import {
   waitingForUsage,
   type Dashboard,
   type InviteTarget,
   type IssuedInvite,
+  type Person,
   type Policy,
   type QuotaWindow,
 } from "../types.js";
 import type { Act } from "./Usage.js";
-import { grouped, providerName } from "./Compact.js";
+import { grouped, personClass, providerName } from "./Compact.js";
+import { person } from "../distribution.js";
 import { dateTime, percent } from "./format.js";
 
 type Controls = { act: Act; busy: boolean };
@@ -18,7 +20,7 @@ type IssueInvite = (target: InviteTarget) => Promise<IssuedInvite>;
 const seat = (target: InviteTarget) => target.member + " · " + target.device;
 const disclosure = (desktop: boolean) =>
   "Others will see " +
-  (desktop ? "combined BB and Codex Desktop" : "BB") +
+  (desktop ? "combined BB and other Codex" : "BB") +
   " tokens by model, your share of the plan and reset times, including this period. " +
   "Messages and thread titles stay here.";
 
@@ -206,8 +208,12 @@ function SubscriptionForm({
           field("local", "My quota", mine, 1, setMine)
         ) : plan ? (
           members.map((m) =>
-            field("hub:" + m, m === hub?.member ? "My quota" : m, quota(m), least(m), (value) =>
-              setEdits((prev) => ({ ...prev, [m]: value })),
+            field(
+              "hub:" + m,
+              m === hub?.member ? "My quota" : person(hub, m).name,
+              quota(m),
+              least(m),
+              (value) => setEdits((prev) => ({ ...prev, [m]: value })),
             ),
           )
         ) : (
@@ -268,8 +274,8 @@ function SubscriptionForm({
               disabled={!!policy.pool || !w.account}
               onChange={(e) => setDesktop(e.currentTarget.checked)}
             />
-            Count Codex Desktop on this Mac
-            {policy.pool && <small>· Stop sharing to change</small>}
+            Count Codex outside BB on this Mac
+            <small>· {policy.pool ? "Stop sharing to change" : "app, terminal and VS Code"}</small>
           </label>
         )}
         {unsure && (
@@ -311,7 +317,14 @@ function SubscriptionForm({
           earlier.map((x) => (
             <small key={x.id}>
               {x.label} until {dateTime(x.end)} ·{" "}
-              {x.members.map((m) => m.member + " " + percent(m.cap)).join(", ")}
+              {x.members
+                .map(
+                  (m) =>
+                    (m.member === hub?.member ? "Me" : person(hub, m.member).name) +
+                    " " +
+                    percent(m.cap),
+                )
+                .join(", ")}
             </small>
           ))}
         {windows
@@ -478,11 +491,17 @@ function InviteLink({
 
 function Invitation({
   target,
+  name,
+  label,
+  children,
   data,
   issue,
   busy,
 }: {
   target: InviteTarget;
+  name: string;
+  label: ReactNode;
+  children?: ReactNode;
   data: Dashboard;
   issue: IssueInvite;
   busy: boolean;
@@ -529,7 +548,7 @@ function Invitation({
         link={inviteLink(data.hub!.url, issued.code, pools)}
         includes={Object.keys(pools)}
         missing={missing}
-        member={target.member}
+        member={name}
         until={issued.expiresAt}
         close={() => setIssued(undefined)}
       />
@@ -538,8 +557,7 @@ function Invitation({
   return (
     <div className="line">
       <span>
-        {target.member}{" "}
-        <small>{target.paired ? "connected" : pending ? "invited" : "not connected"}</small>
+        {label} <small>{target.paired ? "connected" : pending ? "invited" : "not connected"}</small>
       </span>
       <div className="row">
         {confirm && (
@@ -568,8 +586,258 @@ function Invitation({
             Cancel
           </button>
         )}
+        {!confirm && children}
       </div>
     </div>
+  );
+}
+
+// One person with everything that can be done about them here. A name is a
+// private label. Inviting and removing need the Hub's permission.
+function PersonRow({
+  person: p,
+  data,
+  hub,
+  act,
+  busy,
+  issueInvite,
+}: Controls & { person: Person; data: Dashboard; hub: Hub; issueInvite?: IssueInvite }) {
+  const [mode, setMode] = useState<"" | "name" | "remove">("");
+  const [name, setName] = useState(p.name);
+  const targets = issueInvite ? (hub.inviteTargets ?? []).filter((t) => t.member === p.member) : [];
+  const seen = Math.max(
+    0,
+    ...data.windows.flatMap((w) =>
+      w.members.filter((m) => m.member === p.member).map((m) => m.lastSeen ?? 0),
+    ),
+  );
+  const label = (
+    <>
+      <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
+      {p.name}
+    </>
+  );
+  if (mode === "name")
+    return (
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy) return;
+          setMode("");
+          if (name.trim() !== p.name) void act({ type: "rename", member: p.member, name: name.trim() });
+        }}
+      >
+        <input
+          className="qs-name"
+          aria-label={"Name for " + p.name}
+          autoFocus
+          maxLength={40}
+          placeholder="Original name"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+        />
+        <button type="submit" className="primary" disabled={busy}>
+          Save
+        </button>
+        <button type="button" onClick={() => setMode("")}>
+          Cancel
+        </button>
+        <small>Only you see this name</small>
+      </form>
+    );
+  if (mode === "remove")
+    return (
+      <div className="line">
+        <span>
+          {label} <small>loses access now. Past usage stays and the quota becomes free.</small>
+        </span>
+        <span className="row">
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => {
+              setMode("");
+              void act({ type: "removePerson", member: p.member });
+            }}
+          >
+            Remove {p.name}
+          </button>
+          <button type="button" onClick={() => setMode("")}>
+            Cancel
+          </button>
+        </span>
+      </div>
+    );
+  const actions = (
+    <>
+      <button
+        type="button"
+        className="link"
+        aria-label={"Rename " + p.name}
+        disabled={busy}
+        onClick={() => {
+          setName(p.name);
+          setMode("name");
+        }}
+      >
+        Rename
+      </button>
+      {hub.admin && hub.quotas?.some((q) => Object.hasOwn(q.caps, p.member)) && (
+        <button
+          type="button"
+          className="link"
+          aria-label={"Remove " + p.name}
+          disabled={busy}
+          onClick={() => setMode("remove")}
+        >
+          Remove
+        </button>
+      )}
+    </>
+  );
+  if (!targets.length)
+    return (
+      <div className="line">
+        <span>
+          {label} <small>{seen ? "synced " + dateTime(seen) : "no usage yet"}</small>
+        </span>
+        <div className="row">{actions}</div>
+      </div>
+    );
+  return targets.map((target, i) => (
+    <Invitation
+      key={JSON.stringify([hub.url, seat(target), target.paired])}
+      target={target}
+      name={p.name}
+      label={
+        <>
+          {label}
+          {targets.length > 1 && " · " + target.device}
+        </>
+      }
+      data={data}
+      issue={issueInvite!}
+      busy={busy}
+    >
+      {i === 0 && actions}
+    </Invitation>
+  ));
+}
+
+// A new share comes from the free part of each plan, then from my own quota.
+// Nobody else's quota changes.
+export function quotaAfter(caps: Record<string, number>, me: string, cap: number) {
+  const free = 100 - Object.values(caps).reduce((n, x) => n + x, 0);
+  return Math.round((caps[me] - Math.max(0, cap - free)) * 100) / 100;
+}
+
+function AddPerson({ data, hub, act, busy }: Controls & { data: Dashboard; hub: Hub }) {
+  const plans = (hub.quotas ?? []).filter((q) => Object.hasOwn(q.caps, hub.member));
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [cap, setCap] = useState("10");
+  const [skipped, setSkipped] = useState<string[]>([]);
+  if (!hub.admin || !plans.length) return null;
+  if (!open)
+    return (
+      <div>
+        <button type="button" disabled={busy} onClick={() => setOpen(true)}>
+          Add person
+        </button>
+      </div>
+    );
+  const rows = plans.map((q) => {
+    const w = data.windows.find((x) => x.policy.pool === q.pool);
+    const left = quotaAfter(q.caps, hub.member, +cap || 0);
+    const on = !skipped.includes(q.pool);
+    return {
+      pool: q.pool,
+      name: w ? providerName(w.provider) : q.pool,
+      before: q.caps[hub.member],
+      left,
+      on,
+      fits: left === q.caps[hub.member] || left >= 1,
+    };
+  });
+  const chosen = rows.filter((r) => r.on);
+  const valid = !!name.trim() && validQuota(cap, 1) && chosen.length > 0 && chosen.every((r) => r.fits);
+  return (
+    <form
+      className="flow close divide"
+      aria-label="Add person"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy || !valid) return;
+        void act({
+          type: "addPerson",
+          name: name.trim(),
+          cap: +cap,
+          pools: chosen.map((r) => r.pool),
+        });
+      }}
+    >
+      <div className="row">
+        <label className="row">
+          Name
+          <input
+            className="qs-name"
+            autoFocus
+            required
+            maxLength={40}
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+          />
+        </label>
+        <label className="row">
+          Quota
+          <span className="qs-percent">
+            <input
+              type="number"
+              step="any"
+              min="1"
+              max="100"
+              required
+              value={cap}
+              onChange={(e) => setCap(e.currentTarget.value)}
+            />
+            %
+          </span>
+        </label>
+      </div>
+      {rows.map((r) => (
+        <label className="row" key={r.pool}>
+          <input
+            type="checkbox"
+            checked={r.on}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              setSkipped((prev) => (on ? prev.filter((x) => x !== r.pool) : [...prev, r.pool]));
+            }}
+          />
+          {r.name}
+          {r.on && validQuota(cap, 1) && (
+            <small className={r.fits ? "" : "warn"}>
+              {!r.fits
+                ? "· not enough left"
+                : r.left === r.before
+                  ? "· from the free share"
+                  : "· my quota " + percent(r.before) + " → " + percent(r.left)}
+            </small>
+          )}
+        </label>
+      ))}
+      <div className="row">
+        <button type="submit" className="primary" disabled={busy || !valid}>
+          Add
+        </button>
+        <button type="button" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+        <small>Then send them an invite. The Hub shows this name to everyone.</small>
+      </div>
+    </form>
   );
 }
 
@@ -591,9 +859,12 @@ export function shareable(data: Dashboard, pools: Record<string, string>) {
 function Join({ data, act, busy }: Controls & { data: Dashboard }) {
   const [text, setText] = useState("");
   const [skipped, setSkipped] = useState<string[]>([]);
+  const [outside, setOutside] = useState<boolean>();
   const link = parseInvite(text);
   const matches = link ? shareable(data, link.pools) : [];
   const chosen = matches.filter((w) => !skipped.includes(w.subscription));
+  const codex = chosen.find((w) => w.provider === "codex" && w.account);
+  const desktop = !!codex && (outside ?? !!codex.policy.includeDesktop);
   return (
     <form
       className="flow close"
@@ -601,7 +872,12 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
         e.preventDefault();
         if (busy || !link) return;
         // Keep the text. A failed check leaves the one-time link unused.
-        void act({ type: "join", ...link, share: chosen.map((w) => w.subscription) });
+        void act({
+          type: "join",
+          ...link,
+          share: chosen.map((w) => w.subscription),
+          ...(codex && { desktop }),
+        });
       }}
     >
       <label>
@@ -631,10 +907,20 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
                 }}
               />
               Share {providerName(w.provider)}
-              {w.policy.includeDesktop && " · BB and Codex Desktop"}
             </label>
           ))}
-          {chosen.length > 0 && <small>{disclosure(chosen.some((w) => w.policy.includeDesktop))}</small>}
+          {codex && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={desktop}
+                onChange={(e) => setOutside(e.currentTarget.checked)}
+              />
+              Count Codex outside BB on this Mac
+              <small>· app, terminal and VS Code</small>
+            </label>
+          )}
+          {chosen.length > 0 && <small>{disclosure(desktop)}</small>}
           <div>
             <button type="submit" className="primary" disabled={busy}>
               {chosen.length ? "Connect and share" : "Connect"}
@@ -658,18 +944,22 @@ function Connected({
   issueInvite?: IssueInvite;
 }) {
   const [confirm, setConfirm] = useState(false);
+  const people = hub.people ?? [];
   return (
     <>
-      {issueInvite &&
-        hub.inviteTargets?.map((target) => (
-          <Invitation
-            key={JSON.stringify([hub.url, seat(target), target.paired])}
-            target={target}
-            data={data}
-            issue={issueInvite}
-            busy={busy}
-          />
-        ))}
+      {people.map((p) => (
+        <PersonRow
+          key={JSON.stringify([hub.url, p.member])}
+          person={p}
+          data={data}
+          hub={hub}
+          act={act}
+          busy={busy}
+          issueInvite={issueInvite}
+        />
+      ))}
+      {/* A successful addition closes the form. A failed one keeps the input. */}
+      <AddPerson key={people.map((p) => p.member).join()} data={data} hub={hub} act={act} busy={busy} />
       <div className="line">
         <small title={hub.url}>
           Connected as {hub.member} · {hub.device} · synced {dateTime(hub.lastSync)}

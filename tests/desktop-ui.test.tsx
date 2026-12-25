@@ -116,9 +116,9 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
     .replace(/[\s]+/g, " ");
 }
 describe("Mac usage dashboard", () => {
-  it("splits BB and Codex Desktop once, without log internals or private titles", () => {
+  it("splits BB and other Codex once, without log internals or private titles", () => {
     const page = render();
-    expect(page).toContain("BB24,000≈4%Codex Desktop13,000≈3%");
+    expect(page).toContain("BB24,000≈4%Codex outside BB13,000≈3%");
     expect(page).not.toMatch(/auto-review|matched|Skipped|Tracking since|private|internal/);
     expect(page.match(/Open thread/g)).toHaveLength(1);
   });
@@ -140,7 +140,7 @@ describe("Mac usage dashboard", () => {
         used: null,
         personalUsed: null,
       });
-      expect(page).toContain("BB12,000—Codex Desktop——");
+      expect(page).toContain("BB12,000—Codex outside BB——");
       expect(page).toContain("BB only");
     }
     expect(render({ mac: { ...snapshot, status: "partial" } })).toContain("minimum usage shown");
@@ -156,12 +156,12 @@ describe("Mac usage dashboard", () => {
     expect(connected).toMatch(/<input type="checkbox"\/?>Share<\/label>/);
     expect(connected).not.toContain(">Save");
   });
-  it("offers Codex Desktop only for Codex and locks it while shared", () => {
-    expect(render({}, true)).toContain("Count Codex Desktop on this Mac");
-    expect(render({ provider: "gemini" }, true)).not.toContain("Count Codex Desktop");
+  it("offers Codex outside BB only for Codex and locks it while shared", () => {
+    expect(render({}, true)).toContain("Count Codex outside BB on this Mac");
+    expect(render({ provider: "gemini" }, true)).not.toContain("Count Codex");
     const policy = { ...active.policy, pool: "team", shareDesktop: true };
     const html = renderHTML({ shared: true, policy }, true);
-    expect(html).toMatch(/<input[^>]*disabled=""[^>]*>Count Codex Desktop on this Mac/);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*>Count Codex outside BB on this Mac/);
     expect(html).toMatch(/<input[^>]*checked[^>]*>Share<\/label>/);
     expect(html).not.toMatch(/Others will see|>Save/);
   });

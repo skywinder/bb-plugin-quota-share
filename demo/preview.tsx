@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { filterHistory } from "../ui/History.tsx";
 import { DashboardView } from "../ui/Dashboard.tsx";
+import { quotaAfter } from "../ui/Settings.tsx";
 
 const now = Date.now();
-function example(id, provider, label, start, end, total, used, personalUsed, peer, pool, models) {
+const caps = { alex: 50, max: 25, ann: 15, leo: 10 };
+function example(id, provider, label, start, end, total, used, personalUsed, peers, pool, models) {
   const sessions = models.map(([model, tokens], i) => ({
     model,
     tokens,
@@ -48,14 +50,14 @@ function example(id, provider, label, start, end, total, used, personalUsed, pee
             models: sessions,
             lastSeen: now - 12000,
           },
-          {
-            member: "max",
-            cap: 50,
-            tokens: 510200,
-            used: peer,
-            models: [{ model: models[0][0], tokens: 510200 }],
-            lastSeen: now - 95000,
-          },
+          ...["max", "ann", "leo"].map((member, i) => ({
+            member,
+            cap: caps[member],
+            tokens: 21000 * peers[i],
+            used: peers[i],
+            models: [{ model: models[0][0], tokens: 21000 * peers[i] }],
+            lastSeen: now - 45000,
+          })),
         ]
       : [],
     source: used == null ? "unknown" : "automatic",
@@ -81,8 +83,19 @@ const hub = {
   device: "MacBook Air",
   lastSync: now - 12000,
   error: null,
-  inviteTargets: [{ member: "max", device: "bb", paired: false, pendingUntil: null }],
-  quotas: [{ pool: "codex", caps: { alex: 50, max: 50 } }],
+  admin: true,
+  inviteTargets: ["max", "ann", "leo"].map((member) => ({
+    member,
+    device: "bb",
+    paired: member !== "leo",
+    pendingUntil: null,
+  })),
+  quotas: [{ pool: "codex", caps }],
+  people: [
+    { member: "max", name: "Max", color: 0 },
+    { member: "ann", name: "Ann · design", color: 1 },
+    { member: "leo", name: "Leo", color: 2 },
+  ],
 };
 const day = 86400000,
   hour = 3600000;
@@ -167,12 +180,12 @@ function macWindow(policy) {
 }
 const scenario = {
   windows: [
-    example("a", "Codex", "7d", now - 4 * day, now + 3 * day, 60, 18, 24, 36, "codex", [
+    example("a", "Codex", "7d", now - 4 * day, now + 3 * day, 60, 24, 24, [18, 9, 4], "codex", [
       ["gpt-5.4", 320120],
       ["gpt-5.4-mini", 121400],
       ["gpt-5.3-codex", 43550],
     ]),
-    example("b", "Codex", "5h", now - 3 * hour, now + 2 * hour, 82, 36, 41, 41, "codex", [
+    example("b", "Codex", "5h", now - 3 * hour, now + 2 * hour, 82, 41, 41, [17, 13, 6], "codex", [
       ["gpt-5.4", 181250],
       ["gpt-5.3-codex", 32890],
     ]),
@@ -264,6 +277,49 @@ function Preview() {
       act={async (a) => {
         if (a.type === "disconnect" || a.type === "join")
           throw Error("Hub connections are disabled in the preview.");
+        if (a.type === "rename" || a.type === "removePerson" || a.type === "addPerson") {
+          setData((d) => {
+            const { people, inviteTargets, quotas } = d.hub;
+            if (a.type === "rename")
+              return {
+                ...d,
+                hub: {
+                  ...d.hub,
+                  people: people.map((p) =>
+                    p.member === a.member ? { ...p, name: a.name || a.member } : p,
+                  ),
+                },
+              };
+            const member = a.type === "addPerson" ? "person-" + people.length : a.member;
+            const keep = (x) => x.member !== member;
+            const added = a.type === "addPerson";
+            return {
+              ...d,
+              windows: d.windows.map((w) => ({ ...w, members: w.members.filter(keep) })),
+              hub: {
+                ...d.hub,
+                people: [
+                  ...people.filter(keep),
+                  ...(added ? [{ member, name: a.name, color: people.length }] : []),
+                ],
+                inviteTargets: [
+                  ...inviteTargets.filter(keep),
+                  ...(added ? [{ member, device: "bb", paired: false, pendingUntil: null }] : []),
+                ],
+                quotas: quotas.map((q) => {
+                  const { [member]: _, ...rest } = q.caps;
+                  return {
+                    ...q,
+                    caps: added
+                      ? { ...rest, alex: quotaAfter(rest, "alex", a.cap), [member]: a.cap }
+                      : rest,
+                  };
+                }),
+              },
+            };
+          });
+          return;
+        }
         if (a.type === "visibility" || a.type === "sharedOnly") {
           setData((d) => {
             const display = d.display ?? { sharedOnly: false, hidden: [] };

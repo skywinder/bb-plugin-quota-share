@@ -46,7 +46,7 @@ const blockedReason = (w: LocalWindow) => {
     w.provider +
     " · " +
     displayLabel(w.label) +
-    (w.mac?.checkedAt ? " · BB + Codex Desktop" : "") +
+    (w.mac?.checkedAt ? " · BB + Codex outside BB" : "") +
     " · " +
     detail +
     (w.source === "budget"

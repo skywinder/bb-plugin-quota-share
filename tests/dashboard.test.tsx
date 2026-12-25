@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DashboardView } from "../ui/Dashboard.js";
-import { customRules, inviteMessage, poolsFor, shareable, simplePolicy } from "../ui/Settings.js";
+import {
+  customRules,
+  inviteMessage,
+  poolsFor,
+  quotaAfter,
+  shareable,
+  simplePolicy,
+} from "../ui/Settings.js";
 import type { Dashboard, Policy, QuotaWindow, Pause, Session } from "../types.js";
 
 const now = Date.UTC(2026, 11, 1);
@@ -95,8 +102,8 @@ describe("usage", () => {
     const text = plain(html);
     expect(text).toContain("60%");
     expect(text).toContain("Me ≈24% of 50% friend ≈12% of 15% Others ≈24%");
-    expect(html).toContain('class="aq-me" style="width:24%"');
-    expect(html).toContain('class="aq-peer" style="width:12%"');
+    expect(html).toContain('class="aq-me" title="Me ≈24%" style="width:24%"');
+    expect(html).toContain('class="aq-p0" title="friend ≈12%" style="width:12%"');
     expect(html).toContain('class="aq-rest" style="width:24%"');
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
@@ -195,13 +202,13 @@ describe("quota settings", () => {
   it("tells when a saved quota has not reached the open period", () => {
     const quotas = [{ pool: "codex", caps: { owner: 70, friend: 30 } }];
     const html = render({ hub: { ...hub, quotas }, windows: [pooled] }, true);
-    expect(plain(html)).toMatch(/7d until Dec 1.* · owner 50%, friend 15%/);
+    expect(plain(html)).toMatch(/7d until Dec 1.* · Me 50%, friend 15%/);
     const applied = render({ hub: { ...hub, quotas: [plan] }, windows: [pooled] }, true);
     expect(plain(applied)).not.toMatch(/until Dec/);
     // Only the second window or only the friend may lag behind.
     const late = { ...pooled, id: "w2", label: "5h", members: [member, { ...friend, cap: 50 }] };
     const both = render({ hub: { ...hub, quotas: [plan] }, windows: [pooled, late] }, true);
-    expect(plain(both)).toMatch(/5h until Dec 1.* · owner 50%, friend 50%/);
+    expect(plain(both)).toMatch(/5h until Dec 1.* · Me 50%, friend 50%/);
   });
   it("names hidden saved rules and clears them only on request", () => {
     const custom: Policy = {
@@ -315,14 +322,47 @@ describe("invitations", () => {
   const seat = { member: "friend", device: "bb", pendingUntil: null, paired: false };
   it("offers them only for Hub-authorized seats", () => {
     expect(render({ hub }, true)).not.toContain(">Invite<");
-    const invited = { ...hub, inviteTargets: [seat] };
+    const people = [{ member: "friend", name: "friend", color: 0 }];
+    const invited = { ...hub, people, inviteTargets: [seat] };
     expect(render({ hub: invited })).not.toContain(">Invite<");
     const active = render({ hub: invited }, true);
     expect(active).toContain(">Invite</button>");
     expect(active).toContain('title="friend · bb"');
-    const paired = render({ hub: { ...hub, inviteTargets: [{ ...seat, paired: true }] } }, true);
+    const paired = render({ hub: { ...hub, people, inviteTargets: [{ ...seat, paired: true }] } }, true);
     expect(paired).toContain(">Reinvite</button>");
     expect(paired).toContain("Disconnect");
+  });
+  it("lets anyone name people but only the Hub's administrator add or remove them", () => {
+    const people = [
+      { member: "friend", name: "Аня", color: 0 },
+      { member: "second", name: "Bo", color: 1 },
+    ];
+    const guest = render({ hub: { ...hub, people }, windows: [pooled] }, true);
+    expect(guest).toContain('aria-label="Rename Аня"');
+    expect(guest).toContain('aria-label="Rename Bo"');
+    expect(guest).not.toMatch(/aria-label="Remove |>Add person</);
+    const quotas = [{ pool: "codex", caps: { owner: 70, friend: 20, second: 10 } }];
+    const seats = ["friend", "second"].map((member) => ({ ...seat, member }));
+    const editor = render({ hub: { ...hub, people, quotas }, windows: [pooled] }, true);
+    expect(editor).toMatch(/Bo<span class="qs-percent"><input/);
+    expect(editor).not.toMatch(/aria-label="Remove |>Add person</);
+    const admin = render(
+      { hub: { ...hub, admin: true, people, quotas, inviteTargets: seats }, windows: [pooled] },
+      true,
+    );
+    expect(admin.match(/>Invite</g)).toHaveLength(2);
+    expect(admin).toContain('aria-label="Remove Bo"');
+    expect(admin).toContain(">Add person<");
+    // The quota fields use the same names.
+    expect(admin).toMatch(/Bo<span class="qs-percent"><input[^>]*value="10"/);
+    const usage = plain(render({ hub: { ...hub, people }, windows: [pooled] }));
+    expect(usage).toContain("Аня");
+    expect(usage).not.toContain("friend");
+  });
+  it("takes a new quota from the free share first, then from mine", () => {
+    expect(quotaAfter({ owner: 70, friend: 20 }, "owner", 10)).toBe(70);
+    expect(quotaAfter({ owner: 70, friend: 20 }, "owner", 25)).toBe(55);
+    expect(quotaAfter({ owner: 85, friend: 15 }, "owner", 10.5)).toBe(74.5);
   });
   it("shows one masked field to someone who has a link", () => {
     const html = render({}, true);

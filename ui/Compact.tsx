@@ -1,6 +1,6 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
-import type { CompactSnapshot, CompactWindow, QuotaWindow } from "../types.js";
+import type { CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
 
 type Row = CompactWindow | QuotaWindow;
@@ -180,7 +180,9 @@ export function badge(data: CompactSnapshot) {
 }
 
 const bounded = (n: number) => Math.max(0, Math.min(100, n));
-export type Part = { value: number | null; kind: "me" | "peer" };
+// People keep their own color. Everyone beyond the palette shares a neutral one.
+export const personClass = (color: number) => "aq-p" + Math.min(color, 5);
+export type Part = { value: number | null; person?: Pick<Person, "name" | "color"> };
 // One scale everywhere: the whole bar is the subscription and the tick is my
 // quota. Known shares come first. A remainder nobody can attribute is hatched,
 // and shares that contradict the reported total are not drawn at all.
@@ -221,7 +223,12 @@ export function UsageBar({
         <span className="aq-fill">
           {fits &&
             shares.map((p, i) => (
-              <i key={i} className={"aq-" + p.kind} style={{ width: p.value + "%" }} />
+              <i
+                key={i}
+                className={p.person ? personClass(p.person.color) : "aq-me"}
+                title={(p.person?.name ?? "Me") + " " + percent(p.value, true)}
+                style={{ width: p.value + "%" }}
+              />
             ))}
           {left > 1e-6 && (
             <i
@@ -315,10 +322,10 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       w.source === "budget"
                         ? []
                         : [
-                            { kind: "me", value: "me" in w ? w.me : amount(w) },
-                            ...(("peers" in w && w.peers) || []).map((value) => ({
-                              kind: "peer" as const,
-                              value,
+                            { value: "me" in w ? w.me : amount(w) },
+                            ...(("peers" in w && w.peers) || []).map((p) => ({
+                              value: p.used,
+                              person: p,
                             })),
                           ]
                     }
@@ -349,8 +356,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
           <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
         )}
         <Info label="Reading the bars">
-          The whole bar is the subscription. Green is me, purple is other members, grey is the rest and
-          the tick is my quota. A striped part can’t be attributed yet.
+          The whole bar is the subscription. Green is me, each person has their own color, grey is the
+          rest and the tick is my quota. A striped part can’t be attributed yet.
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
         </Info>
       </div>
@@ -458,6 +465,17 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
             {own(focus)} of {percent(focus.cap)}
           </strong>
         </button>
+      )}
+      {!folded && !!focus?.peers?.length && (
+        <div className="aq-people" role="group" aria-label="Other people in this period">
+          {focus.peers.map((p) => (
+            <span key={p.name}>
+              <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
+              <span className="clip">{p.name}</span>
+              <strong>{old(focus, data.now) ? "—" : percent(p.used, true)}</strong>
+            </span>
+          ))}
+        </div>
       )}
     </div>
   );

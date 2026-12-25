@@ -54,6 +54,17 @@ const clients = new Set([
   "remote_ios",
   "automation_heartbeat_scheduled",
 ]);
+// Codex used outside BB. The app names what started a turn. Terminal, editor and
+// SDK sessions may not, so their client alone identifies them.
+const direct = new Set([
+  "codex-tui",
+  "codex_cli_rs",
+  "codex_exec",
+  "codex_vscode",
+  "codex_work_desktop",
+  "codex_sdk_ts",
+]);
+const origins = ["bb", "Codex Desktop", ...direct];
 const fields = ["tokens", "input", "output", "cacheRead", "cacheWrite", "reasoning"] as const;
 const sameCounts = (a: Stat, b: Stat) => fields.every((k) => a[k] === b[k]);
 const duration = (p: Period) => (p.end ? (p.end - p.start) / 60_000 : 0);
@@ -86,9 +97,9 @@ async function inventory(root: string, start: number): Promise<Native[]> {
       .prepare(
         `SELECT id, creator_account_id account, rollout_path path, originator,
       COALESCE(created_at_ms,created_at*1000) created FROM threads WHERE updated_at>=?
-      AND creator_account_id IS NOT NULL AND originator IN ('bb','Codex Desktop') ORDER BY created, id`,
+      AND creator_account_id IS NOT NULL AND originator IN (${origins.map(() => "?").join()}) ORDER BY created, id`,
       )
-      .all(Math.floor(start / 1000) - 1) as unknown as Native[];
+      .all(Math.floor(start / 1000) - 1, ...origins) as unknown as Native[];
   } finally {
     db.close();
   }
@@ -145,7 +156,8 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         continue;
       }
       seen.add(fingerprint);
-      const desktop = step.trigger !== null && clients.has(step.trigger);
+      const desktop =
+        direct.has(row.originator) || (step.trigger !== null && clients.has(step.trigger));
       if (!desktop && (row.originator !== "bb" || step.trigger !== null)) {
         skipped++;
         skippedTokens += step.tokens;
@@ -459,7 +471,7 @@ export class DesktopUsage {
         origin,
         threadId: origin + "-" + e.key,
         session: e.key,
-        title: e.desktop ? "Codex Desktop" : "BB before install",
+        title: e.desktop ? "Codex outside BB" : "BB before install",
         last: 0,
         eventCount: 0,
         model: e.model,

@@ -17,7 +17,7 @@ import {
   IconButton,
 } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
-import { distribution } from "../distribution.js";
+import { distribution, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -162,7 +162,11 @@ function MacUsage({ w }: { w: QuotaWindow }) {
       <table className="sources" aria-label="Usage by app">
         <tbody>
           {row("BB", mac.bbTokens, mac.bbUsed)}
-          {row("Codex Desktop", snapshot ? mac.desktopTokens : null, snapshot ? mac.desktopUsed : null)}
+          {row(
+            "Codex outside BB",
+            snapshot ? mac.desktopTokens : null,
+            snapshot ? mac.desktopUsed : null,
+          )}
         </tbody>
       </table>
       {mac.status !== "ready" && (
@@ -271,7 +275,7 @@ function Details({
       {peers.map((m) => (
         <div className="line note" key={m.member}>
           <span>
-            {m.member} · {count(m.tokens)} tokens
+            {person(data.hub, m.member).name} · {count(m.tokens)} tokens
           </span>
           <span>Synced {dateTime(m.lastSeen)}</span>
         </div>
@@ -370,10 +374,7 @@ function SubscriptionRow({
       </div>
       <UsageBar
         total={total}
-        parts={[
-          { kind: "me", value: d.me },
-          ...d.peers.map((p) => ({ kind: "peer" as const, value: p.used })),
-        ]}
+        parts={[{ value: d.me }, ...d.peers.map((p) => ({ value: p.used, person: p }))]}
         attributed={d.others !== null}
         cap={w.source === "budget" ? null : w.cap}
         tone={tone}

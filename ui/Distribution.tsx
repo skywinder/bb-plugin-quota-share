@@ -1,5 +1,6 @@
 import { Info } from "./Info.js";
-import type { distribution } from "../distribution.js";
+import { person, type distribution } from "../distribution.js";
+import { personClass } from "./Compact.js";
 import type { Dashboard, QuotaWindow } from "../types.js";
 import { count, percent, shortCount } from "./format.js";
 
@@ -15,7 +16,7 @@ export function Distribution({ d, w, hub }: Props) {
   const budget = w.source === "budget" && w.personalUsed !== null;
   const figure = (name: string, kind: string, value: string, cap?: number, hint?: string) => (
     <span key={kind + name} title={hint}>
-      <i aria-hidden="true" className={"qs-dot aq-" + kind} />
+      <i aria-hidden="true" className={"qs-dot " + kind} />
       {name} <strong>{value}</strong>
       {cap !== undefined && (value.endsWith("tok") ? " · quota " : " of ") + percent(cap)}
     </span>
@@ -26,17 +27,20 @@ export function Distribution({ d, w, hub }: Props) {
     <div className="qs-stats" role="group" aria-label="Subscription usage by member">
       {figure(
         "Me",
-        "me",
+        "aq-me",
         budget ? percent(w.personalUsed) : show(d.me, d.localTokens),
         w.cap,
         count(d.localTokens) + " tokens",
       )}
       {budget && <span>of my token budget</span>}
       {d.peers.map((p) =>
-        figure(p.member, "peer", show(p.used, p.tokens), p.cap, count(p.tokens) + " tokens"),
+        figure(p.name, personClass(p.color), show(p.used, p.tokens), p.cap, count(p.tokens) + " tokens"),
       )}
-      {waiting.map((p) => figure(p.member, "peer", "—", p.cap, "Waiting for first sync"))}
-      {figure("Others", "rest", percent(d.others, true))}
+      {waiting.map((p) => {
+        const { name, color } = person(hub, p.member);
+        return figure(name, personClass(color), "—", p.cap, "Waiting for first sync");
+      })}
+      {figure("Others", "aq-rest", percent(d.others, true))}
       {note && (
         <b className="warn" title={note} aria-label={note}>
           *

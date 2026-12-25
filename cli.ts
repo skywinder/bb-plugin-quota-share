@@ -112,7 +112,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 w.mac &&
                   "BB " +
                     count(w.mac.bbTokens) +
-                    " · Codex Desktop " +
+                    " · Codex outside BB " +
                     (w.mac.checkedAt ? count(w.mac.desktopTokens) : "—") +
                     " · " +
                     w.mac.status,
@@ -134,7 +134,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
           },
         }),
         history: cliCommand({
-          summary: "BB history for 7 or 30 calendar days, excluding Codex Desktop",
+          summary: "BB history for 7 or 30 calendar days, excluding Codex outside BB",
           options: {
             days: {
               type: "enum",

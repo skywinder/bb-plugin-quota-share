@@ -290,6 +290,28 @@ it("shares exactly the chosen subscriptions when joining and validates them befo
   });
 });
 
+it("counts Codex outside BB from the first shared record only when the person joining asks for it", async () => {
+  for (const desktop of [undefined, true, false]) {
+    const { bb, harness, ledger } = fixture();
+    const subscription = subKey(meta);
+    ledger.configure(subscription, DEFAULT_POLICY);
+    await plugin(bb);
+    vi.spyOn(Peer.prototype, "join").mockResolvedValue(undefined);
+    vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
+    await harness.callRpc("action", {
+      type: "join",
+      url: "https://example.org",
+      invite: "a".repeat(43),
+      pools: { codex: "team" },
+      share: [subscription],
+      ...(desktop !== undefined && { desktop }),
+    });
+    const { policy } = ledger.find(subscription)!;
+    expect([!!policy.includeDesktop, !!policy.shareDesktop]).toEqual([!!desktop, !!desktop]);
+    expect(policy.pool).toBe("team");
+  }
+});
+
 it("saves shared quotas on the Hub first and keeps local ones untouched when it refuses", async () => {
   const { bb, harness, ledger } = fixture();
   const subscription = subKey(meta);
@@ -318,7 +340,7 @@ it("saves shared quotas on the Hub first and keeps local ones untouched when it 
   );
 });
 
-it("projects anonymous member shares and drops saved manual calibration on request", async () => {
+it("shows named member shares without IDs and drops saved manual calibration on request", async () => {
   const { bb, harness, ledger, read } = fixture();
   const subscription = subKey(meta);
   ledger.configure(subscription, { ...DEFAULT_POLICY, pool: "team" });
@@ -346,8 +368,19 @@ it("projects anonymous member shares and drops saved manual calibration on reque
     ],
   });
   await plugin(bb);
+  const rename = (name: string, member = "private-friend") =>
+    harness.callRpc("action", { type: "rename", member, name }) as Promise<Dashboard>;
+  const renamed = await rename(" Аня ");
+  expect(renamed.hub?.people).toEqual([{ member: "private-friend", name: "Аня", color: 0 }]);
+  for (const bad of [
+    rename("x".repeat(41)),
+    rename("a\nb"),
+    rename("Me", "owner"),
+    rename("X", "nobody"),
+  ])
+    await expect(bad).rejects.toThrow();
   const row = (await read()).windows.find((x) => x.id === w.id)!;
-  expect(row).toMatchObject({ shared: true, peers: [20] });
+  expect(row).toMatchObject({ shared: true, peers: [{ name: "Аня", color: 0, used: 20 }] });
   expect(row.others).toBeCloseTo(78 - row.personalUsed! - 20);
   expect(JSON.stringify(row)).not.toContain("private-");
 
