@@ -31,7 +31,7 @@ export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
           </div>
           {confirm ? (
             <div className="row">
-              <span>Перейти к локальным лимитам и отключить это устройство?</span>
+              <span>Отключить устройство от Hub? Уже переданные итоги останутся на сервере.</span>
               <button disabled={busy} type="button" onClick={() => setConfirm(false)}>
                 Отмена
               </button>
@@ -121,6 +121,19 @@ export function periodBudgets(saved: Policy["budgets"], edits: Record<string, st
   return result;
 }
 
+// A consent belongs to one pool. Removing it must never switch off local accounting.
+export function desktopPolicy(
+  saved: Policy,
+  includeDesktop: boolean,
+  pool: string,
+  approvedPool: string,
+) {
+  if (saved.pool && includeDesktop !== !!saved.includeDesktop) return null;
+  const shareDesktop = includeDesktop && !!pool.trim();
+  if (shareDesktop && pool.trim() !== approvedPool) return null;
+  return { includeDesktop, shareDesktop };
+}
+
 export function PolicyForm({
   w,
   windows,
@@ -163,7 +176,14 @@ export function PolicyForm({
     restoreWeights || weightLabels.some(([key]) => +weights[key] !== (w.policy.weights?.[key] ?? 1));
   const [pool, setPool] = useState(w.policy.pool);
   const [includeDesktop, setDesktop] = useState(w.policy.includeDesktop ?? false);
-  const mac = w.provider === "codex" && !pool.trim() && includeDesktop;
+  const [approvedPool, approvePool] = useState(
+    w.policy.includeDesktop && w.policy.shareDesktop ? w.policy.pool : "",
+  );
+  const codex = w.provider === "codex";
+  const mac = codex && includeDesktop;
+  const sharing = !!pool.trim();
+  const desktop = codex ? desktopPolicy(w.policy, mac, pool, approvedPool) : {};
+  const consent = mac && sharing && pool.trim() === approvedPool;
   const [enabled, setEnabled] = useState(w.policy.enabled);
   const [automatic, setAutomatic] = useState(w.policy.automatic ?? true);
   const [autoPause, setAutoPause] = useState(w.policy.autoPause ?? "observed");
@@ -182,8 +202,9 @@ export function PolicyForm({
     (budget === "" ? null : +budget) !== w.policy.budget ||
     budgetsChanged ||
     weightsChanged ||
-    pool !== w.policy.pool ||
+    pool.trim() !== w.policy.pool ||
     mac !== !!w.policy.includeDesktop ||
+    consent !== !!w.policy.shareDesktop ||
     enabled !== w.policy.enabled ||
     automatic !== (w.policy.automatic ?? true) ||
     autoPause !== (w.policy.autoPause ?? "observed") ||
@@ -196,7 +217,7 @@ export function PolicyForm({
       className="flow box"
       onSubmit={(e) => {
         e.preventDefault();
-        if (busy || !changed) return;
+        if (busy || !changed || !desktop) return;
         const { weights: savedWeights, ...existing } = w.policy;
         void act({
           type: "save",
@@ -228,7 +249,7 @@ export function PolicyForm({
                 },
               }),
             pool: pool.trim(),
-            ...(w.provider === "codex" && { includeDesktop: mac }),
+            ...desktop,
           },
         });
       }}
@@ -240,21 +261,35 @@ export function PolicyForm({
           Автостоп
         </label>
       </div>
-      {w.provider === "codex" && !pool.trim() && (
+      {codex && (
         <div className="flow close">
           <label className="row">
             <input
               type="checkbox"
               checked={includeDesktop}
-              onChange={(e) => setDesktop(e.target.checked)}
+              disabled={!!w.policy.pool}
+              onChange={(e) => {
+                setDesktop(e.target.checked);
+                approvePool("");
+              }}
             />
             Учитывать Codex Desktop на этом Mac
           </label>
-          <small>
-            Раз в минуту плагин сверяет локальный журнал Codex с BB за текущий период подписки. Автостоп в
-            BB учитывает сумму. Запросы в Codex Desktop продолжаются. Счётчики Desktop не передаются в
-            Hub.
-          </small>
+          {mac && (
+            <small>
+              Раз в минуту плагин сверяет Codex Desktop и BB. Автостоп учитывает сумму на Mac и действует
+              только в BB. Ручной замер отключён.
+            </small>
+          )}
+          {w.policy.pool && (
+            <small>
+              Чтобы изменить источники, сначала очистите код пула и сохраните настройки. Уже переданные
+              итоги останутся на Hub.
+            </small>
+          )}
+          {w.policy.includeDesktop && !mac && (
+            <small className="warn">После сохранения локальный снимок Desktop будет удалён.</small>
+          )}
         </div>
       )}
       <div className="columns">
@@ -306,7 +341,6 @@ export function PolicyForm({
             <input
               type="checkbox"
               checked={automatic}
-              disabled={!!pool}
               onChange={(e) => setAutomatic(e.target.checked)}
             />
             Автооценка
@@ -336,7 +370,7 @@ export function PolicyForm({
           <label>
             Когда применять автостоп
             <select
-              disabled={!enabled || !automatic || !!pool || action === "notify"}
+              disabled={!enabled || !automatic || action === "notify"}
               value={autoPause}
               onChange={(e) => setAutoPause(e.target.value as typeof autoPause)}
             >
@@ -354,15 +388,18 @@ export function PolicyForm({
         {action === "notify" && (
           <small>Предупреждение видно в панели. Новые и активные запросы продолжаются.</small>
         )}
-        {pool ? (
-          <small>Автооценка доступна для локальных подписок без Hub.</small>
+        {sharing ? (
+          <small>
+            В пуле автооценка (≈) доступна для участника с одним устройством. Общий расход не уточняет
+            личную оценку. Автостоп по оценке касается только новых отправок в BB.
+          </small>
         ) : (
           <small>
             Для паузы по наблюдениям нужны минимум три согласованных замера с суммарным ростом от 3 п. п.
             Автооценка применяется только к новым отправкам. Запущенный запрос продолжит работу.
           </small>
         )}
-        {enabled && action === "wait" && automatic && !pool && autoPause === "always" && (
+        {enabled && action === "wait" && automatic && autoPause === "always" && (
           <small className="warn">
             Приблизительная оценка может вызвать лишнюю паузу. Можно продолжить один раз.
           </small>
@@ -581,7 +618,10 @@ export function PolicyForm({
             <input
               type="text"
               value={pool}
-              onChange={(e) => setPool(e.target.value)}
+              onChange={(e) => {
+                setPool(e.target.value);
+                approvePool("");
+              }}
               pattern={"[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}"}
               maxLength={64}
               placeholder="Пусто для локального учёта"
@@ -589,6 +629,33 @@ export function PolicyForm({
               spellCheck={false}
             />
           </label>
+          {mac && sharing && (
+            <>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  required
+                  checked={consent}
+                  onChange={(e) => {
+                    approvePool(e.target.checked ? pool.trim() : "");
+                    if (!e.target.checked && w.policy.shareDesktop && pool.trim() === w.policy.pool)
+                      setPool("");
+                  }}
+                />
+                Разрешаю передавать на Hub суммарный расход BB и Codex Desktop
+              </label>
+              <small>
+                Участники увидят токены по моделям и доступные проценты с начала текущего периода,
+                включая уже потраченные токены. Тексты, названия тредов и разбивка по приложениям
+                останутся на Mac.
+              </small>
+              {!consent && (
+                <small className="warn" role="status">
+                  Для сохранения подтвердите передачу или очистите код пула. Учёт Desktop сохранится.
+                </small>
+              )}
+            </>
+          )}
           {w.shared && (
             <small>
               Сейчас на Hub выделено {percent(w.cap)} участнику и {percent(w.deviceShare)} от его остатка
@@ -596,20 +663,22 @@ export function PolicyForm({
             </small>
           )}
           <small>
-            Для совместного учёта задайте один код из конфигурации Hub. Доли участников и устройств для
-            общей подписки задаются на сервере. Очистите поле, чтобы прекратить отправку.
+            Для одной подписки используйте одинаковый код и бюджет. Доли задаются на Hub. Чтобы отключить
+            синхронизацию, очистите поле и сохраните настройки.
           </small>
         </div>
       )}
       <div className="row">
-        <button type="submit" disabled={busy || !changed} className="primary">
+        <button type="submit" disabled={busy || !changed || !desktop} className="primary">
           Сохранить
         </button>
         {changed && <small>Есть несохранённые изменения</small>}
-        {pool && pool !== w.policy.pool && (
+        {sharing && pool.trim() !== w.policy.pool && !mac && (
+          <small>После сохранения на Hub будут отправлены итоги BB за текущий период.</small>
+        )}
+        {!sharing && w.policy.pool && (
           <small>
-            После сохранения начнётся передача счётчиков BB в Hub.
-            {w.policy.includeDesktop && " Учёт Codex Desktop отключится для этой подписки."}
+            После сохранения синхронизация подписки прекратится. Прежние итоги останутся на Hub.
           </small>
         )}
       </div>

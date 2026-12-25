@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CompactSnapshot, Dashboard, QuotaWindow } from "./types.js";
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
-import { Ledger, STALE_MS } from "./ledger.js";
+import { Ledger, STALE_MS, subKey } from "./ledger.js";
 import { Peer } from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
@@ -41,6 +41,7 @@ const policy = z.strictObject({
     .refine((x) => Object.keys(x).length <= 64)
     .optional(),
   includeDesktop: z.boolean().optional(),
+  shareDesktop: z.boolean().optional(),
   automatic: z.boolean().optional(),
   autoPause: z.enum(["never", "observed", "always"]).optional(),
   warnAt: z.number().int().min(1).max(100).optional(),
@@ -50,7 +51,12 @@ const policy = z.strictObject({
   budget: budget.nullable(),
   budgets: z.record(z.string().regex(/^[a-f0-9]{32}$/), budget).optional(),
   weights: z
-    .strictObject({ input: weight, output: weight, cacheRead: weight, cacheWrite: weight })
+    .strictObject({
+      input: weight,
+      output: weight,
+      cacheRead: weight,
+      cacheWrite: weight,
+    })
     .optional(),
   pool: z
     .string()
@@ -58,7 +64,11 @@ const policy = z.strictObject({
     .regex(/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/),
 });
 const action = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("save"), subscription: z.string().min(1), policy }),
+  z.strictObject({
+    type: z.literal("save"),
+    subscription: z.string().min(1),
+    policy,
+  }),
   z.strictObject({
     type: z.literal("join"),
     url: z.string().trim().max(400),
@@ -187,9 +197,7 @@ const dashboard = z.object({
           reliable: z.boolean(),
         })
         .optional(),
-      personalForecast: z
-        .object({ perHour: amount, projected: amount, exhaustion: nullable })
-        .optional(),
+      personalForecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       forecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       models: z.array(stat),
       sessions: z.array(session),
@@ -369,36 +377,39 @@ export default async function plugin(bb: BbPluginApi) {
     }
     notify();
   };
-  const collector = startCollector(bb, {
-    async prepare(signal) {
-      try {
-        await recoverQueuedModels(bb, ledger, signal);
-      } catch {
-        if (!signal.aborted) bb.log.debug("Quota Share: cannot confirm historical turn models");
-      }
+  const collector = startCollector(
+    bb,
+    {
+      async prepare(signal) {
+        try {
+          await recoverQueuedModels(bb, ledger, signal);
+        } catch {
+          if (!signal.aborted) bb.log.debug("Quota Share: cannot confirm historical turn models");
+        }
+      },
+      async reconciled(complete) {
+        await ledger.desktop.refresh();
+        recompute(false, complete);
+      },
+      limits(data) {
+        if (!disposed) {
+          ledger.limits(data);
+          recompute();
+        }
+      },
+      usage(e) {
+        if (disposed || !ledger.ingest(e)) return;
+        recompute(true);
+        void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: остановка не подтверждена"));
+      },
+      finished(threadId, turnId) {
+        if (!disposed) guard.finished(threadId, turnId);
+      },
     },
-    async reconciled(complete) {
-      await ledger.desktop.refresh();
-      recompute(false, complete);
-    },
-    limits(data) {
-      if (!disposed) {
-        ledger.limits(data);
-        recompute();
-      }
-    },
-    usage(e) {
-      if (disposed || !ledger.ingest(e)) return;
-      recompute(true);
-      void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: остановка не подтверждена"));
-    },
-    finished(threadId, turnId) {
-      if (!disposed) guard.finished(threadId, turnId);
-    },
-  });
-  since = (
-    ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number }
-  ).installed;
+    (meta) => !!ledger.find(subKey(meta))?.policy.includeDesktop,
+  );
+  since = (ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number })
+    .installed;
   bb.experimental_hooks.on("message.dispatch", (ctx) => guard.dispatch(ctx));
   const refresh = async () => {
     try {

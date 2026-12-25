@@ -97,8 +97,8 @@ function fixture() {
     limits: Limits[] = [];
   const finished = vi.fn();
   const sink: CollectorSink = { usage: (e) => events.push(e), limits: (e) => limits.push(e), finished };
-  const start = () => {
-    const collector = startCollector(bb, sink);
+  const start = (includesDesktop?: Parameters<typeof startCollector>[2]) => {
+    const collector = startCollector(bb, sink, includesDesktop);
     cleanup.push(collector.dispose);
     return collector;
   };
@@ -619,6 +619,61 @@ describe("queued BB requests", () => {
       ["model", 100, false],
       ["model", 50, false],
       ["unknown", 30, true],
+    ]);
+  });
+
+  it("isolates a possible Desktop prefix when BB resumes the same Codex session and model", async () => {
+    const f = setup();
+    const includesDesktop = vi.fn(() => true);
+    const c = f.start(includesDesktop);
+    f.send("a", "model");
+    f.begin("one");
+    f.accept("a", "one");
+    f.usage(100, 100);
+    f.push("turn/completed", {});
+    f.send("b", "model");
+    f.begin("two");
+    f.accept("b", "two");
+    f.usage(100, 100, "two"); // A replay must not consume the boundary.
+    await c.refresh();
+    c.dispose();
+    const next = f.start(includesDesktop);
+    f.usage(150, 20, "two"); // Desktop 30, then a confirmed BB step of 20.
+    f.usage(150, 20, "two");
+    f.usage(190, 10, "two"); // Ordinary dropped samples within the same BB turn.
+    await next.refresh();
+    await next.refresh();
+    expect(includesDesktop).toHaveBeenCalledWith({
+      provider: "codex",
+      host: "mac",
+      account: f.limits[0].account,
+    });
+    expect(f.events).toMatchObject([
+      { model: "model", tokens: 100, ambiguous: false },
+      { model: "unknown", tokens: 30, ambiguous: true, account: null, incomplete: true },
+      { model: "model", tokens: 20, ambiguous: false, incomplete: true },
+      { model: "model", tokens: 40, ambiguous: false },
+    ]);
+    expect(f.events[1].gapAccount).toBe(f.limits[0].account);
+    expect(f.events[3].incomplete).toBeFalsy();
+  });
+
+  it("keeps the confirmed last BB step even when a resumed prefix has no safe category split", async () => {
+    const f = fixture();
+    const c = f.start(() => true);
+    f.request("model");
+    f.usage(100, 100);
+    f.push("turn/completed", {});
+    f.request("model", "two");
+    f.push(
+      "thread/tokenUsage/updated",
+      { providerThreadId: "x", tokenUsage: { total: raw(150, 5), last: raw(20, 10) } },
+      "two",
+    );
+    await c.refresh();
+    expect(f.events.slice(1)).toMatchObject([
+      { ambiguous: true, tokens: 30, model: "unknown", input: 0, output: 0 },
+      { ambiguous: false, tokens: 20, model: "model", input: 10, output: 10, incomplete: true },
     ]);
   });
 

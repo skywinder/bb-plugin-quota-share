@@ -1,3 +1,4 @@
+import { waitingForUsage } from "../types.js";
 import { useState, useEffect } from "react";
 import { filterHistory, HistoryPanel } from "./History.js";
 import type { History } from "../history.js";
@@ -6,6 +7,7 @@ type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import type { Dashboard, QuotaWindow, EarlierUsage } from "../types.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
 import { UsageGrid, priority, periodName, providerName, IconButton } from "./Compact.js";
+import { Distribution, clippedEstimate } from "./Distribution.js";
 import { Styles } from "./Styles.js";
 import { Calibration, Connection, PolicyForm } from "./Settings.js";
 import { Breakdown, Meter, PauseCard, personalUsage, type Act } from "./Usage.js";
@@ -21,7 +23,7 @@ type Props = {
 };
 
 // Personal usage updates on each event, but the denominator only on a provider poll.
-function providerShare(w: QuotaWindow, now: number) {
+function providerShare(w: QuotaWindow, now: number, member?: string) {
   const { asOf, total, end, personalUsed } = w;
   if (
     (w.source !== "calibrated" && w.source !== "automatic") ||
@@ -32,6 +34,7 @@ function providerShare(w: QuotaWindow, now: number) {
     asOf === null ||
     asOf < w.start ||
     asOf > now ||
+    now - asOf > 180_000 ||
     end === null ||
     end <= now ||
     total === null ||
@@ -42,7 +45,13 @@ function providerShare(w: QuotaWindow, now: number) {
     personalUsed > total ||
     (w.used !== null && w.used > personalUsed) ||
     w.sessions.some((s) => s.last > asOf) ||
-    w.members.some((m) => m.tokens > 0 && m.lastSeen !== null && m.lastSeen > asOf)
+    w.members.some(
+      (m) =>
+        (m.member !== member || w.deviceShare !== 100) &&
+        m.tokens > 0 &&
+        m.lastSeen !== null &&
+        m.lastSeen > asOf,
+    )
   )
     return null;
   return ratio(personalUsed, total);
@@ -209,6 +218,12 @@ function MacUsage({ w, willPause }: { w: QuotaWindow; willPause: boolean }) {
           ? "Автостоп действует только в BB. Codex Desktop может продолжить работу."
           : "Пока действует только учёт, без автостопа."}
       </small>
+      {w.policy.pool && w.policy.shareDesktop && (
+        <small>
+          Для Hub включена передача суммы BB и Desktop с начала периода по моделям. Разбивка по
+          приложениям видна только на этом Mac.
+        </small>
+      )}
       {snapshot && (
         <details>
           <summary style={{ cursor: "pointer" }}>
@@ -291,7 +306,7 @@ function WindowBreakdown({ w, openThread }: { w: QuotaWindow; openThread: Props[
   );
 }
 
-function Overview({ w, now }: { w: QuotaWindow; now: number }) {
+function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: string }) {
   const approximate = w.source !== "budget";
   const personal = personalUsage(w);
   const deviceUsed = w.source === "unknown" ? null : w.used;
@@ -300,13 +315,8 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
   const deviceLeft = deviceUsed === null ? null : Math.max(0, w.allowance - deviceUsed);
   const denominator = w.source === "budget" ? "бюджета" : "подписки";
   const scope = w.mac ? (w.mac.checkedAt === null ? "Только BB" : "Этот Mac") : "Мой BB";
-  const clipped = !!(
-    w.estimate?.unitsPerPoint &&
-    w.total !== null &&
-    w.weighted != null &&
-    w.weighted / w.estimate.unitsPerPoint > w.total
-  );
-  const share = w.mac && clipped ? null : providerShare(w, now);
+  const clipped = clippedEstimate(w);
+  const share = clipped ? null : providerShare(w, now, member);
   const budget = w.budget ?? w.policy.budget;
   const auto = w.estimate;
   const willPause =
@@ -379,32 +389,7 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
         <div className="flow close">
           <small>Всего по подписке</small>
           <div className="num">{percent(w.total)}</div>
-          {share !== null && personal !== null && w.total !== null && !w.shared ? (
-            <>
-              <div
-                className="track"
-                role="img"
-                aria-label={
-                  scope +
-                  " " +
-                  percent(personal, true) +
-                  " · остальной расход " +
-                  percent(w.total - personal, true)
-                }
-              >
-                <span style={{ width: personal + "%", background: "var(--brand)" }} />
-                <span style={{ width: w.total - personal + "%", background: "var(--soft)" }} />
-              </div>
-              <small>
-                <span className="good">
-                  {scope} {percent(personal, true)}
-                </span>{" "}
-                · остальное {percent(w.total - personal, true)}
-              </small>
-            </>
-          ) : (
-            <Meter value={w.total} label="Расход подписки" />
-          )}
+          <Meter value={w.total} label="Расход подписки" />
           <small>
             {w.total === null
               ? "Провайдер не передал расход"
@@ -413,7 +398,11 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
         </div>
         <div className="flow close">
           <small>
-            {w.mac || auto ? scope + " · доля " + denominator : "Мой расход от " + denominator}
+            {w.shared && w.deviceShare !== 100
+              ? "Мои устройства · доля " + denominator
+              : w.mac || auto
+                ? scope + " · доля " + denominator
+                : "Мой расход от " + denominator}
           </small>
           <div>
             <span className="num">{percent(personal, approximate)}</span> из {percent(w.cap)}
@@ -499,6 +488,7 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
             {auto.method === "plan"
               ? "Размер лимита принят для расчёта. Провайдер его в таких единицах не сообщает."
               : "По изменениям счётчиков. Для автостопа по замерам нужны согласованные наблюдения с покрытием всех моделей. Другие клиенты могут влиять на результат."}{" "}
+            {w.policy.pool && "Общий расход группы не используется для уточнения оценки. "}
             {!w.mac && "Учитывается только этот BB. "}
             {willPause
               ? reject
@@ -585,7 +575,13 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
         </div>
       )}
       {w.policy.pool && !w.shared && (
-        <span className="warn">Доли Hub ещё не подтверждены для этой подписки.</span>
+        <span className="warn">
+          {waitingForUsage(w)
+            ? "Hub ждёт первого расхода и фиксированного времени сброса."
+            : w.end
+              ? "Доли Hub ещё не подтверждены для этой подписки."
+              : "Синхронизация периода начнётся, когда станет известно время сброса."}
+        </span>
       )}
       {w.members.length > 0 && (
         <div className="flow divide">
@@ -600,7 +596,7 @@ function Overview({ w, now }: { w: QuotaWindow; now: number }) {
           {w.members.map((m) => (
             <div className="flow close" key={m.member}>
               <div className="line">
-                <strong>{m.member}</strong>
+                <strong>{m.member === member ? "Я · " + m.member : m.member}</strong>
                 <span>
                   {percent(m.used, approximate)} из {percent(m.cap)}
                   {m.used !== null && " · осталось " + percent(Math.max(0, m.cap - m.used), approximate)}
@@ -690,7 +686,7 @@ export function DashboardView({
           <div className="row">
             {hub && (
               <span className={"tag " + (hub.error ? "warn" : "good")}>
-                {hub.error ? "Hub без связи" : hub.member}
+                {hub.error ? "Проверьте Hub" : hub.member}
               </span>
             )}
             <small title="Последняя проверка провайдера">
@@ -711,6 +707,11 @@ export function DashboardView({
             <span>{hub.device} · синхронизация каждые 30 с</span>
             <span className={hub.error ? "warn" : ""}>Последняя связь · {dateTime(hub.lastSync)}</span>
           </div>
+        )}
+        {hub?.error && !settings && (
+          <small className="warn" role="status">
+            {hub.error}
+          </small>
         )}
         {(failure || data.error) && (
           <div className="notice" role="alert">
@@ -826,10 +827,11 @@ export function DashboardView({
                 </button>
               </div>
             )}
+            {!settings && <Distribution w={w} now={data.now} hub={hub} />}
             {settings ? (
               <>
                 <PolicyForm
-                  key={JSON.stringify([w.subscription, w.policy])}
+                  key={JSON.stringify([w.subscription, w.policy, hub?.url, hub?.member, hub?.device])}
                   w={w}
                   windows={data.windows.filter((item) => item.subscription === w.subscription)}
                   hub={hub}
@@ -840,7 +842,7 @@ export function DashboardView({
               </>
             ) : expanded ? (
               <div className="aq-detail flow">
-                <Overview w={w} now={data.now} />
+                <Overview w={w} now={data.now} member={hub?.member} />
                 {!w.mac && data.since && data.since > w.start && (
                   <small>Личный учёт с {dateTime(data.since)}. Расход до установки исключён.</small>
                 )}

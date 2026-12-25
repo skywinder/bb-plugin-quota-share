@@ -27,7 +27,12 @@ export type Limits = {
   host: string;
   account: string | null;
   at: number;
-  windows: { label: string; used: number; end: number | null; model?: string }[];
+  windows: {
+    label: string;
+    used: number;
+    end: number | null;
+    model?: string;
+  }[];
 };
 export type CollectorSink = {
   prepare?: (signal: AbortSignal) => Promise<void>;
@@ -75,13 +80,19 @@ export type Policy = {
   modelWeights?: Record<string, import("./weights.js").Rates>;
   action?: "wait" | "reject" | "notify";
   includeDesktop?: boolean;
+  shareDesktop?: boolean;
   automatic?: boolean;
   autoPause?: "observed" | "never" | "always";
   warnAt?: number;
   stopActive?: boolean;
   stopGrace?: number;
   allowCompact?: boolean;
-  weights?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  weights?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
 };
 export type Stat = {
   portion?: number;
@@ -235,3 +246,15 @@ export type Action =
   | { type: "disconnect" | "refresh" }
   | { type: "continue"; threadId: string }
   | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };
+
+// Idle Antigravity exposes "five hours from this poll" repeatedly. Treating
+// each response as a real reset creates hundreds of empty windows on a Hub.
+export function waitingForUsage(w: QuotaWindow) {
+  return (
+    w.provider === "antigravity-plus" &&
+    w.total === 0 &&
+    w.tokens === 0 &&
+    w.asOf !== null &&
+    Math.abs(w.asOf - w.start) < 30000
+  );
+}

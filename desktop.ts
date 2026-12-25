@@ -10,8 +10,19 @@ import { matchesModel } from "./collector.js";
 
 type Subscription = ReturnType<Ledger["subscriptions"]>[number];
 type Period = Subscription["periods"][number];
-type Native = { id: string; account: string; path: string; originator: string; created: number };
-type BBStep = Stat & { at: number; threadId: string; session: string; native: string | null };
+type Native = {
+  id: string;
+  account: string;
+  path: string;
+  originator: string;
+  created: number;
+};
+type BBStep = Stat & {
+  at: number;
+  threadId: string;
+  session: string;
+  native: string | null;
+};
 type Parsed = Awaited<ReturnType<typeof parseRollout>>;
 type FileData = { row: Native; data: Parsed };
 // Only counters and pseudonyms are persisted. No native paths, titles, account or turn IDs.
@@ -27,7 +38,12 @@ type Snapshot = {
   duplicates: number;
   partial: boolean;
 };
-type Saved = { profile: string; plan: string; windows: Snapshot[]; failed: boolean };
+type Saved = {
+  profile: string;
+  plan: string;
+  windows: Snapshot[];
+  failed: boolean;
+};
 const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const storage = (sub: string) => "desktop:v1:" + sub;
 const tier = (s: Subscription) => s.planLabel?.trim().toLowerCase() || "";
@@ -120,11 +136,10 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
       }
       // Forks can repeat earlier turns. Identical counts in two unrelated
       // turns are legitimate, even if both landed in the same millisecond.
-      const fingerprint = digest([
-        step.turn || step.at,
-        step.total,
-        ...fields.map((k) => step[k]),
-      ]).slice(0, 32);
+      const fingerprint = digest([step.turn || step.at, step.total, ...fields.map((k) => step[k])]).slice(
+        0,
+        32,
+      );
       if (seen.has(fingerprint)) {
         duplicates++;
         continue;
@@ -232,7 +247,7 @@ export class DesktopUsage {
     const signal = this.controller.signal;
     const targets = this.ledger
       .subscriptions()
-      .filter((s) => s.provider === "codex" && s.active && s.policy.includeDesktop && !s.policy.pool);
+      .filter((s) => s.provider === "codex" && s.active && s.policy.includeDesktop);
     const live = new Set<string>();
     for (const s of targets) {
       if (signal.aborted) return;
@@ -313,7 +328,6 @@ export class DesktopUsage {
         if (
           !current?.active ||
           !current.policy.includeDesktop ||
-          current.policy.pool ||
           tier(current) !== plan ||
           this.saved(s.key) !== saved
         )
@@ -371,7 +385,7 @@ export class DesktopUsage {
     family: string | undefined,
     now: number,
   ): MacUsage | undefined {
-    if (!s.policy.includeDesktop || s.provider !== "codex" || s.policy.pool) return;
+    if (!s.policy.includeDesktop || s.provider !== "codex") return;
     const state = this.saved(s.key);
     const win =
       s.active &&
@@ -396,9 +410,7 @@ export class DesktopUsage {
     if (!win) return mac;
     mac.checkedAt = win.checkedAt;
     mac.status =
-      win.partial || !!win.skipped || state?.failed || now - win.checkedAt > 180000
-        ? "partial"
-        : "ready";
+      win.partial || !!win.skipped || state?.failed || now - win.checkedAt > 180000 ? "partial" : "ready";
     mac.skipped = win.skipped;
     mac.skippedTokens = win.skippedTokens;
     mac.counterGaps = win.counterGaps;

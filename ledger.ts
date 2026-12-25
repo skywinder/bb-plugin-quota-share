@@ -32,7 +32,13 @@ type Subscription = Meta & {
   weightRevision?: number;
   planLabel?: string | null;
 };
-type Sample = { at: number; used: number; end: number; since: number; otherTokens?: number };
+type Sample = {
+  at: number;
+  used: number;
+  end: number;
+  since: number;
+  otherTokens?: number;
+};
 type Rate = { tokens: number; pp: number; at: number };
 export type LocalWindow = QuotaWindow & {
   group?: string;
@@ -63,9 +69,7 @@ export function units(r: Categories & { model: string }, policy: Policy) {
   const w = policy.weights;
   if (!w) return r.tokens;
   // Cache is separate from input. Reasoning is already included in output.
-  return (
-    r.input * w.input + r.output * w.output + r.cacheRead * w.cacheRead + r.cacheWrite * w.cacheWrite
-  );
+  return r.input * w.input + r.output * w.output + r.cacheRead * w.cacheRead + r.cacheWrite * w.cacheWrite;
 }
 
 export function windowStart(label: string, end: number, seen: number, previousEnd?: number | null) {
@@ -241,9 +245,7 @@ export class Ledger {
     ).n;
   }
   thread(threadId: string, summaryOnly = false) {
-    const models = summarize(
-      this.db.prepare(query + "WHERE threadId=?" + group).all(threadId) as Session[],
-    );
+    const models = summarize(this.db.prepare(query + "WHERE threadId=?" + group).all(threadId) as Session[]);
     return {
       models,
       tokens: models.reduce((sum, m) => sum + m.tokens, 0),
@@ -311,11 +313,24 @@ export class Ledger {
     if (!s) throw Error("Подписка не найдена");
     if (policy.pool && this.subscriptions().some((x) => x.key !== key && x.policy.pool === policy.pool))
       throw Error("Этот идентификатор Hub уже привязан к другой подписке.");
-    if (policy.includeDesktop && (s.provider !== "codex" || !s.account || policy.pool))
-      throw Error(
-        "Для Codex Desktop нужна локальная подписка Codex с привязкой к аккаунту без пула Hub.",
-      );
+    if (policy.includeDesktop && (s.provider !== "codex" || !s.account))
+      throw Error("Для Codex Desktop нужна подписка Codex с привязкой к аккаунту.");
+    if (!!policy.shareDesktop !== !!(policy.includeDesktop && policy.pool))
+      throw Error("Подтвердите передачу суммарных счётчиков Mac для выбранного пула.");
     const changedSource = !!s.policy.includeDesktop !== !!policy.includeDesktop;
+    if (s.policy.pool && changedSource)
+      throw Error("Сначала отключите подписку от пула, затем измените источники.");
+    if (s.policy.pool !== policy.pool) {
+      // Never learn a rate over an interval that includes another person's usage.
+      this.db
+        .prepare(
+          `
+        UPDATE aq_state SET v=json_set(v,'$.discard',json('true'))
+        WHERE k LIKE ? OR k LIKE ?
+      `,
+        )
+        .run(`auto:v1:["${key}",%`, `mac-auto:v1:["${key}",%`);
+    }
     if (changedSource) this.desktop.forget(key);
     const reweight =
       weightSignature(s.policy) !== weightSignature(policy) ||
@@ -370,9 +385,8 @@ export class Ledger {
     if (mode === "start") {
       if (w.sessions.some((row) => row.last > w.asOf!))
         throw Error("Обновите данные провайдера после последнего ответа.");
-      const since = (
-        this.db.prepare("SELECT COALESCE(MAX(rowid),0) n FROM aq_events").get() as { n: number }
-      ).n;
+      const since = (this.db.prepare("SELECT COALESCE(MAX(rowid),0) n FROM aq_events").get() as { n: number })
+        .n;
       this.set(key, { at: now, used: w.total, end: w.end, since, otherTokens });
       return;
     }
@@ -381,9 +395,7 @@ export class Ledger {
       throw Error("Дождитесь изменения показаний провайдера и повторите замер.");
     if (otherTokens !== sample.otherTokens || unassignedSince(sample.since) > 0) {
       this.set(key, undefined);
-      throw Error(
-        "Замер отменён. За это время появился расход другого устройства или расход без привязки.",
-      );
+      throw Error("Замер отменён. За это время появился расход другого устройства или расход без привязки.");
     }
     const events = this.db
       .prepare(
@@ -424,9 +436,7 @@ export class Ledger {
       // fallback calendar month here would charge previous periods again.
       const periods: Period[] = s.periods.length
         ? s.periods.map((p) =>
-            p.end !== null && p.end <= now
-              ? { ...p, start: p.end, end: null, used: null, asOf: null }
-              : p,
+            p.end !== null && p.end <= now ? { ...p, start: p.end, end: null, used: null, asOf: null } : p,
           )
         : [localMonth(now)];
       for (const p of periods) {
@@ -440,10 +450,7 @@ export class Ledger {
         // stable while its lower time bound slides, preserving a pending hold.
         const start =
           p.end === null
-            ? Math.max(
-                p.start,
-                windowStart(p.label, now, /session|сесси/i.test(p.label) ? now : p.start),
-              )
+            ? Math.max(p.start, windowStart(p.label, now, /session|сесси/i.test(p.label) ? now : p.start))
             : p.start;
         const until = Math.min(now + 1, p.end ?? now + 1);
         const gap = !!this.db

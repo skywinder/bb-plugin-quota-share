@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Ledger, subKey } from "../ledger.js";
 import { Peer } from "../sync.js";
+import { withInsights } from "../insights.js";
 import type { SharedRecord, SharedWindow } from "../types.js";
 // @ts-expect-error The standalone Hub runs as native ESM without TypeScript.
 import { Hub } from "../hub/store.mjs";
@@ -219,6 +220,49 @@ describe("Peer, Ledger and Hub over an isolated transport", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it("shares BB-only estimates per model for one full device, without learning from group usage", async () => {
+    const { computer, network } = group();
+    const mac = computer("alice", "mac", 80);
+    const friend = computer("bob", "work", 100);
+    for (const pc of [mac, friend]) {
+      pc.configure(null);
+      await pc.connect();
+      pc.ingest("first", 2e6, "gpt-6.2-sol");
+      pc.ingest("second", 1e6, "gpt-6.3-astra");
+    }
+    for (let i = 0; i < 2; i++) {
+      await mac.peer.sync();
+      await friend.peer.sync();
+    }
+    const local = withInsights(friend.ledger, friend.window(), true);
+    expect(local).toMatchObject({
+      tokens: 3e6,
+      shared: true,
+      source: "automatic",
+      used: 30,
+      personalUsed: 30,
+    });
+    expect(friend.packets.at(-1)?.records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ model: "gpt-6.2-sol", tokens: 2e6, used: 10 }),
+        expect.objectContaining({ model: "gpt-6.3-astra", tokens: 1e6, used: 20 }),
+      ]),
+    );
+    const split = withInsights(mac.ledger, mac.window(), true);
+    expect(split).toMatchObject({ tokens: 3e6, shared: true, source: "unknown", used: null });
+    expect(split.members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ member: "bob", tokens: 3e6, used: 30 }),
+        expect.objectContaining({ member: "alice", tokens: 3e6, used: null }),
+      ]),
+    );
+    for (const pc of [mac, friend]) {
+      expect(pc.peer.connection()?.error).toBeNull();
+      expect(pc.ledger.list("auto:")).toEqual([]);
+    }
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("isolates unlike budgets and sends a closed offline period without adding it to the new period", async () => {
     const { computer } = group();
     const mac = computer("alice", "mac", 80);
@@ -280,4 +324,16 @@ describe("Peer, Ledger and Hub over an isolated transport", () => {
     await laptop.peer.sync();
     expect(laptop.packets.length).toBe(2);
   });
+});
+
+it("ignores idle sliding Antigravity windows until the provider reports a usable reset", async () => {
+  const { computer } = group();
+  const client = computer("bob", "work", 100);
+  await client.connect();
+  const initial = client.window();
+  const idle = { ...initial, provider: "antigravity-plus", total: 0, start: start, asOf: start };
+  client.peer.stage([idle, { ...idle, end: idle.end! + 60000, start: start + 60000, asOf: start + 60000 }]);
+  expect(client.pending()).toBe(0);
+  client.peer.stage([{ ...idle, asOf: start + 60000 }]);
+  expect(client.pending()).toBe(1);
 });

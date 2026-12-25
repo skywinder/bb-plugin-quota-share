@@ -42,7 +42,13 @@ function prior(w: LocalWindow, plan: string) {
   }
 }
 
-type Pair = { at: number; cost: number; points: number; elapsed: number; model: string };
+type Pair = {
+  at: number;
+  cost: number;
+  points: number;
+  elapsed: number;
+  model: string;
+};
 type Observation = {
   cursor: number;
   polledAt: number;
@@ -74,7 +80,12 @@ export function autoEstimate(
     if (learn && at) {
       const open = ledger.get<Observation>(key);
       if (open?.id === w.id && at > (open.polledAt ?? open.at)) {
-        ledger.set(key, { ...open, polledAt: at, discard: true, uncertainUntil: at + 15 * minute });
+        ledger.set(key, {
+          ...open,
+          polledAt: at,
+          discard: true,
+          uncertainUntil: at + 15 * minute,
+        });
       }
     }
     return null;
@@ -92,9 +103,8 @@ export function autoEstimate(
     w.stale ||
     w.incomplete ||
     w.approximateStart ||
-    w.policy.pool ||
+    (w.policy.pool ? learn || w.deviceShare !== 100 : w.shared) ||
     w.policy.automatic === false ||
-    w.shared ||
     (w.budget ?? w.policy.budget) ||
     w.source === "budget" ||
     w.sessions.some((r) => r.last > at)
@@ -190,7 +200,13 @@ export function autoEstimate(
               }
             ).cursor,
           };
-    ledger.set(key, { ...opening, polledAt: at, discard, pairs, uncertainUntil } satisfies Observation);
+    ledger.set(key, {
+      ...opening,
+      polledAt: at,
+      discard,
+      pairs,
+      uncertainUntil,
+    } satisfies Observation);
   }
   const samples = pairs.length;
   const points = pairs.reduce((sum, p) => sum + p.points, 0);
@@ -211,8 +227,7 @@ export function autoEstimate(
     unitsPerPoint: rate,
     samples,
     points,
-    reliable:
-      complete && consistent && covered && at >= uncertainUntil && cost > 0 && cost / rate <= total,
+    reliable: complete && consistent && covered && at >= uncertainUntil && cost > 0 && cost / rate <= total,
     byModel,
   };
 }

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DashboardView } from "../ui/Dashboard.js";
 import { filterHistory } from "../ui/History.js";
+import { desktopPolicy } from "../ui/Settings.js";
 import type { MacUsage, QuotaWindow, Session } from "../types.js";
 
 const now = Date.UTC(2026, 11, 25);
@@ -79,7 +80,7 @@ const active: QuotaWindow = {
   mac: snapshot,
   ...filterHistory([bb, prior, desktop], ""),
 };
-function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
+function renderHTML(overrides: Partial<QuotaWindow> = {}, settings = false) {
   return renderToStaticMarkup(
     <DashboardView
       detailId="a"
@@ -87,7 +88,15 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
         now,
         since: now - 1200,
         error: null,
-        hub: null,
+        hub: overrides.policy?.pool
+          ? {
+              member: "alice",
+              device: "mac",
+              url: "https://hub.example.org",
+              lastSync: now,
+              error: null,
+            }
+          : null,
         paused: [],
         unassigned: 0,
         windows: [{ ...active, ...overrides }],
@@ -96,7 +105,10 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
       openThread={() => {}}
       startSettings={settings}
     />,
-  )
+  );
+}
+function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
+  return renderHTML(overrides, settings)
     .replace(/<[^>]*>/g, "")
     .replace(/[\s]+/g, " ");
 }
@@ -141,14 +153,61 @@ describe("Mac usage dashboard", () => {
     expect(page).toContain("Доли приложений уменьшены пропорционально");
     expect(page).not.toMatch(/Моя доля в уже потраченном|остальное 0%/);
   });
-  it("disables manual calibration in local desktop mode and excludes shared pools", () => {
+  it("shows Codex Desktop locally without a sharing toggle or manual calibration", () => {
     expect(render({}, true)).toContain("Учитывать Codex Desktop");
-    expect(render({}, true)).not.toMatch(/Начать замер|Есть несохранённые изменения/);
-    for (const extra of [
-      { provider: "gemini" },
-      { policy: { ...active.policy, includeDesktop: false, pool: "team" } },
-    ])
-      expect(render(extra, true)).not.toContain("Учитывать Codex Desktop");
+    expect(render({}, true)).not.toMatch(
+      /Начать замер|Есть несохранённые изменения|Разрешаю передавать/,
+    );
+    expect(render({ provider: "gemini" }, true)).not.toContain("Учитывать Codex Desktop");
+    expect(render()).not.toContain("Для Hub включена");
+  });
+  it("requires pool-specific consent and preserves Desktop when unsharing", () => {
+    const saved = { ...active.policy, pool: "team", shareDesktop: true };
+    expect(desktopPolicy(active.policy, true, "team", "")).toBeNull();
+    expect(desktopPolicy(active.policy, true, "team", "team")).toEqual({
+      includeDesktop: true,
+      shareDesktop: true,
+    });
+    expect(desktopPolicy(saved, true, "other", "team")).toBeNull();
+    expect(desktopPolicy(saved, true, "", "team")).toEqual({
+      includeDesktop: true,
+      shareDesktop: false,
+    });
+    expect(desktopPolicy(saved, false, "team", "")).toBeNull();
+    expect(desktopPolicy(saved, false, "", "")).toBeNull();
+    const bbOnly = { ...saved, includeDesktop: false, shareDesktop: false };
+    expect(desktopPolicy(bbOnly, true, "team", "team")).toBeNull();
+    expect(desktopPolicy(bbOnly, false, "team", "")).toEqual({
+      includeDesktop: false,
+      shareDesktop: false,
+    });
+    const html = renderHTML({ policy: { ...active.policy, pool: "team" } }, true);
+    expect(html).toContain("подтвердите передачу или очистите код пула");
+    expect(html).toMatch(/<input[^>]*required[^>]*>Разрешаю передавать/);
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Сохранить/);
+  });
+  it("shows the shared Mac aggregate and approximate auto-stop without offering a manual measurement", () => {
+    const group = { policy: { ...active.policy, pool: "team", shareDesktop: true }, shared: true };
+    const html = renderHTML(group, true);
+    expect(html).toMatch(/<input[^>]*disabled[^>]*>Учитывать Codex Desktop/);
+    expect(html).toMatch(/<input[^>]*checked[^>]*>Разрешаю передавать/);
+    expect(html).toContain("включая уже потраченные токены");
+    expect(html).toContain("сначала очистите код пула");
+    expect(html).toContain("автооценка (≈)");
+    expect(html).not.toMatch(/Начать замер|Есть несохранённые изменения|Счётчики Desktop не передаются/);
+    expect(html).not.toMatch(
+      /<input[^>]*disabled[^>]*>Автооценка|<select[^>]*disabled[^>]*><option value="observed"/,
+    );
+    const detail = render(group);
+    expect(detail).toContain("Всего на Mac37 000≈7%");
+    expect(detail).toContain("Для Hub включена передача суммы BB и Desktop с начала периода");
+    expect(detail).toContain("Общий расход группы не используется");
+    const bbOnly = renderHTML(
+      { policy: { ...group.policy, includeDesktop: false, shareDesktop: false } },
+      true,
+    );
+    expect(bbOnly).not.toContain("Разрешаю передавать");
+    expect(bbOnly).toMatch(/<input[^>]*disabled[^>]*>Учитывать Codex Desktop/);
   });
   it("adds model portions on source selection only when every session has a known estimate", () => {
     expect(filterHistory([bb, prior], "").models[0]).toMatchObject({

@@ -112,3 +112,21 @@ it("omits unsupported forecasts from BB JSON instead of returning undefined fiel
   const w = withInsights(ledger, { ...window(), end: null, asOf: null, total: null, stale: true });
   expect(Object.hasOwn(w, "forecast")).toBe(false);
 });
+
+it("keeps personal observations isolated across a pooled interval", () => {
+  const { add, set, ledger, window, limits } = fixture();
+  add("one", 1e6);
+  withInsights(ledger, window(), true);
+  const before = ledger.list<{ discard: boolean }>("auto:v1:");
+  expect(before).toHaveLength(1);
+  expect(before[0].discard).toBe(false);
+  set({ pool: "example" });
+  expect(ledger.list<{ discard: boolean }>("auto:v1:")[0].discard).toBe(true);
+  add("two", 2e6, now + 45000);
+  limits(80, now + 60000);
+  const inPool = withInsights(ledger, window(now + 60000), true);
+  expect(inPool.used).toBeCloseTo(15);
+  set({ pool: "" });
+  const after = withInsights(ledger, window(now + 60000), true);
+  expect(after.estimate?.samples).toBe(0);
+});

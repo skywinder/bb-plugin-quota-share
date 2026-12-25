@@ -39,6 +39,7 @@ type Cursor = {
   requests?: PendingRequest[];
   opening?: { seq: number; providerThreadId: string; previousModel: string };
   changed?: boolean;
+  resumed?: boolean;
 };
 type Binding = { account: string | null; since: number; inactive: number };
 
@@ -153,7 +154,11 @@ function windowLabel(label: string, kind: unknown) {
   return !unit || /week|daily|day|hour|\d\s*[hwd]\b/i.test(label) ? label : label + " · " + unit;
 }
 
-export function startCollector(bb: BbPluginApi, sink: CollectorSink) {
+export function startCollector(
+  bb: BbPluginApi,
+  sink: CollectorSink,
+  includesDesktop?: (meta: Pick<UsageEvent, "provider" | "host" | "account">) => boolean,
+) {
   const db = bb.storage.database();
   const abort = new AbortController();
   const { signal } = abort;
@@ -326,6 +331,8 @@ export function startCollector(bb: BbPluginApi, sink: CollectorSink) {
         // Spawned turns and retained history need not include a client request.
         // Never inherit an unrelated turn's model or subscription in that case.
         if (!turnId || cur.turnId !== turnId) {
+          // A different client may have continued this session between BB turns.
+          cur.resumed = !!cur.cumulative;
           cur.opening = undefined;
           if (!cur.requested) {
             bindTurn(at);
@@ -406,10 +413,30 @@ export function startCollector(bb: BbPluginApi, sink: CollectorSink) {
             account: ambiguous ? null : account,
             ambiguous,
           };
-          // Do not attribute omitted steps to the last model after a switch.
+          // A resumed Codex counter can include Desktop steps counted separately.
+          // Only the last step is confirmed as BB. Preserve ordinary same-turn
+          // deltas and BB-only accounting even when intermediate events are absent.
+          const mixed =
+            delta.tokens > last.tokens &&
+            cur.resumed &&
+            provider === "codex" &&
+            includesDesktop?.({ provider, host, account });
           // Separate IDs make retries safe even if one write was interrupted.
-          if (cur.changed && delta.tokens > last.tokens) {
-            const gap = subtract(delta, last);
+          if ((cur.changed || mixed) && delta.tokens > last.tokens) {
+            // Revised cache/output categories can prevent subtracting individual
+            // fields. A mixed prefix still has a known token count, not a price.
+            const gap =
+              subtract(delta, last) ??
+              (mixed
+                ? {
+                    tokens: delta.tokens - last.tokens,
+                    input: 0,
+                    output: 0,
+                    reasoning: 0,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                  }
+                : null);
             sink.usage({
               ...event,
               ...(gap ?? delta),
@@ -432,7 +459,10 @@ export function startCollector(bb: BbPluginApi, sink: CollectorSink) {
             sink.usage({ ...event, ...delta, ...(incomplete && { incomplete }) });
           }
         }
-        if (!before || before.tokens !== cumulative.tokens) cur.changed = false;
+        if (!before || before.tokens !== cumulative.tokens) {
+          cur.changed = false;
+          cur.resumed = false;
+        }
         cur.cumulative = cumulative;
         cur.providerThreadId = providerThreadId;
       } else if (row.type === "client/turn/rejected" && row.data.requestId) {

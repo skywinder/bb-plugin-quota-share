@@ -20,6 +20,9 @@ import { Guard } from "../guard.js";
 import { withInsights } from "../insights.js";
 import { history } from "../history.js";
 import { Peer } from "../sync.js";
+import type { SharedRecord } from "../types.js";
+// @ts-expect-error The standalone Hub runs as native ESM without TypeScript.
+import { Hub } from "../hub/store.mjs";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -288,7 +291,7 @@ it("keeps confirmed spending through file loss, rejects links, then drops old ac
   });
 });
 
-it("requires a real BB anchor and never forwards Mac usage to a pool", async () => {
+it("requires a real BB anchor and never forwards Mac usage without explicit consent", async () => {
   const { ledger, view, file, db } = setup();
   file("desktop", events(now - 1000, 11e6, "composer"));
   db.exec("UPDATE aq_events SET session='mismatch'");
@@ -304,6 +307,163 @@ it("requires a real BB anchor and never forwards Mac usage to a pool", async () 
   peer.stage([{ ...view(), policy: { ...base, pool: "x" }, end }]);
   expect(db.prepare("SELECT count(*) n FROM aq_pending").get()).toEqual({ n: 0 });
 });
+
+it("only allows explicitly shared Codex Desktop data and prevents in-pool source changes", async () => {
+  const { ledger, file, view, db } = setup();
+  file("private-desktop", events(now - 1000, 1e6, "composer"));
+  await ledger.desktop.refresh();
+  const local = view();
+  expect(local.tokens).toBe(11e6);
+  const policy = { ...base, pool: "test", shareDesktop: true };
+  const other = { ...meta, provider: "claude-code" };
+  ledger.limits({ ...other, at: now, windows: [{ label: "7d", end, used: 10 }] });
+  expect(() => ledger.configure(subKey(other), policy)).toThrow();
+  ledger.set("connection", { url: "https://example.org", device: "dev", member: "me" });
+  const peer = new Peer(ledger, { read: async () => "", write: async () => {} });
+  for (const unapproved of [
+    { ...base, pool: "test" },
+    { ...policy, shareDesktop: false },
+  ]) {
+    expect(() => ledger.configure(key, unapproved)).toThrow();
+    // Even a stray, precomputed window cannot bypass the queue's consent gate.
+    peer.stage([{ ...local, policy: unapproved }]);
+  }
+  expect(db.prepare("SELECT count(*) n FROM aq_pending").get()).toEqual({ n: 0 });
+  ledger.configure(key, policy);
+  expect(() => ledger.configure(key, { ...DEFAULT_POLICY, pool: policy.pool })).toThrow();
+  expect(ledger.find(key)?.policy).toMatchObject(policy);
+  const approved = ledger.windows(now).find((w) => w.subscription === key)!;
+  peer.stage([approved]);
+  expect(db.prepare("SELECT count(*) n FROM aq_pending").get()).toEqual({ n: 1 });
+  ledger.configure(key, { ...base, shareDesktop: false });
+  // A queued event or in-flight refresh can still hold a stale approved window.
+  peer.stage([approved]);
+  expect(db.prepare("SELECT count(*) n FROM aq_pending").get()).toEqual({ n: 0 });
+  ledger.configure(key, { ...DEFAULT_POLICY, pool: "other", shareDesktop: false });
+  expect(() => ledger.configure(key, { ...policy, pool: "other" })).toThrow();
+});
+
+it.each([
+  { unit: "tokens", budget: 40e6, primary: 30, secondary: 20 },
+  { unit: "weighted", budget: 200, primary: 60, secondary: 10 },
+  { unit: "tokens", budget: null, primary: 30, secondary: 5 },
+] as const)(
+  "shares the Mac union once per model ($unit, budget $budget) and keeps it on disconnect",
+  async ({ unit, budget, primary, secondary }) => {
+    const { ledger, file, path, root, db } = setup();
+    const second = "gpt-6.2-sol";
+    appendFileSync(path, events(now - 4000, 2e6, "composer", { total: 12e6 }));
+    await ledger.desktop.refresh();
+    const snapshot = ledger.list("desktop:");
+    expect(snapshot).toHaveLength(1);
+    const pool = "test";
+    const hub = new Hub(join(root, "hub"));
+    cleanup.unshift(() => hub.close());
+    hub.plan(pool, {
+      me: { cap: 50, devices: { mac: 100 } },
+      friend: { cap: 50, devices: { pc: 100 } },
+    });
+    const friend = hub.join(hub.invite("friend", "pc"));
+    let secret: string | null = null;
+    const packets: { records: SharedRecord[] }[] = [];
+    const peer = new Peer(
+      ledger,
+      {
+        read: async () => secret ?? "",
+        write: async (s) => {
+          secret = s;
+        },
+      },
+      async (_, route, payload, token) => {
+        if (route === "/v1/join") return hub.join((payload as { invite: string }).invite);
+        packets.push(structuredClone(payload as { records: SharedRecord[] }));
+        return hub.sync(token, payload);
+      },
+    );
+    await peer.join("https://example.org", hub.invite("me", "mac"));
+    ledger.configure(key, { ...base, pool, shareDesktop: true, unit, budget });
+    expect(ledger.list("desktop:")).toEqual(snapshot);
+    expect(ledger.windows(now)[0]).toMatchObject({
+      tokens: 12e6,
+      mac: { bbTokens: 10e6, desktopTokens: 2e6 },
+    });
+    // A post-join scan must keep running. The fork and the matched BB step must not inflate totals.
+    const step = events(now - 2000, 8e6, "composer", { model: second, turn: "private-turn" });
+    file("private-desktop", step);
+    file("fork", step);
+    await ledger.desktop.refresh();
+    const live = ledger.windows(now)[0];
+    expect(live).toMatchObject({
+      tokens: 20e6,
+      mac: { matchedTokens: 10e6, desktopTokens: 10e6, duplicates: 1 },
+    });
+    await peer.sync();
+    await peer.sync();
+    expect(peer.connection()?.error).toBeNull();
+    expect(packets).toHaveLength(2);
+    for (const { records } of packets) {
+      expect(records).toHaveLength(2);
+      expect(records).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ model, tokens: 12e6, used: primary }),
+          expect.objectContaining({ model: second, tokens: 8e6, used: secondary }),
+        ]),
+      );
+    }
+    const sent = JSON.stringify(packets);
+    for (const value of [
+      account,
+      meta.account,
+      key,
+      root,
+      "sensitive text",
+      "private-",
+      "bb-sess",
+      "thread",
+      "Codex Desktop",
+      secret!,
+      ...live.sessions.map((s) => s.session!),
+    ])
+      expect(sent).not.toContain(value);
+    const shared = hub.sync(friend.token, { records: [] }).windows;
+    expect(shared).toHaveLength(1);
+    expect(shared[0].members).toContainEqual(
+      expect.objectContaining({
+        member: "me",
+        tokens: 20e6,
+        used: primary + secondary,
+      }),
+    );
+    if (budget === null) {
+      // Unpriced automated reviews count as tokens only, with no effect on the estimate.
+      file("guardian", events(now - 1000, 4e6, "guardian_review", { model: "codex-auto-review" }));
+      await ledger.desktop.refresh();
+      await peer.sync();
+      expect(hub.sync(friend.token, { records: [] }).windows[0].members).toContainEqual(
+        expect.objectContaining({ member: "me", tokens: 24e6, used: primary + secondary }),
+      );
+    }
+    expect(ledger.list("mac-auto:")).toEqual([]);
+    const last = ledger.windows(now, "me")[0];
+    const deliveries = packets.length;
+    peer.stage([last]);
+    const pending = () => db.prepare("SELECT count(*) n FROM aq_pending").get();
+    expect(pending()).toEqual({ n: last.models.length });
+    await peer.disconnect();
+    expect(pending()).toEqual({ n: 0 });
+    expect(secret).toBeNull();
+    const offline = ledger.windows(now)[0];
+    expect(offline).toMatchObject({
+      tokens: last.tokens,
+      shared: false,
+      policy: { includeDesktop: true, pool: "" },
+      mac: last.mac,
+    });
+    expect(offline.policy.shareDesktop).toBeFalsy();
+    await peer.sync();
+    expect(packets).toHaveLength(deliveries);
+  },
+);
 
 it("uses one stable step identity if an original file is replaced by its fork", async () => {
   const { ledger, view, file } = setup();
@@ -343,4 +503,40 @@ it("preserves confirmed totals after a failed read and never rebinds a second cr
   unlinkSync(join(root, "state_5.sqlite"));
   await ledger.desktop.refresh();
   expect(view()).toMatchObject({ tokens: 21e6, blocked: true, mac: { status: "partial" } });
+});
+
+it("starts a separate shared week on an early provider reset, preserving the profile and BB history", async () => {
+  const { ledger, poll, file, record, native, db } = setup();
+  file("old-desktop", events(now - 5000, 26e6, "composer"));
+  await ledger.desktop.refresh();
+  ledger.configure(key, { ...base, shareDesktop: true, pool: "codex", personal: 85 });
+  const read = (at: number) => withInsights(ledger, ledger.windows(at)[0]);
+  const old = read(now);
+  expect(old).toMatchObject({ tokens: 36e6, blocked: true });
+  const first = now + 5000;
+  const reset = first + week;
+  file("next-desktop", events(first + 100, 150, "composer", { end: reset }));
+  file("outsider", events(first + 120, 900, "composer", { end: reset }), "Codex Desktop", "other");
+  native.prepare("UPDATE threads SET updated_at=?").run(first / 1000 + 1);
+  poll(first + 500, reset, 0);
+  await ledger.desktop.refresh();
+  const next = read(first + 500);
+  expect(next.id).not.toBe(old.id);
+  expect(next).toMatchObject({
+    start: first,
+    end: reset,
+    tokens: 150,
+    blocked: false,
+    used: null,
+    mac: { desktopTokens: 150, bbTokens: 0 },
+  });
+  record(first + 700, 25);
+  poll(first + 1000, reset, 1);
+  await ledger.desktop.refresh();
+  expect(read(first + 1000)).toMatchObject({
+    tokens: 175,
+    blocked: false,
+    mac: { desktopTokens: 150, bbTokens: 25 },
+  });
+  expect(db.prepare("SELECT SUM(tokens) tokens FROM aq_events").get()).toEqual({ tokens: 10e6 + 25 });
 });

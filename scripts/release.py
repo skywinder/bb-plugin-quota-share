@@ -44,7 +44,7 @@ plugin_zip = archive(
     "Quota-Share", plugin,
     """package.json package-lock.json PLUGIN_OVERVIEW.md ZOD-LICENSE.txt docs/preview.png
     app.tsx desktop.ts rollout.ts weights.ts recovery.ts turns.ts personal.ts estimate.ts insights.ts cli.ts history.ts preinstall.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
-    ui/Compact.tsx ui/ThreadUsage.tsx ui/Dashboard.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
+    ui/Distribution.tsx ui/Compact.tsx ui/ThreadUsage.tsx ui/Dashboard.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
     dist/package.json dist/server.js dist/server.js.map dist/server.meta.json
     dist/app.js dist/app.css dist/app.meta.json"""
 )

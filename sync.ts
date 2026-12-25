@@ -1,3 +1,8 @@
+import { waitingForUsage } from "./types.js";
+import { resolve4 } from "node:dns";
+import { request } from "node:https";
+import { Readable } from "node:stream";
+import { withInsights } from "./insights.js";
 import { weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, windowKey, type LocalWindow } from "./ledger.js";
@@ -8,7 +13,9 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
 const pct = z.number().min(0).max(100);
 const counter = z.number().int().nonnegative();
 const identity = z.object({ member: id, device: id });
-const joinResponse = identity.extend({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+const joinResponse = identity.extend({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
 const response = identity.extend({
   windows: z.array(
     z.object({
@@ -35,7 +42,10 @@ const response = identity.extend({
 type Connection = NonNullable<Dashboard["hub"]>;
 type Ack = Pick<SharedWindow, "pool" | "window" | "end" | "version">;
 type Packet = { records: SharedRecord[]; ack: Ack[] };
-type TokenStore = { read(): Promise<string>; write(secret: string | null): Promise<void> };
+type TokenStore = {
+  read(): Promise<string>;
+  write(secret: string | null): Promise<void>;
+};
 
 export function originOnly(url: string) {
   const u = new URL(url);
@@ -63,17 +73,67 @@ function wireLabel(w: LocalWindow) {
   }
   return publicLabel(w.label + (budget ? " · T" + budget : ""), 100);
 }
+// A newly created public Hub can temporarily have a negative system cache
+// entry. Query the configured DNS resolver only on a lookup miss, before any
+// bytes were sent. Never retry a completed request, a TLS failure or a redirect.
+// Keep the original hostname for SNI, certificate verification and HTTP Host.
+async function send(url: URL, headers: Record<string, string>, body: string, signal: AbortSignal) {
+  try {
+    return await fetch(url.href, { method: "POST", headers, body, redirect: "error", signal });
+  } catch (error) {
+    const cause =
+      error instanceof Error ? (error.cause as NodeJS.ErrnoException & { hostname?: string }) : undefined;
+    if (
+      cause?.code !== "ENOTFOUND" ||
+      cause.hostname !== url.hostname ||
+      !/^[a-z0-9-]+(?:[.][a-z0-9-]+)+[.][a-z]{2,}$/i.test(url.hostname) ||
+      /[.](?:local|localhost|internal|home|lan|arpa|ts[.]net)$/i.test(url.hostname) ||
+      signal.aborted ||
+      process.env.HTTPS_PROXY ||
+      process.env.https_proxy
+    )
+      throw error;
+    return new Promise<Response>((resolve, reject) => {
+      const req = request(
+        url,
+        {
+          method: "POST",
+          headers,
+          signal,
+          agent: false,
+          rejectUnauthorized: true,
+          lookup: (name, opts, cb) =>
+            resolve4(name, (err, addrs) => {
+              if (err || !addrs?.length) return cb(err ?? new Error("DNS"), "", 4);
+              cb(null, opts.all ? addrs.map((address) => ({ address, family: 4 })) : addrs[0], 4);
+            }),
+        },
+        (response) => {
+          const status = response.statusCode;
+          if (status !== 200) {
+            response.destroy();
+            reject(Error("HTTP " + status));
+            return;
+          }
+          resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>));
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+}
+
 async function post(url: string, path: string, payload: unknown, token?: string) {
-  const res = await fetch(originOnly(url) + path, {
-    method: "POST",
-    headers: {
+  const res = await send(
+    new URL(originOnly(url) + path),
+    {
       "Content-Type": "application/json",
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
-    body: JSON.stringify(payload),
-    redirect: "error",
-    signal: AbortSignal.timeout(9000),
-  });
+    JSON.stringify(payload),
+    AbortSignal.timeout(9000),
+  );
   if (!res.ok) {
     await res.body?.cancel();
     throw Error("HTTP " + res.status);
@@ -131,7 +191,12 @@ export class Peer {
     this.ledger.db.transaction(() => {
       this.ledger.set("connection", undefined);
       for (const s of this.ledger.subscriptions())
-        if (s.policy.pool) this.ledger.configure(s.key, { ...s.policy, pool: "" });
+        if (s.policy.pool)
+          this.ledger.configure(s.key, {
+            ...s.policy,
+            pool: "",
+            shareDesktop: false,
+          });
       this.ledger.db.exec(
         "DELETE FROM aq_pending; DELETE FROM aq_state WHERE k GLOB 'hubwin:*' OR k GLOB 'synced:*' OR k GLOB 'tokensSynced:*'",
       );
@@ -150,10 +215,32 @@ export class Peer {
       let seq = this.ledger.get<number>("seq") ?? 0;
       for (const w of windows) {
         const pool = w.policy.pool;
-        if (!pool || !w.end || w.mac || w.policy.includeDesktop) continue;
+        if (!pool || !w.end || waitingForUsage(w)) continue;
+        // Reject stale views even after a change of pool or withdrawal of consent.
+        const saved = this.ledger.find(w.subscription)?.policy;
+        if (saved?.pool !== pool || !!saved.includeDesktop !== !!w.policy.includeDesktop) continue;
+        if (
+          (w.mac || w.policy.includeDesktop || w.sessions.some((r) => r.origin)) &&
+          !(
+            w.provider === "codex" &&
+            w.mac &&
+            saved.includeDesktop &&
+            saved.shareDesktop &&
+            w.policy.shareDesktop
+          )
+        )
+          continue;
         const window = wireLabel(w);
         for (const { model, tokens } of w.models.length ? w.models : [{ model: "unknown", tokens: 0 }]) {
-          const amount = tokens === 0 ? 0 : w.contributions[model];
+          // Unpriced automatic reviews add tokens but do not contribute to
+          // an otherwise known Mac estimate. Unknown spend stays nullable.
+          const excludedReview =
+            w.mac &&
+            model === "codex-auto-review" &&
+            w.source === "automatic" &&
+            w.estimate &&
+            !w.policy.modelWeights?.[model];
+          const amount = tokens === 0 || excludedReview ? 0 : w.contributions[model];
           const rec: SharedRecord = {
             pool,
             window,
@@ -188,24 +275,33 @@ export class Peer {
       if (epoch !== this.epoch) return;
       if (!token) throw Error("secret");
       const db = this.ledger.db;
-      const windows = this.ledger.windows(Date.now(), c.member).filter((w) => w.policy.pool && w.end);
+      const windows = this.ledger
+        .windows(Date.now(), c.member)
+        .filter((w) => w.policy.pool && w.end && !waitingForUsage(w))
+        .map((w) => withInsights(this.ledger, w, false));
       this.stage(windows);
       const queued = db.prepare("SELECT k,body FROM aq_pending ORDER BY rowid LIMIT 512").all() as {
         k: string;
         body: string;
       }[];
-      const packet: Packet = { records: queued.map((r) => JSON.parse(r.body)), ack: [] };
+      const packet: Packet = {
+        records: queued.map((r) => JSON.parse(r.body)),
+        ack: [],
+      };
       const ids = new Set(packet.records.map((r) => windowKey(r.pool, r.window, r.end)));
       const local = new Map<string, LocalWindow>();
       for (const w of windows) {
         const label = wireLabel(w);
         const key = windowKey(w.policy.pool, label, w.end!);
         local.set(key, w);
-        const prev = this.ledger.get<SharedWindow>(
-          "hubwin:" + windowKey(w.policy.pool, w.label, w.end!),
-        );
+        const prev = this.ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end!));
         if (prev && ids.has(key))
-          packet.ack.push({ pool: prev.pool, window: label, end: prev.end, version: prev.version });
+          packet.ack.push({
+            pool: prev.pool,
+            window: label,
+            end: prev.end,
+            version: prev.version,
+          });
       }
       const result = response.parse(await this.request(c.url, "/v1/sync", packet, token));
       if (this.epoch !== epoch) return;
@@ -224,8 +320,7 @@ export class Peer {
                 (x) =>
                   x.policy.pool === sw.pool &&
                   x.end === sw.end &&
-                  publicLabel(x.label, 100) ===
-                    sw.window.replace(/ · (?:T[0-9]+|W[0-9]+-[0-9a-f]{16})$/, ""),
+                  publicLabel(x.label, 100) === sw.window.replace(/ · (?:T[0-9]+|W[0-9]+-[0-9a-f]{16})$/, ""),
               )
             )
               conflict = true;

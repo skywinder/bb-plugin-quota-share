@@ -36,10 +36,12 @@ export function withInsights(
   since?: number,
 ): LocalWindow {
   // Never replace a manual rate, even one covering only part of the traffic.
+  // With exactly one device the local spend is also the member spend.
+  // Only reuse local weights/rates. A shared meter cannot teach attribution.
+  const inPool = !!w.policy.pool;
   const canEstimate =
     w.policy.automatic !== false &&
-    !w.shared &&
-    !w.policy.pool &&
+    (inPool ? w.deviceShare === 100 : !w.shared) &&
     !w.budget &&
     w.source === "unknown" &&
     !w.calibrating &&
@@ -49,7 +51,7 @@ export function withInsights(
         ledger,
         w,
         ledger.find(w.subscription)?.planLabel ?? null,
-        learn && (!w.mac || !!w.mac.checkedAt),
+        learn && !inPool && (!w.mac || !!w.mac.checkedAt),
       )
     : null;
   // Live BB rejects own properties set to undefined, even for optional fields.
@@ -62,7 +64,14 @@ export function withInsights(
     info = {
       ...info,
       source: "automatic",
-      estimate: { method, samples, points, reliable, unitsPerPoint: estimate.unitsPerPoint },
+      estimate: {
+        method,
+        samples,
+        points,
+        reliable,
+        unitsPerPoint: estimate.unitsPerPoint,
+      },
+      contributions: estimate.byModel,
       used,
       personalUsed: used,
       blocked: w.blocked || (stop && used + 1e-9 >= Math.min(w.allowance, w.cap)),
@@ -149,17 +158,18 @@ export function withInsights(
   }
   info.models = w.models.map(attach);
   info.sessions = w.sessions.map(attach);
-  const priced = info.models.filter(
-    (m) => !estimate || !w.mac || Object.hasOwn(estimate.byModel, m.model),
-  );
-  if (priced.every((m) => m.weighted != null))
-    info.weighted = priced.reduce((n, m) => n + m.weighted!, 0);
+  const priced = info.models.filter((m) => !estimate || !w.mac || Object.hasOwn(estimate.byModel, m.model));
+  if (priced.every((m) => m.weighted != null)) info.weighted = priced.reduce((n, m) => n + m.weighted!, 0);
   if (w.mac && !w.mac.checkedAt && info.source !== "unknown") info.mac = { ...w.mac, bbUsed: info.used };
   if (w.mac && w.mac.checkedAt && info.used !== null && (estimate || w.budget)) {
     const bbUsed = info.sessions
       .filter((r) => r.origin !== "desktop")
       .reduce((n, r) => n + (r.portion ?? 0), 0);
-    info.mac = { ...w.mac, bbUsed, desktopUsed: Math.max(0, info.used - bbUsed) };
+    info.mac = {
+      ...w.mac,
+      bbUsed,
+      desktopUsed: Math.max(0, info.used - bbUsed),
+    };
   }
   return info;
 }
