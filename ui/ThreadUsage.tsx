@@ -109,7 +109,7 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
             className="track"
             role="img"
             aria-label={percent(share) + " of thread tokens"}
-            title={percent(share) + " of thread tokens"}
+            title={percent(share)}
           >
             <span style={{ width: Math.min(100, share) + "%", background: "var(--brand)" }} />
           </span>

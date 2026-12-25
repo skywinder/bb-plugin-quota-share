@@ -132,7 +132,7 @@ export function Distribution(props: Props) {
         {parts.map(({ name, value, color, tokens, hint }) => (
           <span
             key={name}
-            title={[hint, tokens === null ? "" : count(tokens) + " tokens"].filter(Boolean).join(" · ")}
+            title={[hint, tokens === null ? "" : count(tokens)].filter(Boolean).join(" · ")}
           >
             <span
               aria-hidden

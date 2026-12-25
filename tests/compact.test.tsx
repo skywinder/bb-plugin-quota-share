@@ -92,7 +92,7 @@ it("keeps provider and personal percentages separate, including overruns and unk
   expect(render([{ ...codex, total: null }])).toContain("aq-missing");
   expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
   expect(badge(data(many))).toMatchObject({ text: "≈72%", tone: "critical" });
-  expect(badge(data(many))?.label).toContain("≈71.9% of 50%");
+  expect(badge(data(many))?.label).toBe("Codex 7d* · Paused · ≈71.9%/50% · Plan 97%");
   expect(badge(data([{ ...codex, stale: true }]))?.text).toBe("!");
   expect(badge(data([]))).toBeNull();
 });
@@ -104,8 +104,8 @@ it("keeps one urgent row and its own reset when folded, preserves every row in t
   const mini = renderToStaticMarkup(
     <Mini data={data(many)} open={() => {}} refresh={() => {}} busy={false} />,
   );
-  expect(text(mini)).toContain("≈71.9% of 50%");
-  expect(mini).toContain("Show one limit");
+  expect(text(mini)).toContain("≈71.9%/50%");
+  expect(mini).toContain('aria-label="Collapse"');
   expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
 });
 
@@ -120,6 +120,42 @@ it("does not turn an old or local calendar reading into a live provider reset", 
   expect(text(render([expired]))).not.toContain("97%");
   expect(badge(data([expired]))).toBeNull();
   const local = { ...other, label: "UTC month", asOf: null, stale: true, total: null, end: now + 60000 };
-  expect(text(render([local]))).toContain("Reset unknown");
+  expect(text(render([local]))).toContain("Reset —");
   expect(text(render([local, codex]))).toContain("Reset · Codex");
+});
+
+it("keeps the BB rail and meter hovers short without discarding accessible detail", () => {
+  const w = {
+    ...codex,
+    total: 99,
+    personalUsed: 82.6,
+    cap: 85,
+    allowance: 85,
+    blocked: false,
+    warning: true,
+    tokens: 903395468,
+  };
+  const label = "Codex 7d* · ≈82.6%/85% · Plan 99%";
+  expect(badge(data([w]))).toMatchObject({ label, tone: "warning" });
+  expect(render([w])).toContain('title="' + label + '"');
+  expect(render([w])).toContain("903,395,468 tokens");
+  const mini = renderToStaticMarkup(
+    <Mini data={data([w])} open={() => {}} refresh={() => {}} busy={false} />,
+  );
+  for (const [, value] of mini.matchAll(/title="([^"]*)"/g)) {
+    expect(value.length).toBeLessThan(48);
+    expect(value).not.toMatch(/Checked|903,395,468|confidence|of my cap|Weekly limit/);
+  }
+});
+
+it("keeps missing, stale, duplicate-account and budget hovers distinct", () => {
+  const plan = { ...other, label: "Gemini 5h", total: 34 };
+  expect(badge(data([plan]))?.label).toBe("Gemini 5h · Plan 34%");
+  expect(badge(data([{ ...plan, stale: true }]))?.label).toBe("Gemini 5h · Stale");
+  const fixed = { ...codex, partial: false, blocked: false, source: "budget" as const, total: null };
+  expect(badge(data([fixed]))?.label).toBe("Codex 7d · Budget 71.9%/50%");
+  const pair = data([fixed, { ...fixed, id: "other", subscription: "two" }]);
+  expect(badge(pair)?.label).toContain("Codex #1 7d");
+  expect(render(pair.windows)).toContain('title="Codex #2 7d');
+  expect(badge(data([{ ...plan, label: "Very long ".repeat(30) }]))!.label.length).toBeLessThan(48);
 });

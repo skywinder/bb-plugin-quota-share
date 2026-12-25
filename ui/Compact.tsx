@@ -58,7 +58,8 @@ export function grouped(windows: readonly Row[]) {
     const peers = result.filter((g) => g.name.toLowerCase() === group.name.toLowerCase());
     if (peers.length > 1) {
       const w = group.rows[0];
-      group.hint = "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
+      group.hint =
+        "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
     }
     const families = new Map<string, Row[]>();
     for (const w of group.rows) {
@@ -91,7 +92,8 @@ const partial = (w: Row) =>
   "partial" in w ? w.partial : w.incomplete || (!!w.mac && w.mac.status !== "ready");
 const low = (w: Row) => ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
-const amount = (w: Row) => (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed);
+const amount = (w: Row) =>
+  w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed;
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
 const own = (w: Row) => percent(amount(w), w.source !== "budget");
 const goal = (w: Row) =>
@@ -100,6 +102,23 @@ const goal = (w: Row) =>
       ? "weighted budget"
       : "token budget"
     : "plan";
+// BB already prefixes the rail tooltip with the panel title. Keep hover
+// text small, with the full reading available to screen readers and in Details.
+function summary(w: Row, now: number, hint?: string) {
+  const { family, period } = periodName(w);
+  const name = [family || providerName(w.provider), hint, period].filter(Boolean).join(" ");
+  const label = name.length > 25 ? name.slice(0, 24) + "…" : name;
+  const state = w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : "";
+  const parts = [label + (partial(w) ? "*" : ""), state];
+  if (expired(w, now) || old(w, now)) parts.push("Stale");
+  else {
+    if (amount(w) != null)
+      parts.push((w.source === "budget" ? "Budget " : "") + own(w) + "/" + percent(w.cap));
+    if (w.total != null) parts.push("Plan " + percent(w.total));
+    if (amount(w) == null && w.total == null) parts.push(w.tokens ? shortCount(w.tokens) + " tok" : "—");
+  }
+  return parts.filter(Boolean).join(" · ");
+}
 function description(w: Row, now: number) {
   return [
     providerName(w.provider) + " · " + w.label,
@@ -117,7 +136,7 @@ function description(w: Row, now: number) {
         " of my cap)",
     w.allowance !== w.cap && "Device cap " + percent(w.allowance),
     count(w.tokens) + " tokens",
-    w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset unknown",
+    w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset —",
     old(w, now) && "Stale",
     partial(w) && "Partial data",
     low(w) && "Low confidence",
@@ -152,7 +171,7 @@ export function badge(data: CompactSnapshot) {
         "%";
   return {
     text,
-    label: description(w, data.now),
+    label: summary(w, data.now, grouped(data.windows).find((g) => g.id === w.subscription)?.hint),
     tone: critical ? ("critical" as const) : warn ? ("warning" as const) : ("neutral" as const),
   };
 }
@@ -184,7 +203,7 @@ export function UsageGrid({
     .filter((w) => w.end && w.end > now && !old(w, now) && !w.approximateStart && !isLocalMonth(w))
     .sort((a, b) => a.end! - b.end!)[0];
   const reset = visible.find((w) => w.id === focus) ?? nearest ?? (folded ? current : undefined);
-  if (!windows.length) return <small>No plans yet</small>;
+  if (!windows.length) return <small>No plans</small>;
   return (
     <div
       className={"aq-grid" + (wide ? " aq-wide" : "") + (mine ? " aq-mine" : "")}
@@ -235,10 +254,12 @@ export function UsageGrid({
                 <button
                   type="button"
                   key={w.id}
-                  title={detail}
-                  aria-label={detail}
+                  title={summary(w, now, g.hint)}
+                  aria-label={g.hint ? g.hint + " · " + detail : detail}
                   aria-pressed={wide ? w.id === chosen : undefined}
-                  aria-expanded={wide && expanded !== undefined ? w.id === chosen && expanded : undefined}
+                  aria-expanded={
+                    wide && expanded !== undefined ? w.id === chosen && expanded : undefined
+                  }
                   className={"aq-line" + (stale ? " aq-old" : "")}
                   onClick={() => onSelect(w.id)}
                   onMouseEnter={() => highlight(w.id)}
@@ -274,13 +295,17 @@ export function UsageGrid({
                   </span>
                   <span className="aq-period clip">{period}</span>
                   <span className={"aq-track " + (value == null ? "aq-missing" : tone)}>
-                    {value !== null && <span style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />}
+                    {value !== null && (
+                      <span style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />
+                    )}
                   </span>
                   <span className={"aq-value " + (tone === "good" ? "" : tone)}>{readout}</span>
                   {wide && (
                     <>
-                      <span className={"aq-personal " + (w.blocked ? "danger" : w.warning ? "warn" : "")}>
-                        {expired(w, now) || amount(w) == null ? "—" : own(w) + " / " + percent(w.cap)}
+                      <span
+                        className={"aq-personal " + (w.blocked ? "danger" : w.warning ? "warn" : "")}
+                      >
+                        {expired(w, now) || amount(w) == null ? "—" : own(w) + "/" + percent(w.cap)}
                         {w.source === "budget" ? " B" : ""}
                       </span>
                       <span className="aq-tokens">{shortCount(w.tokens)}</span>
@@ -297,7 +322,7 @@ export function UsageGrid({
       })}
       <div className="aq-reset">
         {reset && reset.end && !reset.approximateStart && !expired(reset, now) ? (
-          <span className="clip" title={description(reset, now)}>
+          <span className="clip" title={dateTime(reset.end)}>
             {isLocalMonth(reset) ? "UTC month" : "Reset"} ·{" "}
             {periodName(reset).family || providerName(reset.provider)} {periodName(reset).period} ·{" "}
             {new Date(reset.end).toDateString() === new Date(now).toDateString()
@@ -305,14 +330,14 @@ export function UsageGrid({
               : dateTime(reset.end)}
           </span>
         ) : (
-          <span>{reset && expired(reset, now) ? "Reset pending" : "Reset unknown"}</span>
+          <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
         )}
         <Info label="Reading the meters">
           {wide
-            ? "Plan shows total usage. Me / cap compares your usage with your personal limit."
-            : "Total shows plan usage. Mine shows the fraction of your own quota used."}
+            ? "Plan = total usage. Me / cap = your usage / your limit."
+            : "Total = plan usage. Mine = share of your quota used."}
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
-          {windows.some((w) => w.source === "budget") && <small>B marks a local budget.</small>}
+          {windows.some((w) => w.source === "budget") && <small>B Local budget</small>}
         </Info>
       </div>
     </div>
@@ -386,24 +411,19 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
         )}
         <span className="aq-spacer" />
         <div className="aq-mode" role="group" aria-label="Usage view">
-          <button type="button" aria-pressed={!mine} onClick={() => setMine(false)} title="Total plan usage">
+          <button type="button" aria-pressed={!mine} onClick={() => setMine(false)} title="Plan usage">
             Total
           </button>
-          <button
-            type="button"
-            aria-pressed={mine}
-            onClick={() => setMine(true)}
-            title="My usage as a percentage of my quota"
-          >
+          <button type="button" aria-pressed={mine} onClick={() => setMine(true)} title="My quota">
             Mine
           </button>
         </div>
         <IconButton icon="refresh" label={busy ? "Refreshing…" : "Refresh"} run={refresh} busy={busy} />
-        <IconButton icon="open" label="Open Quota Share" run={() => open(focus?.id)} />
+        <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
         <IconButton
           icon={folded ? "down" : "up"}
           expanded={!folded}
-          label={folded ? "All providers" : "Show one limit"}
+          label={folded ? "Expand" : "Collapse"}
           run={() => {
             fold(!folded);
             saveFold?.(!folded);
@@ -412,7 +432,7 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
       </div>
       {(failed || data.attention) && (
         <div role="status" className="warn">
-          Readings may be stale
+          Refresh needed
         </div>
       )}
       <UsageGrid windows={data.windows} now={data.now} onSelect={open} mine={mine} folded={folded} />
@@ -420,15 +440,20 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
         <button
           type="button"
           className="aq-brief"
-          title={description(focus, data.now)}
+          title={summary(
+            focus,
+            data.now,
+            grouped(data.windows).find((g) => g.id === focus.subscription)?.hint,
+          )}
           onClick={() => open(focus.id)}
         >
           <span className="clip">
-            {providerName(focus.provider)} · {focus.source === "budget" ? "Budget" : "Mine"}
+            {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
+            {focus.source === "budget" && " · Budget"}
             {partial(focus) ? " *" : ""}
           </span>
           <strong className={focus.blocked ? "danger" : ""}>
-            {own(focus)} of {percent(focus.cap)}
+            {own(focus)}/{percent(focus.cap)}
           </strong>
         </button>
       )}

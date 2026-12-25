@@ -707,7 +707,7 @@ export function DashboardView({
                 </Info>
               </span>
             )}
-            <small title="Last provider check">
+            <small title="Checked">
               {w?.asOf
                 ? new Date(w.asOf).toLocaleTimeString("en-US", {
                     hour: "2-digit",
@@ -818,13 +818,13 @@ export function DashboardView({
                   )}
                   {!expanded && w.mac?.checkedAt ? (
                     <>
-                      <span title={count(w.mac.bbTokens) + " tokens"}>
+                      <span title={count(w.mac.bbTokens)}>
                         BB <strong>{shortCount(w.mac.bbTokens)}</strong>
                       </span>
-                      <span title={count(w.mac.desktopTokens) + " tokens"}>
+                      <span title={count(w.mac.desktopTokens)}>
                         Desktop <strong>{shortCount(w.mac.desktopTokens)}</strong>
                       </span>
-                      <span title={count(w.tokens) + " tokens"}>
+                      <span title={count(w.tokens)}>
                         Mac <strong>{shortCount(w.tokens)}</strong>
                       </span>
                     </>

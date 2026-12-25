@@ -226,7 +226,7 @@ function Chip({ threadId, toggleRef, onToggle, isExpanded }: ExperimentalThreadC
       ref={toggleRef}
       onClick={onToggle}
       aria-expanded={isExpanded}
-      title={"Quota Share · " + count(data.tokens) + " thread tokens"}
+      title={"Quota Share · " + shortCount(data.tokens)}
       style={{
         fontSize: 12,
         padding: "2px 5px",

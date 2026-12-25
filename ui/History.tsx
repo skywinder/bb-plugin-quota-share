@@ -53,10 +53,16 @@ function Days({ data }: { data: History }) {
     return {
       ...day,
       missing,
+      hint:
+        dayLabel.format(day.start) +
+        " · " +
+        (missing ? "—" : shortCount(day.tokens) + (partial ? "*" : "")),
       label:
         dayLabel.format(day.start) +
         " · " +
-        (missing ? "before tracking" : count(day.tokens) + " tokens" + (partial ? " · partial day" : "")),
+        (missing
+          ? "before tracking"
+          : count(day.tokens) + " tokens" + (partial ? " · partial day" : "")),
     };
   });
   return (
@@ -69,11 +75,11 @@ function Days({ data }: { data: History }) {
         </span>
       </div>
       <div className="days" role="group" aria-label="Daily tokens">
-        {labels.map(({ start, tokens, label, missing }) => (
+        {labels.map(({ start, tokens, label, hint, missing }) => (
           <button
             type="button"
             key={start}
-            title={label}
+            title={hint}
             aria-label={label}
             aria-pressed={start === current.start}
             onClick={() => select(start)}

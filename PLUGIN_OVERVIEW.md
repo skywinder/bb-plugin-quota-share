@@ -12,7 +12,7 @@ bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
 
 Confirm the repository in BB. Check the result with `bb quota-share-peers status --json`. To update an existing 0.6.x Git install, run `bb plugin update quota-share-peers`. Uninstalling deletes the local ledger and settings.
 
-Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.2/Quota-Share-0.6.2.zip) and extract it to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`.
+Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.3/Quota-Share-0.6.3.zip) and extract it to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`.
 
 ## First check
 
@@ -23,7 +23,7 @@ Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-qu
 
 ## Compare usage
 
-Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/hub/README.md). On each computer, open **Hub sync → Connect a device** and enter the Hub URL and its own single-use invitation. Select **Connect Hub**. Enter the same **Hub pool ID** for the same subscription, agree on the window and budget, then save. Use a different pool for each subscription.
+Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.3/hub/README.md). On each computer, open **Hub sync → Connect a device** and enter the Hub URL and its own single-use invitation. Select **Connect Hub**. Enter the same **Hub pool ID** for the same subscription, agree on the window and budget, then save. Use a different pool for each subscription.
 
 Check **Usage → Details → Members** after the next sync, usually within 30 seconds. **Friend** appears once another member reports for that window. **Others** is the estimated remainder, which can include your own untracked usage. Estimates work in a pool when one device gets the member's full share. Use a common budget for multiple devices.
 
@@ -31,4 +31,4 @@ On a Mac, enable **Include Codex Desktop on this Mac** before joining a pool. Qu
 
 Hub receives aliases, window labels, model names, cumulative tokens and available percentages for the selected pools, including usage already recorded this period. Thread names, messages and provider credentials stay local. Hub does not grant access to a subscription.
 
-[User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/docs/MEASUREMENT.md)
+[User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.3/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.3/docs/MEASUREMENT.md)
