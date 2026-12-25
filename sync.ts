@@ -50,7 +50,7 @@ type TokenStore = {
 export function originOnly(url: string) {
   const u = new URL(url);
   if (u.protocol !== "https:" || u.search || u.hash || u.username || u.password || u.pathname !== "/")
-    throw Error("Укажите HTTPS-адрес Hub без пути и параметров.");
+    throw Error("Enter the Hub HTTPS origin without a path or query.");
   return u.origin;
 }
 // Only operator-defined aliases, model identifiers and window labels can leave BB.
@@ -169,12 +169,12 @@ export class Peer {
     return this.ledger.get<Connection>("connection") ?? null;
   }
   async join(url: string, invite: string) {
-    if (this.connection()) throw Error("Сначала отключите текущий Hub.");
+    if (this.connection()) throw Error("Disconnect the current Hub first.");
     const origin = originOnly(url);
     const joined = await this.request(origin, "/v1/join", { invite })
       .then((v) => joinResponse.parse(v))
       .catch(() => {
-        throw Error("Не удалось подключиться к Hub. Проверьте адрес и одноразовое приглашение.");
+        throw Error("Check the Hub URL and one-time invite.");
       });
     await this.secrets.write(joined.token);
     this.epoch++;
@@ -337,9 +337,9 @@ export class Peer {
           ...c,
           lastSync: Date.now(),
           error: conflict
-            ? "Разные единицы или бюджеты. Сверьте настройки подписки с участниками."
+            ? "Pool budgets or units differ."
             : count < windows.length
-              ? "Проверьте идентификатор подписки и план устройства на Hub. Для несвязанных окон действуют локальные доли."
+              ? "Check pool ID and device allocation. Local limits apply to unmatched periods."
               : null,
         });
       })();
@@ -349,8 +349,8 @@ export class Peer {
           ...c,
           error:
             e instanceof Error && e.message === "HTTP 401"
-              ? "Ключ устройства отклонён. Подключитесь повторно."
-              : "Нет синхронизации. Действуют сохранённые лимиты.",
+              ? "Device key rejected. Reconnect to Hub."
+              : "Hub offline. Saved limits apply.",
         });
     }
   }

@@ -143,5 +143,5 @@ it("keeps the RPC client-only, skips turn detail for the chip, and returns no pr
   const caller = {
     experimental_caller: { kind: "plugin" as const, pluginId: "another" },
   };
-  await expect(harness.callRpc("thread", arg, caller)).rejects.toThrow(/другого плагина/);
+  await expect(harness.callRpc("thread", arg, caller)).rejects.toThrow(/another plugin/);
 });

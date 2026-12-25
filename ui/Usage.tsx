@@ -1,3 +1,4 @@
+import { Info } from "./Info.js";
 import { useState } from "react";
 import type { Action, Pause, QuotaWindow, Session, Stat } from "../types.js";
 import { count, dateTime, percent, ratio } from "./format.js";
@@ -20,7 +21,7 @@ export function Meter({
       <div
         className="track"
         role="img"
-        aria-label={label + " · нет данных"}
+        aria-label={label + " · no data"}
         style={{ background: "repeating-linear-gradient(120deg,var(--line) 0 3px,transparent 3px 6px)" }}
       />
     );
@@ -51,11 +52,11 @@ export function PauseCard({
   openThread?: (threadId: string) => void;
 }) {
   const states = {
-    queued: "В очереди · сообщений " + pause.count,
-    stopping: "Запрошена остановка",
-    stopped: "Остановлено",
-    pending: pause.count ? "Разрешено · проверка очереди" : "Отправьте следующий ход в течение 5 минут",
-    unconfirmed: "Остановка не подтверждена",
+    queued: "Queued · " + pause.count,
+    stopping: "Stopping…",
+    stopped: "Stopped",
+    pending: pause.count ? "Checking queue…" : "Send within 5 min",
+    unconfirmed: "Stop unconfirmed",
   };
   const allow = pause.state === "queued" || pause.state === "stopped";
   return (
@@ -66,7 +67,7 @@ export function PauseCard({
             {pause.title || pause.threadId}
           </button>
         ) : (
-          <strong>Лимит достигнут</strong>
+          <strong>Cap reached</strong>
         )}
         <span className="tag">{states[pause.state]}</span>
       </div>
@@ -79,9 +80,13 @@ export function PauseCard({
             disabled={busy}
             onClick={() => void act({ type: "continue", threadId: pause.threadId })}
           >
-            Продолжить один раз
+            Continue once
           </button>
-          <small>{pause.state === "stopped" ? "Следующий ход в этом треде" : "Только этот ход"}</small>
+          <Info label="One-time override">
+            {pause.state === "stopped"
+              ? "Allow the next turn in this thread for five minutes."
+              : "Allow this queued turn only. Later turns still use your quota."}
+          </Info>
         </div>
       )}
     </div>
@@ -94,7 +99,7 @@ export function Breakdown({
   openThread,
   portionLabel,
 }: {
-  portionLabel?: "бюджета" | "лимита";
+  portionLabel?: "budget" | "limit";
   models: Stat[];
   sessions?: Session[];
   openThread?: (id: string) => void;
@@ -107,32 +112,37 @@ export function Breakdown({
     row.origin === "desktop"
       ? "Codex Desktop"
       : row.origin === "bb-history"
-        ? "BB · до установки"
+        ? "BB · before install"
         : row.title || row.threadId;
   return (
     <div className="flow">
       {sessions && (
         <div className="line">
-          <h2>На этом компьютере</h2>
+          <h2>
+            This device{" "}
+            <Info label="Token breakdown">
+              Expand a row for cache and reasoning tokens. Reasoning is included in output.
+            </Info>
+          </h2>
           <div className="switch">
             <button type="button" aria-pressed={bySession} onClick={() => setBySession(true)}>
-              Сессии · {new Set(sessions.map((s) => s.session || s.threadId)).size}
+              Sessions · {new Set(sessions.map((s) => s.session || s.threadId)).size}
             </button>
             <button type="button" aria-pressed={!bySession} onClick={() => setBySession(false)}>
-              Модели · {models.length}
+              Models · {models.length}
             </button>
           </div>
         </div>
       )}
       {rows.length === 0 ? (
-        <span className="note">В этом периоде ещё нет записей.</span>
+        <span className="note">No activity yet.</span>
       ) : (
         <div className="flow close">
           <div className="cell note">
-            <span>{bySession ? "Сессия и модель" : "Модель"}</span>
-            <span className="optional">Вход</span>
-            <span className="optional">Выход</span>
-            <span>Токены</span>
+            <span>{bySession ? "Session and model" : "Model"}</span>
+            <span className="optional">Input</span>
+            <span className="optional">Output</span>
+            <span>Tokens</span>
           </div>
           {rows.slice(0, n).map((row, i) => {
             const session = "threadId" in row ? (row as Session) : null;
@@ -162,27 +172,27 @@ export function Breakdown({
                     <strong>{count(row.tokens)}</strong>
                     {portionLabel && row.portion != null && (
                       <small style={{ display: "block" }}>
-                        {percent(row.portion, portionLabel === "лимита")} {portionLabel}
+                        {percent(row.portion, portionLabel === "limit")} {portionLabel}
                       </small>
                     )}
                   </span>
                 </summary>
                 <div className="flow close" style={{ padding: "8px 0" }}>
                   <div className="row note">
-                    <span>Вход {count(row.input)}</span>
-                    <span>Выход {count(row.output)}</span>
-                    <span>Чтение кеша {count(row.cacheRead)}</span>
-                    <span>Запись в кеш {count(row.cacheWrite)}</span>
-                    <span>В том числе рассуждения {count(row.reasoning)}</span>
+                    <span>Input {count(row.input)}</span>
+                    <span>Output {count(row.output)}</span>
+                    <span>Cache reads {count(row.cacheRead)}</span>
+                    <span>Cache writes {count(row.cacheWrite)}</span>
+                    <span>Includes reasoning {count(row.reasoning)}</span>
                     {row.weighted != null && (
                       <span>
-                        Вес {row.weighted.toLocaleString("ru-RU", { maximumFractionDigits: 5 })} ед.
+                        Weight {row.weighted.toLocaleString("en-US", { maximumFractionDigits: 5 })} units
                       </span>
                     )}
                   </div>
                   {session && !session.origin && openThread && (
                     <button className="link" type="button" onClick={() => openThread(session.threadId)}>
-                      Открыть тред →
+                      Open thread →
                     </button>
                   )}
                 </div>
@@ -191,7 +201,7 @@ export function Breakdown({
           })}
           {rows.length > 8 && (
             <button type="button" className="link" onClick={() => showAll(!all)}>
-              {all ? "Свернуть" : "Показать ещё " + (rows.length - n)}
+              {all ? "Collapse" : "Show more · " + (rows.length - n)}
             </button>
           )}
         </div>

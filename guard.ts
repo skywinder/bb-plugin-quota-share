@@ -3,7 +3,7 @@ import type {
   MessageDispatchHookContext,
   MessageDispatchHookDecision,
 } from "@get-bb/plugin-sdk";
-import { Ledger, matches, subKey, type LocalWindow } from "./ledger.js";
+import { displayLabel, Ledger, matches, subKey, type LocalWindow } from "./ledger.js";
 import type { Pause, UsageEvent } from "./types.js";
 
 type Hold = { info: Pause; window: string; ids: string[]; turnId?: string; permitUntil?: number };
@@ -37,25 +37,25 @@ const blockedReason = (w: LocalWindow) => {
   const n = (value: number) => mark + Number(value.toFixed(2)) + "%";
   const detail =
     w.used == null
-      ? "порог достигнут по учтённым моделям · полная оценка пока недоступна"
+      ? "cap reached · partial data"
       : w.personalUsed != null && w.personalUsed >= w.cap
-        ? "личная квота " + n(w.personalUsed) + " из " + w.cap + "%"
-        : "этот компьютер " + n(w.used ?? 0) + " из " + Number(w.allowance.toFixed(2)) + "%";
+        ? "personal usage " + n(w.personalUsed) + " of " + w.cap + "%"
+        : "device usage " + n(w.used ?? 0) + " of " + Number(w.allowance.toFixed(2)) + "%";
   return (
     "Quota Share · " +
     w.provider +
     " · " +
-    w.label +
+    displayLabel(w.label) +
     (w.mac?.checkedAt ? " · BB + Codex Desktop" : "") +
     " · " +
     detail +
     (w.source === "budget"
       ? w.policy.unit === "weighted"
-        ? " взвешенного бюджета"
-        : " бюджета токенов"
+        ? " weighted budget"
+        : " token budget"
       : "") +
-    (w.estimate ? " · автооценка" + (w.estimate.reliable ? "" : " с низкой точностью") : "") +
-    (w.stale ? " · данные требуют обновления" : "")
+    (w.estimate ? " · estimate" + (w.estimate.reliable ? "" : " · low confidence") : "") +
+    (w.stale ? " · stale" : "")
   );
 };
 
@@ -159,8 +159,8 @@ export class Guard {
     const reason =
       !model && w.group
         ? blockedReason(w) +
-          " · модель не определена. " +
-          (reject ? "Уточните модель." : "Уточните модель или разрешите отправку один раз.")
+          " · unknown model. " +
+          (reject ? "Select a model." : "Select a model or allow once.")
         : blockedReason(w);
     if (reject) {
       // The host refuses this attempt outright. A queued approval cannot
@@ -195,7 +195,7 @@ export class Guard {
   async resume(threadId: string) {
     const h = this.holds.get(threadId);
     if (!h || !["queued", "stopped"].includes(h.info.state))
-      throw Error("Ожидание не найдено. Обновите данные.");
+      throw Error("Hold not found. Refresh to retry.");
     const queued = h.info.state === "queued";
     if (queued) {
       const rows = await this.bb.sdk.threads.queuedMessages.list({ threadId });
@@ -206,15 +206,15 @@ export class Guard {
       }
       if (!group.length) {
         this.remember(threadId);
-        throw Error("Сообщение больше не в очереди.");
+        throw Error("Message left the queue.");
       }
-      if (this.holds.get(threadId) !== h) throw Error("Очередь изменилась, повторите проверку.");
+      if (this.holds.get(threadId) !== h) throw Error("Queue changed. Check again.");
       if (
         (h.ids.length > 0 && JSON.stringify(group) !== JSON.stringify(h.ids)) ||
         group.length !== h.info.count
       ) {
         this.remember(threadId, { ...h, ids: group, info: { ...h.info, count: group.length } });
-        throw Error("Состав очереди изменился. Проверьте группу в треде перед отправкой.");
+        throw Error("Queue changed. Review this thread before sending.");
       }
       h.ids = group;
     }

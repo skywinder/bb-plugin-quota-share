@@ -34,18 +34,18 @@ export async function previewBeforeInstall(
   windowId?: string,
 ): Promise<Preview> {
   const sub = ledger.find(subscription);
-  if (!sub) throw Error("Подписка не найдена.");
+  if (!sub) throw Error("Subscription not found.");
   const installed = ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").pluck().get() as
     | number
     | undefined;
-  if (!installed) throw Error("Неизвестна дата установки.");
+  if (!installed) throw Error("Install date unavailable.");
   // Older clients request a provider-wide preview. With an explicit window
   // never fall back to another subscription, sibling period or expired ID.
   const selected =
     windowId === undefined
       ? undefined
       : ledger.windows(now).find((w) => w.subscription === subscription && w.id === windowId);
-  if (windowId !== undefined && !selected) throw Error("Обновите данные и выберите текущий период.");
+  if (windowId !== undefined && !selected) throw Error("Refresh and select the current period.");
   const starts = sub.periods
     .filter((p) => p.end !== null && p.end > now && p.start <= now)
     .map((p) => p.start);

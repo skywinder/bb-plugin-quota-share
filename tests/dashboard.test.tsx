@@ -75,26 +75,26 @@ describe("Quota Share dashboard", () => {
       personalUsed: 10.49,
     };
     const text = render({ windows: [w] }).replace(/<!--.*?-->/g, "");
-    expect(text).toContain("доступно не более 4% лимита на всех");
-    expect(text).toContain("Низкая точность");
-    expect(text).toContain("Только наблюдение");
-    expect(render({ windows: [{ ...w, stale: true }] })).not.toContain("доступно не более");
+    expect(text).toContain("Only 4% left for everyone");
+    expect(text).toContain("Low confidence");
+    expect(text).toContain("Tracking only");
+    expect(render({ windows: [{ ...w, stale: true }] })).not.toContain("left for everyone");
     expect(render({ windows: [{ ...sample, total: 96, source: "budget" }] })).not.toContain(
-      "доступно не более",
+      "left for everyone",
     );
   });
   it("keeps percentages of consumed usage, personal quota and device allowance distinct", () => {
     const html = render();
-    expect(html).toContain("Моя доля в уже потраченном · ≈40%");
+    expect(html).toContain("My share of usage · ≈40%");
     expect(html).toContain("≈48%");
-    expect(html).toContain("Лимит компьютера · ≈45%");
+    expect(html).toContain("Device limit · ≈45%");
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
   });
   it("withholds the personal fraction until the provider reading covers local usage", () => {
     const window = { ...sample, total: 31, personalUsed: 11, used: 11 };
-    const fraction = "Моя доля в уже потраченном";
-    expect(render({ windows: [window] })).toContain(fraction + " · ≈35,5%");
+    const fraction = "My share of usage";
+    expect(render({ windows: [window] })).toContain(fraction + " · ≈35.5%");
     for (const override of [
       { stale: true },
       { asOf: null },
@@ -110,16 +110,16 @@ describe("Quota Share dashboard", () => {
     ]) {
       const html = render({ windows: [{ ...window, ...override }] });
       expect(html).not.toContain(fraction);
-      expect(html).toContain("Доля в общем расходе неизвестна");
+      expect(html).toContain("Share unknown");
     }
   });
   it("flags an estimated window start and incomplete attribution", () => {
     const html = render({
       windows: [{ ...sample, end: null, approximateStart: true, incomplete: true }],
     });
-    expect(html).toContain("Начало периода ≈");
-    expect(html).toContain("Неполный учёт");
-    expect(html).toContain("Остаток может быть завышен");
+    expect(html).toContain("Start ≈");
+    expect(html).toContain("Incomplete data");
+    expect(html).toContain("remaining quota may be overstated");
   });
   it("keeps separate period budgets, excludes other subscriptions and shows the effective raw limit", () => {
     const policy = {
@@ -135,13 +135,13 @@ describe("Quota Share dashboard", () => {
       { ...week, id: "c", label: "Other", subscription: "other", budgetKey: "other" },
     ];
     const view = render({ windows });
-    expect(view.replace(/\s/g, "")).toContain("100%бюджета=2222токенов");
+    expect(view.replace(/\s/g, "")).toContain("100%budget=2,222tokens");
     const settings = render({ windows }, true);
-    expect(settings).toContain("7d · токены");
-    expect(settings).toContain("5h · токены");
-    expect(settings).not.toContain("Other · токены");
-    expect(settings).toContain("Веса токенов для калибровки");
-    expect(settings).not.toContain("Есть несохранённые изменения");
+    expect(settings).toContain("7d · tokens");
+    expect(settings).toContain("5h · tokens");
+    expect(settings).not.toContain("Other · tokens");
+    expect(settings).toContain("Token weights");
+    expect(settings).not.toContain("Unsaved changes");
     for (const x of [3000, 2222, 4444, 0.125, 1.25, 5]) expect(settings).toContain('value="' + x + '"');
     expect(periodBudgets(policy.budgets, { week: "", monthly: "9000" })).toEqual({
       hours: 4444,
@@ -153,9 +153,9 @@ describe("Quota Share dashboard", () => {
     const member = { member: "alice", cap: 50, tokens: 10_000, used: 24, models: [], lastSeen: now };
     const peer = { ...member, member: "bob", tokens: 20_000, used: 36 };
     const html = render({ windows: [{ ...sample, shared: true, members: [member, peer] }] });
-    expect(html).toContain("33,3% токенов группы");
-    expect(html).toContain("66,7% токенов группы");
-    expect(html).toContain("Моя доля в уже потраченном · ≈40%");
+    expect(html).toContain("33.3% of group tokens");
+    expect(html).toContain("66.7% of group tokens");
+    expect(html).toContain("My share of usage · ≈40%");
   });
 
   it("marks peer estimates, separates missing figures from zero and labels fixed budgets", () => {
@@ -169,13 +169,13 @@ describe("Quota Share dashboard", () => {
       members: [peer],
     };
     const html = render({ windows: [unknown] });
-    expect(html).toContain("≈12% из 50% · осталось ≈38%");
-    expect(html).toContain("Квота · alex · ≈24%");
-    expect(html).toContain("Моя квота · нет данных");
-    expect(html).toContain("Лимит компьютера · нет данных");
+    expect(html).toContain("≈12% of 50% · left ≈38%");
+    expect(html).toContain("Quota · alex · ≈24%");
+    expect(html).toContain("My quota · no data");
+    expect(html).toContain("Device limit · no data");
     const unavailable = render({ windows: [{ ...unknown, members: [{ ...peer, used: null }] }] });
-    expect(unavailable).toContain("Квота · alex · нет данных");
-    expect(unavailable).not.toContain("осталось ≈50%");
+    expect(unavailable).toContain("Quota · alex · no data");
+    expect(unavailable).not.toContain("left ≈50%");
     const fixed = render({
       windows: [
         {
@@ -187,44 +187,43 @@ describe("Quota Share dashboard", () => {
         },
       ],
     });
-    expect(fixed).toContain("Участники · бюджет токенов");
-    expect(fixed).toContain("моего бюджета токенов");
-    expect(fixed).toContain("12% из 50% · осталось 38%");
+    expect(fixed).toContain("Members · token budget");
+    expect(fixed).toContain("100% budget = 100,000 tokens");
+    expect(fixed).toContain("12% of 50% · left 38%");
     expect(fixed).not.toContain("≈12%");
   });
 
   it("keeps unknown and token-based usage separate from provider charges", () => {
-    expect(render({ windows: [] })).toContain("Пока нет данных");
+    expect(render({ windows: [] })).toContain("No subscription data");
     expect(render({ windows: [{ ...sample, total: 0 }] })).not.toMatch(/Infinity|NaN/);
     const html = render({
       windows: [{ ...sample, source: "budget", policy: { ...sample.policy, budget: 100000 } }],
     });
-    expect(html).toContain("Доля в расходе провайдера неизвестна");
-    expect(html).not.toContain("Моя доля в уже потраченном");
-    expect(render({ windows: [{ ...sample, stale: true }] })).toContain("Устарело");
+    expect(html).toContain('aria-label="Budget details"');
+    expect(html).not.toContain("My share of usage");
+    expect(render({ windows: [{ ...sample, stale: true }] })).toContain("Stale");
   });
   it("offers an explicit one-turn override only for queued or confirmed stops", () => {
     const pause = (state: Pause["state"]) =>
-      render({ paused: [{ threadId: "abc", title: "A", reason: "Порог", state, count: 1 }] });
-    for (const state of ["queued", "stopped"] as const)
-      expect(pause(state)).toContain("Продолжить один раз");
+      render({ paused: [{ threadId: "abc", title: "A", reason: "Limit", state, count: 1 }] });
+    for (const state of ["queued", "stopped"] as const) expect(pause(state)).toContain("Continue once");
     for (const state of ["stopping", "pending", "unconfirmed"] as const)
-      expect(pause(state)).not.toContain("Продолжить один раз");
+      expect(pause(state)).not.toContain("Continue once");
   });
   it("keeps a usable local dashboard and opt-in, masked Hub pairing", () => {
     const html = render({}, true);
-    expect(html).toContain("Одноразовое приглашение");
+    expect(html).toContain("One-time invite");
     expect(html).toContain('type="password"');
-    expect(html).toContain("этому устройству доступно 40%");
-    expect(html).not.toContain("Код общей подписки");
+    expect(html).toContain("Local cap · 40%");
+    expect(html).not.toContain("Hub pool ID");
     const connected = render(
       {
         hub: { member: "alice", device: "mac", url: "https://example.org", lastSync: now, error: null },
       },
       true,
     );
-    expect(connected).toContain("Код общей подписки");
-    expect(connected).toContain("Отключить устройство");
-    expect(connected).not.toContain("Одноразовое приглашение");
+    expect(connected).toContain("Hub pool ID");
+    expect(connected).toContain("Disconnect device");
+    expect(connected).not.toContain("One-time invite");
   });
 });

@@ -61,11 +61,11 @@ const render = (windows: CompactWindow[], folded = false, mine = false) =>
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 it("compacts window names and groups only by subscription, never adding overlapping periods", () => {
-  expect(periodName(codex)).toEqual({ family: "", period: "7д" });
-  expect(periodName({ ...codex, label: "Codex 5 часов" })).toEqual({ family: "", period: "5ч" });
+  expect(periodName(codex)).toEqual({ family: "", period: "7d" });
+  expect(periodName({ ...codex, label: "Codex 5 часов" })).toEqual({ family: "", period: "5h" });
   expect(periodName({ ...codex, label: "Claude/GPT 7d" })).toEqual({
     family: "Claude/GPT",
-    period: "7д",
+    period: "7d",
   });
   expect(periodName({ ...codex, label: "Team Standard" }).period).toBe("Team Standard");
   const rows = grouped([...many, { ...codex, id: "dup", subscription: "two" }]);
@@ -78,10 +78,10 @@ it("compacts window names and groups only by subscription, never adding overlapp
     "Claude/GPT 5h",
   ]);
   const html = render(many);
-  expect(html.match(/<button /g)).toHaveLength(5);
+  expect(html.match(/<button [^>]*class="aq-line/g)).toHaveLength(5);
   expect(text(html).match(/Antigravity\+/g)).toHaveLength(1);
   expect(text(html).match(/Claude\/GPT/g)).toHaveLength(1);
-  expect(text(html)).toContain("Сброс · Gemini 7д");
+  expect(text(html)).toContain("Reset · Gemini 7d");
 });
 
 it("keeps provider and personal percentages separate, including overruns and unknowns", () => {
@@ -92,34 +92,34 @@ it("keeps provider and personal percentages separate, including overruns and unk
   expect(render([{ ...codex, total: null }])).toContain("aq-missing");
   expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
   expect(badge(data(many))).toMatchObject({ text: "≈72%", tone: "critical" });
-  expect(badge(data(many))?.label).toContain("≈71,9% из 50%");
+  expect(badge(data(many))?.label).toContain("≈71.9% of 50%");
   expect(badge(data([{ ...codex, stale: true }]))?.text).toBe("!");
   expect(badge(data([]))).toBeNull();
 });
 
 it("keeps one urgent row and its own reset when folded, preserves every row in the full widget", () => {
   const html = render(many, true);
-  expect(html.match(/<button /g)).toHaveLength(1);
-  expect(text(html)).toContain("Сброс · Codex 7д");
+  expect(html.match(/<button [^>]*class="aq-line/g)).toHaveLength(1);
+  expect(text(html)).toContain("Reset · Codex 7d");
   const mini = renderToStaticMarkup(
     <Mini data={data(many)} open={() => {}} refresh={() => {}} busy={false} />,
   );
-  expect(text(mini)).toContain("≈71,9% из 50%");
-  expect(mini).toContain("Свернуть до одного лимита");
+  expect(text(mini)).toContain("≈71.9% of 50%");
+  expect(mini).toContain("Show one limit");
   expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
 });
 
 it("does not turn an old or local calendar reading into a live provider reset", () => {
   expect(remaining(null, now)).toBe("—");
   expect(remaining(now, now)).toBe("↻");
-  expect(remaining(now + 61000, now)).toBe("2м");
-  expect(remaining(now + 3900000, now)).toBe("1ч 5м");
-  expect(remaining(now + 90000000, now)).toBe("1д 1ч");
+  expect(remaining(now + 61000, now)).toBe("2m");
+  expect(remaining(now + 3900000, now)).toBe("1h 5m");
+  expect(remaining(now + 90000000, now)).toBe("1d 1h");
   const expired = { ...codex, end: now };
   expect(priority([expired, other], now)).toBe(other);
   expect(text(render([expired]))).not.toContain("97%");
   expect(badge(data([expired]))).toBeNull();
-  const local = { ...other, label: "Месяц UTC", asOf: null, stale: true, total: null, end: now + 60000 };
-  expect(text(render([local]))).toContain("Сброс неизвестен");
-  expect(text(render([local, codex]))).toContain("Сброс · Codex");
+  const local = { ...other, label: "UTC month", asOf: null, stale: true, total: null, end: now + 60000 };
+  expect(text(render([local]))).toContain("Reset unknown");
+  expect(text(render([local, codex]))).toContain("Reset · Codex");
 });

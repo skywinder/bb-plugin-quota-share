@@ -1,10 +1,11 @@
+import { Info } from "./Info.js";
 import { useState } from "react";
 import type { History } from "../history.js";
 import type { Session, Stat } from "../types.js";
 import { Breakdown } from "./Usage.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
 
-const dayLabel = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" });
+const dayLabel = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
 const categories = ["tokens", "input", "cacheRead", "cacheWrite", "output", "reasoning"] as const;
 
 // Filter the detail table only. Rebuild model totals from matching rows so
@@ -55,19 +56,19 @@ function Days({ data }: { data: History }) {
       label:
         dayLabel.format(day.start) +
         " · " +
-        (missing ? "до начала учёта" : count(day.tokens) + " ток." + (partial ? " · часть дня" : "")),
+        (missing ? "before tracking" : count(day.tokens) + " tokens" + (partial ? " · partial day" : "")),
     };
   });
   return (
     <div className="flow close">
       <div className="line">
-        <h2>По дням</h2>
+        <h2>Daily usage</h2>
         <span className="note">
-          {current === peak ? "Пик · " : ""}
+          {current === peak ? "Peak · " : ""}
           {labels.find((d) => d.start === current.start)?.label}
         </span>
       </div>
-      <div className="days" role="group" aria-label="Токены по дням">
+      <div className="days" role="group" aria-label="Daily tokens">
         {labels.map(({ start, tokens, label, missing }) => (
           <button
             type="button"
@@ -125,37 +126,40 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
       <div className="flow box">
         {data.incomplete && (
           <small className="warn">
-            Неполная история
-            {data.since > data.start
-              ? " · учёт с " + dateTime(data.since)
-              : " · в журнале есть пропуски"}
+            Partial history
+            {data.since > data.start ? " · since " + dateTime(data.since) : " · gaps in log"}
           </small>
         )}
         {!data.tokens ? (
-          <h2>За этот период нет записей</h2>
+          <h2>No activity this period</h2>
         ) : (
           <>
             <div className="line">
               <div>
-                <small>Токены BB на этом компьютере</small>
+                <small>BB tokens</small>
                 <div className="num">{count(data.tokens)}</div>
               </div>
-              <div title="Чтение кеша / весь вход, включая запись в кеш">
-                <small>Доля кеша во входе</small>
+              <div>
+                <small>
+                  Cached input{" "}
+                  <Info label="Cached input">
+                    Cache reads as a share of all input, including cache writes.
+                  </Info>
+                </small>
                 <div className="num">{percent(cache)}</div>
               </div>
             </div>
             <Days data={data} />
             <div className="line note">
-              <span>Вход без кеша · {count(input)}</span>
-              <span>Из кеша · {count(reads)}</span>
-              <span>В кеш · {count(writes)}</span>
-              <span>Выход · {count(sum("output"))}</span>
+              <span>Uncached input · {count(input)}</span>
+              <span>Cache reads · {count(reads)}</span>
+              <span>Cache writes · {count(writes)}</span>
+              <span>Output · {count(sum("output"))}</span>
             </div>
             <div className="columns divide">
               {top && (
                 <div>
-                  <small>Больше всего токенов · сессия</small>
+                  <small>Top session</small>
                   <div className="line">
                     <button
                       type="button"
@@ -171,7 +175,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
               )}
               {model && (
                 <div>
-                  <small>Больше всего токенов · модель</small>
+                  <small>Top model</small>
                   <div className="line">
                     <span className="clip" title={model.model}>
                       {model.model}
@@ -187,15 +191,15 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
       {!!data.tokens && (
         <div className="flow box">
           <input
-            aria-label="Поиск по тредам и моделям"
+            aria-label="Search threads and models"
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Название треда или модель"
+            placeholder="Thread or model"
           />
           {query.trim() && (
             <small role="status">
-              {rows.sessions.length ? "В выборке · " + count(rows.tokens) + " ток." : "Совпадений нет"}
+              {rows.sessions.length ? "Matches · " + count(rows.tokens) + " tokens" : "No matches"}
             </small>
           )}
           {!!rows.sessions.length && (

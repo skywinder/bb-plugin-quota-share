@@ -205,10 +205,10 @@ it("refuses a foreign, invalid or rolled-over period without scanning other subs
     windows: [{ label: "7d", end: now + day, used: 3 }],
   });
   const foreign = f.ledger.windows(now).find((w) => w.host === "other")!;
-  await expect(f.read(foreign.id)).rejects.toThrow("период");
-  await expect(f.read("")).rejects.toThrow("период");
+  await expect(f.read(foreign.id)).rejects.toThrow("period");
+  await expect(f.read("")).rejects.toThrow("period");
   f.ledger.limits({ ...meta, at: now, windows: [{ label: "7d", end: now + 2 * day, used: 0 }] });
-  await expect(f.read(original.id)).rejects.toThrow("период");
+  await expect(f.read(original.id)).rejects.toThrow("period");
   expect(f.list).not.toHaveBeenCalled();
 });
 it("excludes uncertain model, turn and session from scoped periods and reports incomplete history", async () => {

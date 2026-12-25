@@ -66,13 +66,13 @@ function Status({ failed, reload }: { failed: boolean; reload: () => void }) {
       <Styles />
       {failed ? (
         <div className="line" role="alert">
-          Нет связи с BB{" "}
+          BB offline{" "}
           <button type="button" onClick={reload}>
-            Повторить
+            Retry
           </button>
         </div>
       ) : (
-        <small>Загрузка квот…</small>
+        <small>Loading…</small>
       )}
     </div>
   );
@@ -194,7 +194,7 @@ function SmallPanel({ dismiss, inline = false }: { dismiss?: () => void; inline?
     }
   }
   return (
-    <div className="aqs" lang="ru" style={{ width: "100%", minWidth: 0 }}>
+    <div className="aqs" lang="en" style={{ width: "100%", minWidth: 0 }}>
       <Styles />
       <Mini
         data={snap.data}
@@ -226,7 +226,7 @@ function Chip({ threadId, toggleRef, onToggle, isExpanded }: ExperimentalThreadC
       ref={toggleRef}
       onClick={onToggle}
       aria-expanded={isExpanded}
-      title={"Quota Share · " + count(data.tokens) + " токенов в треде"}
+      title={"Quota Share · " + count(data.tokens) + " thread tokens"}
       style={{
         fontSize: 12,
         padding: "2px 5px",
@@ -234,8 +234,8 @@ function Chip({ threadId, toggleRef, onToggle, isExpanded }: ExperimentalThreadC
         color: data.paused ? "var(--destructive)" : "var(--muted-foreground)",
       }}
     >
-      {data.paused && "Пауза · "}
-      {shortCount(data.tokens)} ток.
+      {data.paused && "Paused · "}
+      {shortCount(data.tokens)} tokens
     </button>
   );
 }
@@ -259,11 +259,11 @@ function ThreadTab({ threadId }: ExperimentalThreadTabProps) {
     }
   };
   return (
-    <div className="aqs" lang="ru" style={{ height: "100%", overflowY: "auto", padding: 12 }}>
+    <div className="aqs" lang="en" style={{ height: "100%", overflowY: "auto", padding: 12 }}>
       <Styles />
       {error && (
         <p role="alert" className="danger">
-          Проверьте очередь в BB
+          Check the BB queue.
         </p>
       )}
       <ThreadUsage
@@ -299,23 +299,23 @@ function ThreadDetails({ threadId, collapseRef, onToggle }: ExperimentalThreadCo
     }
   };
   return (
-    <div className="aqs" lang="ru">
+    <div className="aqs" lang="en">
       <Styles />
       <div className="box flow">
         <div className="line">
-          <h2>В треде · {count(data.tokens)} ток.</h2>
+          <h2>Thread · {count(data.tokens)} tokens</h2>
           <div className="row">
             <button type="button" className="compact" onClick={() => nav.toPluginPanel(path)}>
-              Квоты
+              Quotas
             </button>
             <button type="button" className="compact" ref={collapseRef} onClick={onToggle}>
-              Свернуть
+              Collapse
             </button>
           </div>
         </div>
         {error && (
           <p role="alert" className="danger">
-            Не удалось разрешить продолжение
+            Could not resume.
           </p>
         )}
         {data.paused && <PauseCard pause={data.paused} busy={busy} act={run} />}
@@ -323,7 +323,7 @@ function ThreadDetails({ threadId, collapseRef, onToggle }: ExperimentalThreadCo
           <div key={i} className="line note">
             <span>{p.label}</span>
             <strong>
-              {percent(p.portion, !p.budget)} {p.budget ? "бюджета" : "лимита"}
+              {percent(p.portion, !p.budget)} {p.budget ? "of budget" : "of limit"}
             </strong>
           </div>
         ))}
@@ -340,7 +340,7 @@ function SettingsLink() {
     <div className="aqs">
       <Styles />
       <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
-        Настроить квоты и Hub
+        Quotas &amp; Hub
       </button>
     </div>
   );
@@ -352,7 +352,7 @@ export default definePluginApp((app) => {
     id: "dashboard",
     path,
     icon,
-    title: "Quota Share · Квоты",
+    title: "Quota Share",
     component: Panel,
     experimental_useBadge: useNavBadge,
   });
@@ -360,7 +360,7 @@ export default definePluginApp((app) => {
     kind: "disclosure",
     id: "quota-share-footer",
     icon,
-    label: "Quota Share · Лимиты и сброс",
+    label: "Quota Share",
     component: Footer,
   });
   app.slots.experimental_tab({
@@ -368,7 +368,7 @@ export default definePluginApp((app) => {
     availability: "fixed",
     id: "quota-share-thread-usage",
     title: "Quota Share",
-    tooltip: "Расход треда и квоты",
+    tooltip: "Thread usage",
     icon,
     layout: "flush",
     component: ThreadTab,
@@ -384,7 +384,7 @@ export default definePluginApp((app) => {
     id: "quota-share-settings",
     title: "Quota Share",
     component: SettingsLink,
-    description: "Личные лимиты, доли компьютеров, калибровка и синхронизация с Hub.",
+    description: "Limits and sync.",
   });
   // Show the new control once. Never repeatedly force open a disclosure
   // after the user closes it or chooses an adjacent BB footer item.

@@ -4,7 +4,7 @@ import type { Ledger } from "./ledger.js";
 import type { Dashboard, Stat } from "./types.js";
 import { count, percent, resetIn } from "./ui/format.js";
 
-const json = { type: "boolean", description: "Вывести JSON" } as const;
+const json = { type: "boolean", description: "Print JSON" } as const;
 
 // Adapter labels are free text. Only show short names and common plan tiers.
 // Never serialize raw sessions, subscriptions, peer details or error strings.
@@ -40,10 +40,10 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
   bb.cli.register(
     defineCli({
       name: "quota-share-peers",
-      summary: "Локальные квоты и расход токенов в BB",
+      summary: "Local BB usage and quotas",
       commands: {
         status: cliCommand({
-          summary: "Последние показания подписок и личных квот",
+          summary: "Show current plan and personal usage",
           options: { json },
           run({ options }) {
             const data = snapshot();
@@ -98,17 +98,17 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 w.provider,
                 w.plan,
                 w.label,
-                "всего " + percent(w.total),
-                (w.source === "budget" ? "мой бюджет " : "мой расход ") +
+                "plan " + percent(w.total),
+                (w.source === "budget" ? "my budget " : "my usage ") +
                   percent(w.personalUsed, w.source !== "budget") +
-                  " из " +
+                  " of " +
                   percent(w.cap),
                 w.estimate?.method === "plan"
-                  ? "оценка тарифа"
+                  ? "plan estimate"
                   : w.estimate?.method === "observed"
-                    ? "по наблюдениям"
+                    ? "observed rate"
                     : null,
-                count(w.tokens) + " ток.",
+                count(w.tokens) + " tokens",
                 w.mac &&
                   "BB " +
                     count(w.mac.bbTokens) +
@@ -117,30 +117,30 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                     " · " +
                     w.mac.status,
                 resetIn(w.end, data.now),
-                w.incomplete && "неполные данные",
-                w.stale && "устарело",
+                w.incomplete && "partial",
+                w.stale && "stale",
                 w.blocked
                   ? w.action === "reject"
-                    ? "отклонение"
-                    : "пауза"
+                    ? "rejected"
+                    : "paused"
                   : w.warning
-                    ? "близко к лимиту"
+                    ? "near cap"
                     : null,
               ]
                 .filter(Boolean)
                 .join(" · "),
             );
-            return { exitCode: 0, stdout: lines.join("\n") || "Нет данных о подписках." };
+            return { exitCode: 0, stdout: lines.join("\n") || "No plans yet." };
           },
         }),
         history: cliCommand({
-          summary: "Журнал BB за 7 или 30 календарных дней без Codex Desktop",
+          summary: "BB history for 7 or 30 calendar days, excluding Codex Desktop",
           options: {
             days: {
               type: "enum",
               values: ["7", "30"],
               default: "7",
-              description: "Число дней, включая сегодня",
+              description: "Days including today",
             },
             json,
           },
@@ -169,20 +169,20 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 exitCode: 0,
                 stdout: JSON.stringify({ now, days, tokens, subscriptions, scope: "bb" }),
               };
-            const lines = ["BB · За " + days + " дн. · " + count(tokens) + " ток."];
+            const lines = ["BB · Last " + days + " days · " + count(tokens) + " tokens"];
             for (const s of subscriptions) {
               lines.push(
                 [
                   s.provider,
                   s.plan,
-                  !s.active && "неактивна",
-                  count(s.tokens) + " ток.",
-                  s.incomplete && "неполные данные",
+                  !s.active && "inactive",
+                  count(s.tokens) + " tokens",
+                  s.incomplete && "partial",
                 ]
                   .filter(Boolean)
                   .join(" · "),
               );
-              for (const m of s.models) lines.push("  " + m.model + " · " + count(m.tokens) + " ток.");
+              for (const m of s.models) lines.push("  " + m.model + " · " + count(m.tokens) + " tokens");
             }
             return { exitCode: 0, stdout: lines.join("\n") };
           },

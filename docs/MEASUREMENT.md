@@ -1,41 +1,84 @@
-# Настройка бюджета и замеров
+# Budgets, percentages and calibration
 
-## Автоматическая оценка
+Quota Share keeps raw token counts separate from the percentage charged by a provider. Open **Usage → Details** to see the available measurements. Use the ⓘ buttons for calculation notes.
 
-Откройте «Расход». Если для модели и периода достаточно данных, появится приблизительный личный процент. Знак ≈ отмечает оценку. При низкой точности плагин ориентируется на условные веса модели и объём тарифа. Серый сегмент общего расхода нельзя полностью приписать другим людям. По умолчанию учитываются только события этого BB. Прогноз показывает возможное время исчерпания всей подписки при сохранении темпа.
+## Which percentage am I seeing?
 
-**В пуле Hub с версии 0.6.1** автооценка доступна при доле компьютера 100% личной квоты. Например, два участника делят подписку поровну, у каждого один компьютер. В плане Hub у каждого стоит 50% на человека и 100% на устройство. При наличии данных плагин показывает приблизительный процент (≈). Обучение на изменениях общего расхода в пуле отключено. Для участника с несколькими компьютерами удобнее задать единый бюджет и доли этих компьютеров.
+Suppose a provider reports **60% used**. Your personal allocation is **50%** of the full limit, and the plugin estimates you consumed **24 percentage points**.
 
-**На Mac** можно считать BB и Codex Desktop вместе. После подключения к Hub выберите подписку, включите учёт Desktop и введите код пула. Отдельно разрешите передачу суммарных счётчиков и сохраните. В пул попадают токены по моделям с начала периода, включая уже потраченные, и доступный процент. Разбивка по приложениям остаётся локальной. Для смены источников сначала очистите код пула и сохраните настройки. Отвязка пула и отключение Hub сохраняют локальный учёт Desktop, прежние итоги остаются на сервере.
+| Question | Calculation | Result |
+| --- | --- | ---: |
+| How much of the full subscription did I use? | Your attributed usage | ≈24% |
+| What fraction of the usage so far is mine? | 24 ÷ 60 | ≈40% |
+| How much of my allocation is gone? | 24 ÷ 50 | ≈48% |
+| How much of the subscription is left for me? | 50 − 24 | ≈26 points |
+| How much is unassigned before a friend connects? | 60 − 24 | ≈36 points |
 
-Откройте «История» и выберите подписку и 7 или 30 дней. Для поиска введите часть названия треда или модели. Нажмите на столбец, чтобы узнать расход за день. Кнопка «Проверить историю BB» отдельно показывает сохранённые шаги до установки. Период ограничен восемью днями и известными границами текущих окон. BB может удалять ранние снимки. Эти шаги не влияют на квоту.
+If a friend later reports ≈10 points for the same window, **Others** falls to ≈26 points. This remainder can include work on other devices, missing events and imperfect estimates. Treat it as unattributed usage. A member's share of the group's **tokens** has a different denominator, the sum of tokens reported to Hub for that window.
 
-По умолчанию предупреждение появляется на панели при 80% личной квоты или доли компьютера. Автооценка задерживает очередной запрос только после согласованных наблюдений. В «Квоты и Hub» можно разрешить паузу и при низкой точности или выбрать только предупреждение. Автооценка не прерывает запущенные задачи. Для ручного замера и токенного бюджета можно отключить прерывание активного хода или задать допуск в процентных пунктах. Команда /compact по умолчанию доступна во время паузы и не расходует разовое разрешение.
+The app hides ratios when the provider reading is zero, stale or older than the latest local activity, or the window boundaries are unclear. If model or peer readings are missing, stale or incompatible, check the available counters and refresh. Local activity can arrive before the next provider poll. A missing estimate cannot trigger a new percentage-based pause. A threshold already reached by measured models still applies if an unmeasured model appears.
 
-## Вариант 1. Общий бюджет в токенах
+## Choose a method
 
-Введите одинаковый бюджет у всех участников. Например, при 1 000 000 токенов и личной доле 50% доступно 500 000. При распределении личной квоты 80/20 из них 400 000 отведено основному компьютеру и 100 000 ноутбуку. Бюджет по умолчанию задаёт 100% для всех периодов. В **Бюджеты по периодам** можно указать, например, 100 000 токенов на 5 часов и 1 000 000 на неделю. Пустое поле наследует общий бюджет. Сброс периода сохраняет настройку. Без даты сброса плагин показывает приблизительное начало периода и учитывает известную длительность. Если BB не сообщает периоды, используется календарный месяц по UTC. Порог можно применять сразу. Провайдер может учитывать запросы, время или стоимость моделей иначе.
+| Method | Best for | How the plugin gets a percentage |
+| --- | --- | --- |
+| Fixed token budget | Several computers or a known raw token target | Counted tokens divided by your budget |
+| Fixed weighted budget | Models with very different costs | Weighted usage divided by your chosen capacity |
+| Manual calibration | Exclusive BB use for a measurable interval | Observed provider change for a single model and window |
+| Automatic estimates | Getting started without a budget | Model weights and either past observations or assumed plan capacity |
 
-## Взвешенный бюджет
+A fixed budget takes priority over calibration. An automatic estimate never overwrites a manual rate, even when manual measurements cover only part of the activity.
 
-В **Квоты и Hub → Единицы бюджета и ручного замера** можно выбрать взвешенные единицы. При смене режима сначала очистите все сохранённые бюджеты. Числа в двух режимах имеют разный смысл. Бюджет задаёт 100% локального ориентира. Общая статистика всегда сохраняет сырые токены.
+### Fixed token budget
 
-**Расход → Как рассчитано** показывает долю кеша и вес каждой модели. Для GPT-6.1 Terra, GPT-6.2 Sol и GPT-6.3 Astra берутся относительные [ставки Standard](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business). Условные единицы нужны для сравнения нагрузки. Эквивалент недельного лимита в единицах заранее неизвестен. Ставки отдельной модели имеют приоритет над общими множителями. Изменение шкалы сбрасывает применимость замеров. Для общего бюджета на всех устройствах выбирайте одинаковую шкалу.
+In **Quotas & Hub → Budgets & units**, select **Tokens**. Enter the same total budget on all computers. For 1,000,000 tokens, a 50% personal share gives you 500,000. Splitting it 80/20 assigns 400,000 to your main computer and 100,000 to your laptop.
 
-Для проверки других локальных сессий Codex на Mac отдельно запустите `python3 scripts/codex-audit.py` из папки проекта. Поле `local_tokens_including_bb` уже включает совпавшие события BB. Проверка только читает счётчики, не меняет журнал и не запускается автоматически.
+The default budget represents 100% for each window. **Budgets by period** lets you set independent targets, for example 100,000 tokens per five hours and 1,000,000 per week. Blank fields inherit the default. Settings survive a reset. When both periods apply, the same event counts toward both. Never add overlapping window totals together.
 
-## Вариант 2. Ручной замер доли лимита провайдера
+A token threshold works immediately, even if the provider uses a different measure such as requests, time or model cost. Without a reset date the plugin uses an approximate start and the known window duration. If BB supplies no periods, the fallback is a calendar month in UTC.
 
-Ручной замер доступен при учёте только BB. Для суммы BB и Desktop выберите бюджет или автоматическую оценку.
+### Weighted budget
 
-Оставьте общий бюджет и бюджет выбранного периода пустыми. В **Веса токенов для калибровки** можно назначить относительные веса для входа, выхода, чтения и записи кеша, если известны их соотношения. Для ручного замера начальные веса равны единице. Автооценка использует веса модели до задания собственных значений. Изменение весов сбрасывает замеры подписки. Веса не меняют число токенов в журнале или порог токенного бюджета.
+Clear saved budgets and save before switching **Budget and calibration units** to **Weighted units**. Re-enter the budget in the new units. All devices in the same pool need matching weights, units and budgets. Changing the scale invalidates calibration across the subscription. Raw ledger totals stay unchanged.
 
-Выберите период с актуальным процентом и временем сброса. Убедитесь, что сейчас с подпиской работаете только вы и только на этом компьютере.
+[Model rates](../weights.ts) assign separate weights to uncached input, output, cache reads and cache writes. Reasoning is already included in output. The GPT rates use relative [OpenAI Standard credit rates](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) recorded on December 25, 2026. Dividing those rates by 20 keeps Sol input at 2.5 units per million tokens. Other families use approximate coefficients. Custom model rates override general category multipliers. The units compare workload. They do not establish an official subscription capacity.
 
-1. Отметьте подтверждение и нажмите **Начать замер**.
-2. Поработайте с одной моделью до изменения показания провайдера. Дождитесь последнего ответа, обновите данные, подтвердите условия и нажмите **Завершить замер**.
-3. Повторите для других моделей и периодов. При одновременном использовании подписки отмените замер. Hub может заметить конкурирующий расход только после синхронизации.
+### Manual calibration
 
-Знак **≈** означает оценку по прошлым замерам. Если общий расход равен 60%, а на вас приходится около 24 процентных пунктов, вы потратили примерно **40% уже использованного** и **48% личной квоты в 50%**. У вас осталось около 26 процентных пунктов подписки. При нулевом или устаревшем общем показании, пропуске событий или отсутствии точных границ доля в общем расходе скрыта. Если локальный счётчик обновился после опроса провайдера, нажмите **Обновить** или дождитесь следующего опроса.
+Use **BB only**. For combined BB and Codex Desktop usage, choose a fixed budget or automatic estimates. Clear both the default budget and any override for the selected window. If you know the relative cost of input, output and cache categories, set it under **Token weights**. The default raw calibration weights are one per category. Weights do not change the threshold of a raw token budget.
 
-Пока личный расход неизвестен, отображаются доступные токены и общий процент. Нельзя остановить работу по неизвестному проценту. Если порог достигнут уже по измеренным моделям, новая модель без замера не снимает паузу.
+1. Select a window with current usage and a known reset time. Refresh after your last reply. Confirm that you alone will use this subscription on this computer. Open **Manual calibration** and select **Start calibration**.
+2. Use exactly one known model until the provider meter increases by at least 0.1 percentage points. Wait for the last reply and refresh again. Confirm the conditions and select **Finish calibration**.
+3. Repeat for other models and periods. Cancel if another person, device or app used the subscription during the interval. Hub can detect competing activity only after it syncs.
+
+The plugin rejects measurements with gaps, unassigned activity or conflicting records. It stores the sum of measured units and provider percentage changes per subscription, window label and model. Changes to token weights or units invalidate earlier measurements.
+
+### Automatic estimates
+
+Enable **Automatic estimates** for a subscription without a budget. The [estimator](../estimate.ts) divides weighted use by an estimated number of units per percentage point. For example, it assumes 400 weighted units for an entire Codex Pro week until it has usable local observations. This is a plugin assumption. Speed settings, other clients and concurrent work can change actual consumption. The estimate cannot exceed reported subscription use.
+
+A positive token count alongside a provider reading of zero has no attributable percentage yet. Missing rates, unsupported windows, incomplete counters and stale readings can also make a percentage unavailable. Automatic reviews contribute tokens to the Desktop total. The estimator excludes `codex-auto-review` unless you supply a rate for that model.
+
+In local mode, an unchanged meter keeps the opening observation. The plugin accepts single-model intervals of 15 seconds to 45 minutes with gaps of at most five minutes between polls, a rise of 0.5–10 percentage points and plausible changes in weight. It keeps up to 20 measurements from the last 28 days. With at least two existing rates, a new rate more than three times above or below their median is discarded.
+
+Three or more consistent observations covering at least three percentage points with rates within a factor of two qualify for the median rate. One sample spanning at least 15 minutes and three points supports only a preliminary estimate. The default stop additionally requires complete data and observations covering every model in use. Conflicting evidence reduces confidence for at least 15 minutes. Outside usage can still influence local measurements.
+
+**With Hub**, one device must hold 100% of its member's share for automatic estimates. The plugin can use existing local observations and model weights. It does not learn from changes in a shared meter. Set a common budget for a member with multiple computers. See [connecting Codex Desktop](GUIDE.md#include-codex-desktop-on-a-mac) for combined BB and Desktop totals.
+
+## Warnings, stopping and forecasts
+
+The default warning starts at 80% of the personal quota or device allowance. Under **Stop on estimates**, choose **After consistent readings**, **Never** or **Even with low confidence**. Automatic estimates can hold or reject a future BB send but cannot interrupt an active turn. Fixed budgets and manual calibration support a separate active-turn setting and a grace margin in percentage points. A standalone `/compact` is allowed by default during a pause and leaves one-time approval intact.
+
+The provider forecast extrapolates average consumption across the subscription. The [personal forecast](../personal.ts) uses local activity since tracking began within the window, including idle time. It needs three events, at least 15 minutes, fresh readings and a fixed budget, manual calibration or reliable observations. It stays hidden in a shared pool. Neither forecast can block a request.
+
+## Check Codex counts independently
+
+On a Mac, run `python3 scripts/codex-audit.py` from the project root. This optional read-only check compares the current week's BB ledger and local Codex counters. It needs one matched profile, a matching BB session, plan and reset time, and a compatible `state_5.sqlite` index.
+
+- `local_tokens_including_bb` already includes matched BB tokens and automatic reviews since installation or the start of the week, whichever is later.
+- `bb_matched_tokens` is the verified overlap. Do not add it to that total.
+- `local_other_tokens` appears when all BB steps match. It includes other work by that profile, including background processes.
+- `before_install_tokens` covers the profile's earlier activity in the current week.
+- `excluded_or_partial` lists gaps and incomplete records.
+
+The audit runs only when requested. It sends nothing, changes no quotas and cannot determine the provider's exact personal charge. Run `python3 scripts/test_codex_audit.py` to check it against test data.

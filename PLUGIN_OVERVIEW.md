@@ -1,42 +1,34 @@
-# Quota Share для BB
+# Quota Share for BB
 
-Сколько токенов ушло на конкретный тред, какую долю вы потратили и когда сбросится лимит? Quota Share показывает это в боковой панели BB. Работает локально. Для общего экрана можно подключить собственный HTTPS Hub.
+Track tokens by subscription, model, session and turn. See your remaining share and the next reset in the BB sidebar. Start locally and connect a private HTTPS Hub when you want to compare usage with other participants.
 
-В разделе **Расход** видны «Я» и «Другие». Друг появляется отдельно после обмена данными за тот же период. «Другие» — примерный расход без привязки, включая пропуски и погрешность оценки.
+## Install
 
-## Установка
-
-Откройте BB 0.52 или новее. На компьютере с сервером BB и Git выполните команду и подтвердите источник.
+Start BB 0.52 or later. On the computer running the BB server, use Git and the BB CLI.
 
 ```sh
 bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
 ```
 
-Проверьте установку командой `bb quota-share-peers status --json`. Обновление в пределах 0.6.x доступно через `bb plugin update quota-share-peers`.
+Confirm the repository in BB. Check the result with `bb quota-share-peers status --json`. To update an existing 0.6.x Git install, run `bb plugin update quota-share-peers`. Uninstalling deletes the local ledger and settings.
 
-**Без Git** скачайте [архив плагина](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.1/Quota-Share-0.6.1.zip) и распакуйте его в постоянный каталог. На Mac откройте терминал в папке `bb-plugin-quota-share-peers`, где лежит `package.json`, и выполните `bb plugin install "$PWD"`.
+Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.2/Quota-Share-0.6.2.zip) and extract it to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`.
 
-## Первый запуск
+## First check
 
-1. Нажмите на три полоски слева внизу. **Всего** показывает расход подписки. **Моё** показывает, сколько личной квоты использовано. Наведите на строку для точного времени сброса. Стрелка сворачивает список до одного лимита.
-2. Откройте **Quota Share · Квоты → Квоты и Hub**. Для двух участников с одним компьютером у каждого оставьте 50% человеку и 100% компьютеру. При бюджете 1 000 000 токенов у каждого будет по 500 000.
-3. Выберите **Только предупредить в панели** для первого теста. Можно включить паузу с разовым продолжением или отказ в отправке. Автостоп действует внутри BB. Списание у провайдера может отличаться от выбранного бюджета. Знак ≈ означает оценку, прочерк означает отсутствие данных.
-4. Откройте **Расход → Подробнее** для разбивки по моделям и сессиям. В правой панели треда есть вкладка **Quota Share** с деталями по ходам.
+1. Open **Quota Share** at the bottom left of BB. **Total** shows subscription usage. **Mine** shows how much of your own allocation you have used. Select a bar for details. Select an ⓘ button for an explanation.
+2. In **Quotas & Hub**, select a subscription and set your personal and device shares. For two people with one computer each, try 50% per person and 100% per device. A shared budget of 1,000,000 tokens gives each person 500,000 tokens.
+3. Choose **Warn only** for a first test and save. You can also pause or reject new BB messages. The provider may account for usage differently. An ≈ marks an estimate. A dash means the value is unknown.
+4. Open **Usage → Details** for models and sessions. The **Quota Share** tab in a thread shows individual turns.
 
-## Совместный учёт в версии 0.6.1
+## Compare usage
 
-Без Hub каждый видит свои цифры и доступные показания провайдера. Чтобы видеть друг друга, запустите [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.1/hub/README.md). В **Квоты и Hub → Синхронизация с Hub** введите адрес сервера и своё одноразовое приглашение. Каждому компьютеру нужно отдельное приглашение. Нажмите **Подключить Hub**.
+Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/hub/README.md). On each computer, open **Hub sync → Connect a device** and enter the Hub URL and its own single-use invitation. Select **Connect Hub**. Enter the same **Hub pool ID** for the same subscription, agree on the window and budget, then save. Use a different pool for each subscription.
 
-После подключения выберите подписку и введите **Код общей подписки на Hub**. Для одной подписки согласуйте код, период и бюджет. Для разных подписок нужны отдельные коды. Нажмите **Сохранить**. Обмен выполняется раз в 30 секунд. Результат виден в **Расход → Подробнее → Участники**.
+Check **Usage → Details → Members** after the next sync, usually within 30 seconds. **Friend** appears once another member reports for that window. **Others** is the estimated remainder, which can include your own untracked usage. Estimates work in a pool when one device gets the member's full share. Use a common budget for multiple devices.
 
-Если на компьютер приходится 100% личной доли, в пуле доступна автооценка (≈) без обучения на общем расходе. При нескольких устройствах одного участника выберите одинаковый бюджет.
+On a Mac, enable **Include Codex Desktop on this Mac** before joining a pool. Quota Share checks local counters against BB to avoid duplicates. Sharing the combined total requires separate consent. The per-app breakdown stays on the Mac. Auto-stop applies only in BB.
 
-**Codex Desktop** включается отдельно на Mac. Плагин сверяет счётчики `~/.codex` с BB и исключает совпавшие шаги. Для общего учёта подтвердите передачу суммы BB и Desktop после ввода кода. В неё входят токены с начала текущего периода. Разбивка по приложениям остаётся на Mac. Ручной замер для суммы недоступен.
+Hub receives aliases, window labels, model names, cumulative tokens and available percentages for the selected pools, including usage already recorded this period. Thread names, messages and provider credentials stay local. Hub does not grant access to a subscription.
 
-Чтобы сменить источники, сначала очистите код пула и сохраните. Выход из пула или отключение Hub сохраняет учёт Desktop. Прежние итоги остаются на сервере.
-
-## Данные
-
-Плагин читает статистику сессий и лимиты BB, хранит свой журнал локально и может задерживать отправку. После явного подключения Hub получает псевдонимы, периоды, модели, токены и доступные проценты выбранных пулов. Тексты, названия тредов и ключи провайдера остаются локально. Плагин не выдаёт доступ к аккаунтам.
-
-[Руководство](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.1/docs/GUIDE.md) · [Настройка бюджета](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.1/docs/MEASUREMENT.md)
+[User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.2/docs/MEASUREMENT.md)

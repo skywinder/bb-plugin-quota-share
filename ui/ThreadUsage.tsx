@@ -1,3 +1,4 @@
+import { Info } from "./Info.js";
 import { useState } from "react";
 import type { Turn } from "../turns.js";
 import type { Pause, Stat } from "../types.js";
@@ -21,19 +22,19 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0 }:
     <div className="flow close divide">
       {turnCount > 0 && (
         <button className="link" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Скрыть ходы" : "По ходам"} · {count(turnCount)}
+          {open ? "Hide turns" : "Turns"} · {count(turnCount)}
         </button>
       )}
       {open && (
         <div className="flow close" style={{ maxHeight: 240, overflowY: "auto" }}>
-          {turns.length < turnCount && <small>Последние {count(turns.length)} ходов</small>}
+          {turns.length < turnCount && <small>Latest {count(turns.length)} turns</small>}
           {turns.map((turn, i) => (
             <div className="divide" key={turnCount - i}>
               <div className="line">
                 <small>
                   #{count(turnCount - i)} · {dateTime(turn.at)}
                 </small>
-                <strong>{count(turn.tokens)} ток.</strong>
+                <strong>{count(turn.tokens)} tokens</strong>
               </div>
               {turn.models.map((m) => (
                 <div key={m.model} className="line note">
@@ -45,7 +46,7 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0 }:
           ))}
         </div>
       )}
-      {unlinkedTokens > 0 && <small>Без привязки к ходу · {count(unlinkedTokens)} ток.</small>}
+      {unlinkedTokens > 0 && <small>Unlinked · {count(unlinkedTokens)} tokens</small>}
     </div>
   );
 }
@@ -62,7 +63,12 @@ function Contributions({ periods }: Pick<ThreadView, "periods">) {
   }
   return (
     <section className="divide flow close">
-      <h2>Вклад треда</h2>
+      <h2>
+        Thread share{" "}
+        <Info label="Thread share">
+          One turn can count toward both a short and a weekly limit. Each percentage uses its own period.
+        </Info>
+      </h2>
       {[...groups].map(([provider, rows]) => (
         <div key={provider} className="flow close">
           <strong>{provider}</strong>
@@ -70,7 +76,7 @@ function Contributions({ periods }: Pick<ThreadView, "periods">) {
             <div key={i} className="line">
               <small>{row.label}</small>
               <span>
-                {percent(row.portion, !row.budget)} {row.budget ? "бюджета" : "лимита"}
+                {percent(row.portion, !row.budget)} {row.budget ? "budget" : "limit"}
               </span>
             </div>
           ))}
@@ -83,11 +89,11 @@ function Contributions({ periods }: Pick<ThreadView, "periods">) {
 function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
   const share = ratio(model.tokens, tokens);
   const fields: [string, number][] = [
-    ["Вход без кеша", model.input],
-    ["Чтение кеша", model.cacheRead],
-    ["Запись в кеш", model.cacheWrite],
-    ["Выход", model.output],
-    ["В том числе рассуждения", model.reasoning],
+    ["Uncached input", model.input],
+    ["Cache reads", model.cacheRead],
+    ["Cache writes", model.cacheWrite],
+    ["Output", model.output],
+    ["Includes reasoning", model.reasoning],
   ];
   return (
     <details>
@@ -102,8 +108,8 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
           <span
             className="track"
             role="img"
-            aria-label={percent(share) + " токенов треда"}
-            title={percent(share) + " токенов треда"}
+            aria-label={percent(share) + " of thread tokens"}
+            title={percent(share) + " of thread tokens"}
           >
             <span style={{ width: Math.min(100, share) + "%", background: "var(--brand)" }} />
           </span>
@@ -133,7 +139,7 @@ export function ThreadUsage({
   open: () => void;
 }) {
   return (
-    <section className="thread-usage flow" aria-label="Расход треда BB">
+    <section className="thread-usage flow" aria-label="BB thread usage">
       <style>{`
         .aqs .thread-usage {font-size:12px; gap:10px}
         .aqs .thread-usage .line {gap:4px}
@@ -148,23 +154,23 @@ export function ThreadUsage({
         .aqs .thread-usage details > .note {padding:4px 0 5px 11px; gap:2px}
       `}</style>
       <div className="line">
-        <h2>Этот тред</h2>
+        <h2>This thread</h2>
         <button className="link" type="button" onClick={open}>
-          Все квоты ↗
+          All quotas ↗
         </button>
       </div>
       {data.paused && <PauseCard pause={data.paused} busy={busy} act={act} />}
       {data.tokens > 0 ? (
         <div className="flow close">
           <div>
-            <strong className="thread-total">{count(data.tokens)}</strong> <small>ток.</small>
+            <strong className="thread-total">{count(data.tokens)}</strong> <small>tokens</small>
           </div>
           {data.models.map((model) => (
             <ModelRow key={model.model} model={model} tokens={data.tokens} />
           ))}
         </div>
       ) : (
-        <small>В треде пока нет данных о расходе.</small>
+        <small>No usage yet.</small>
       )}
       {data.periods.length > 0 && <Contributions periods={data.periods} />}
       <TurnBreakdown {...data} />

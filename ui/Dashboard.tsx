@@ -1,4 +1,5 @@
 import { waitingForUsage } from "../types.js";
+import { Info } from "./Info.js";
 import { useState, useEffect } from "react";
 import { filterHistory, HistoryPanel } from "./History.js";
 import type { History } from "../history.js";
@@ -64,9 +65,17 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
   return (
     <div className="flow box close">
       <div className="line">
-        <strong>
-          До установки плагина · {w.provider} · {w.label}
-        </strong>
+        <div className="row">
+          <strong>
+            Before install · {providerName(w.provider)} · {w.label}
+          </strong>
+          <Info label="Earlier BB activity">
+            This check covers up to eight days of saved BB steps. Earlier account details are unverified.{" "}
+            {w.mac
+              ? "The Mac total already includes confirmed steps."
+              : "This preview has no effect on quotas or auto-stop."}
+          </Info>
+        </div>
         <button
           type="button"
           disabled={busy}
@@ -82,31 +91,26 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
             }
           }}
         >
-          {busy ? "Чтение…" : "Проверить историю BB"}
+          {busy ? "Reading…" : "Check BB history"}
         </button>
       </div>
-      <small>
-        Сохранённые шаги BB за выбранный период, до 8 дней назад. Аккаунт до установки не подтверждён.
-        {w.mac
-          ? "Для сверки. Подтверждённые шаги уже входят в расход Mac, повторно прибавлять их не нужно."
-          : "Отдельно от квоты и автостопа."}
-      </small>
+
       {failed ? (
-        <small className="warn">Не удалось прочитать события BB</small>
+        <small className="warn">Couldn’t read BB events</small>
       ) : (
         result && (
           <>
             <div className="line">
-              <strong>{count(result.tokens)} ток.</strong>
+              <strong>{count(result.tokens)} tokens</strong>
               <small>
                 {result.start < result.end
                   ? dateTime(result.start) + " — " + dateTime(result.end)
-                  : "Нет пересечения с доступной историей до установки"}
+                  : "No earlier activity in this period"}
               </small>
             </div>
             <small>
-              Тредов · {result.threads} · шагов · {result.events}
-              {result.truncated ? " · история может быть неполной" : ""}
+              Threads · {result.threads} · Steps · {result.events}
+              {result.truncated ? " · Partial history" : ""}
             </small>
             {result.models.map((m) => (
               <div className="line" key={m.model}>
@@ -156,13 +160,13 @@ function HistoryView({
   if (failed)
     return (
       <div role="alert" className="notice">
-        История недоступна. Нажмите «Обновить».
+        History unavailable. Try Refresh.
       </div>
     );
   return data ? (
     <HistoryPanel data={data} openThread={openThread} />
   ) : (
-    <small role="status">Загрузка истории…</small>
+    <small role="status">Loading history…</small>
   );
 }
 
@@ -181,24 +185,40 @@ function MacUsage({ w, willPause }: { w: QuotaWindow; willPause: boolean }) {
   return (
     <div className="flow close divide">
       <div className="line">
-        <h2>Расход на этом Mac</h2>
-        {mac.checkedAt !== null && <small>Журнал Codex · {dateTime(mac.checkedAt)}</small>}
+        <div className="row">
+          <h2>This Mac</h2>
+          <small>{willPause || w.blocked ? "BB-only auto-stop" : "Tracking only"}</small>
+          <Info label="Mac usage">
+            BB and Codex Desktop count toward the same limit. Only BB can pause requests. Codex Desktop
+            can keep running.
+          </Info>
+          {w.policy.pool && w.policy.shareDesktop && (
+            <>
+              <small>Sharing totals</small>
+              <Info label="Shared Mac totals">
+                The Hub receives combined BB and Desktop totals by model for the entire period. The app
+                breakdown stays on this Mac.
+              </Info>
+            </>
+          )}
+        </div>
+        {mac.checkedAt !== null && <small>Codex log · {dateTime(mac.checkedAt)}</small>}
       </div>
       {mac.status !== "ready" && (
         <small role="status" className="warn">
           {mac.status === "pending"
-            ? "Проверяем локальный журнал Codex. Пока виден только BB."
+            ? "Checking Codex · BB only"
             : mac.status === "unavailable"
-              ? "Данные Codex для этой подписки недоступны. Учтён только BB."
-              : "Журнал Codex неполный. Показан известный минимум расхода."}
+              ? "Codex unavailable · BB only"
+              : "Partial log · minimum usage shown"}
         </small>
       )}
-      <table className="sources" aria-label="Расход по приложениям">
+      <table className="sources" aria-label="Usage by app">
         <thead className="note">
           <tr>
-            <th scope="col">Источник</th>
-            <th scope="col">Токены</th>
-            <th scope="col">{approximate ? "% подписки" : "% бюджета"}</th>
+            <th scope="col">Source</th>
+            <th scope="col">Tokens</th>
+            <th scope="col">{approximate ? "% of plan" : "% of budget"}</th>
           </tr>
         </thead>
         <tbody>
@@ -207,83 +227,70 @@ function MacUsage({ w, willPause }: { w: QuotaWindow; willPause: boolean }) {
         </tbody>
         <tfoot>
           {row(
-            "Всего на Mac",
+            "Mac total",
             snapshot ? w.tokens : null,
             snapshot && w.source !== "unknown" ? w.used : null,
           )}
         </tfoot>
       </table>
-      <small>
-        {willPause || w.blocked
-          ? "Автостоп действует только в BB. Codex Desktop может продолжить работу."
-          : "Пока действует только учёт, без автостопа."}
-      </small>
-      {w.policy.pool && w.policy.shareDesktop && (
-        <small>
-          Для Hub включена передача суммы BB и Desktop с начала периода по моделям. Разбивка по
-          приложениям видна только на этом Mac.
-        </small>
-      )}
       {snapshot && (
-        <details>
-          <summary style={{ cursor: "pointer" }}>
-            Сверка журналов{mac.skipped > 0 ? " · исключено шагов " + count(mac.skipped) : ""}
-          </summary>
-          <div className="flow close note" style={{ marginTop: 6 }}>
-            <span>Совпало с BB · {count(mac.matchedTokens)} ток. Учтены один раз в BB.</span>
-            {mac.duplicates > 0 && <span>Повторных записей пропущено · {count(mac.duplicates)}</span>}
-            {mac.beforeInstall > 0 && (
-              <span>В итоге уже есть {count(mac.beforeInstall)} ток. до установки плагина.</span>
-            )}
-            {mac.reviewTokens > 0 && (
-              <span>В Codex Desktop включены автопроверки · {count(mac.reviewTokens)} ток.</span>
-            )}
-            {mac.reviewTokens > 0 &&
-              w.source === "automatic" &&
-              !w.policy.modelWeights?.["codex-auto-review"] && (
+        <div className="row">
+          <span className="note">Log matching</span>
+          {mac.skipped > 0 && <small className="warn">Skipped · {count(mac.skipped)}</small>}
+          <Info label="Log matching">
+            <span className="flow close">
+              <span>{count(mac.matchedTokens)} tokens matched BB and count once in BB.</span>
+              {mac.duplicates > 0 && <span>Duplicates skipped · {count(mac.duplicates)}</span>}
+              {mac.beforeInstall > 0 && (
+                <span>Includes {count(mac.beforeInstall)} tokens from before installation.</span>
+              )}
+              {mac.reviewTokens > 0 && (
+                <span>Desktop includes {count(mac.reviewTokens)} auto-review tokens.</span>
+              )}
+              {mac.reviewTokens > 0 &&
+                w.source === "automatic" &&
+                !w.policy.modelWeights?.["codex-auto-review"] && (
+                  <span>Set a codex-auto-review weight to include these tokens in the estimate.</span>
+                )}
+              {!!mac.counterGaps && (
                 <span>
-                  Автопроверки входят в число токенов. В расчёт процента они войдут, если задать вес
-                  codex-auto-review.
+                  Counter gaps · {count(mac.counterGaps)}. Only the last confirmed step in each gap
+                  counts.
                 </span>
               )}
-            {!!mac.counterGaps && (
-              <span>
-                Скачков счётчика · {count(mac.counterGaps)}. Учтён только последний подтверждённый шаг
-                каждого скачка.
-              </span>
-            )}
-            {mac.skipped > 0 && (
-              <span>
-                Исключены шаги без подтверждения
-                {mac.skippedTokens ? " · " + count(mac.skippedTokens) + " ток." : "."} Фактический расход
-                может быть выше.
-              </span>
-            )}
-          </div>
-        </details>
+              {mac.skipped > 0 && (
+                <span>
+                  Unverified steps excluded
+                  {mac.skippedTokens ? " · " + count(mac.skippedTokens) + " tokens" : ""}. Actual usage
+                  may be higher.
+                </span>
+              )}
+            </span>
+          </Info>
+        </div>
       )}
     </div>
   );
 }
 
 function WindowBreakdown({ w, openThread }: { w: QuotaWindow; openThread: Props["openThread"] }) {
-  const [selected, select] = useState("Все");
+  const [selected, select] = useState("All");
   const showSources = w.mac && w.mac.checkedAt !== null;
-  const source = showSources ? selected : "Все";
+  const source = showSources ? selected : "All";
   const sessions =
-    source === "Все"
+    source === "All"
       ? w.sessions
       : w.sessions.filter((row) =>
           source === "BB" ? row.origin !== "desktop" : row.origin === "desktop",
         );
-  const models = source === "Все" ? w.models : filterHistory(sessions, "").models;
+  const models = source === "All" ? w.models : filterHistory(sessions, "").models;
   return (
     <div className="box flow">
       {showSources && (
         <div className="line">
-          <strong>Источник</strong>
-          <div className="switch" role="group" aria-label="Источник расхода">
-            {["Все", "BB", "Codex Desktop"].map((name) => (
+          <strong>Source</strong>
+          <div className="switch" role="group" aria-label="Usage source">
+            {["All", "BB", "Codex Desktop"].map((name) => (
               <button
                 type="button"
                 key={name}
@@ -297,7 +304,7 @@ function WindowBreakdown({ w, openThread }: { w: QuotaWindow; openThread: Props[
         </div>
       )}
       <Breakdown
-        portionLabel={w.source === "budget" ? "бюджета" : "лимита"}
+        portionLabel={w.source === "budget" ? "budget" : "limit"}
         sessions={sessions}
         models={models}
         openThread={openThread}
@@ -313,8 +320,8 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
   const groupTokens = w.members.reduce((total, m) => total + m.tokens, 0);
   const left = personal === null ? null : Math.max(0, w.cap - personal);
   const deviceLeft = deviceUsed === null ? null : Math.max(0, w.allowance - deviceUsed);
-  const denominator = w.source === "budget" ? "бюджета" : "подписки";
-  const scope = w.mac ? (w.mac.checkedAt === null ? "Только BB" : "Этот Mac") : "Мой BB";
+  const denominator = w.source === "budget" ? "budget" : "plan";
+  const scope = w.mac ? (w.mac.checkedAt === null ? "BB only" : "This Mac") : "My BB";
   const clipped = clippedEstimate(w);
   const share = clipped ? null : providerShare(w, now, member);
   const budget = w.budget ?? w.policy.budget;
@@ -331,7 +338,7 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
   const reject = w.policy.action === "reject";
   const cacheRead = w.models.reduce((n, m) => n + m.cacheRead, 0);
   const units = (v: number) =>
-    Number(v.toFixed(4)).toLocaleString("ru-RU", { maximumFractionDigits: 4 });
+    Number(v.toFixed(4)).toLocaleString("en-US", { maximumFractionDigits: 4 });
   // Provider balance and local limits are comparable only in the same unit
   // and with time-aligned readings. Never cap a raw-token target this way.
   const sharedLeft =
@@ -351,84 +358,78 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
           <span className={"tag " + (w.blocked ? "danger" : "")}>
             {w.blocked
               ? reject
-                ? "Отправка закрыта"
-                : "Пауза"
+                ? "Blocked"
+                : "Paused"
               : willPause
                 ? reject
-                  ? "Отклонять"
-                  : "Автостоп"
-                : "Только наблюдение"}
+                  ? "Reject at limit"
+                  : "Auto-stop"
+                : "Tracking only"}
           </span>
-          {w.calibrating && <span className="tag warn">Идёт замер</span>}
+          {w.calibrating && <span className="tag warn">Calibrating</span>}
         </div>
         <small>
-          {w.approximateStart && "Начало периода ≈ "}
-          {dateTime(w.start)} — {w.end ? dateTime(w.end) : "сброс неизвестен"}
+          {w.approximateStart && "Start ≈ "}
+          {dateTime(w.start)} — {w.end ? dateTime(w.end) : "reset unknown"}
         </small>
       </div>
       <div className="line note">
         <span title={w.account || undefined}>
-          {w.account ? "Аккаунт · " + w.account.slice(0, 8) : "Без привязки к аккаунту"} · {w.host}
+          {w.account ? "Account · " + w.account.slice(0, 8) : "No linked account"} · {w.host}
         </span>
         <span className={w.stale ? "warn" : ""}>
-          {!w.asOf ? "Нет показаний" : (w.stale ? "Устарело" : "Проверка") + " · " + dateTime(w.asOf)} ·
-          раз в минуту
+          {!w.asOf ? "No reading" : (w.stale ? "Stale" : "Checked") + " · " + dateTime(w.asOf)} · every
+          minute
         </span>
       </div>
       {w.warning && !w.blocked && (
         <div className="warn" role="status">
-          Достигнут порог предупреждения · {w.policy.warnAt ?? 80}% личной квоты или доли устройства
+          Warning · {w.policy.warnAt ?? 80}% of personal or device quota reached
         </div>
       )}
       {w.incomplete && (
-        <small className="warn">
-          Часть расхода не удалось распределить. Остаток может быть завышен.
-        </small>
+        <small className="warn">Incomplete data · remaining quota may be overstated</small>
       )}
       <div className="columns">
         <div className="flow close">
-          <small>Всего по подписке</small>
+          <small>Subscription</small>
           <div className="num">{percent(w.total)}</div>
-          <Meter value={w.total} label="Расход подписки" />
+          <Meter value={w.total} label="Subscription usage" />
           <small>
             {w.total === null
-              ? "Провайдер не передал расход"
-              : "Свободно " + percent(Math.max(0, 100 - w.total))}
+              ? "No provider reading"
+              : "Available · " + percent(Math.max(0, 100 - w.total))}
           </small>
         </div>
         <div className="flow close">
           <small>
             {w.shared && w.deviceShare !== 100
-              ? "Мои устройства · доля " + denominator
+              ? "My devices · " + denominator
               : w.mac || auto
-                ? scope + " · доля " + denominator
-                : "Мой расход от " + denominator}
+                ? scope + " · " + denominator
+                : "Me · " + denominator}
           </small>
           <div>
-            <span className="num">{percent(personal, approximate)}</span> из {percent(w.cap)}
+            <span className="num">{percent(personal, approximate)}</span> of {percent(w.cap)}
           </div>
-          <Meter value={ratio(personal, w.cap)} estimate={approximate} label="Моя квота" />
+          <Meter value={ratio(personal, w.cap)} estimate={approximate} label="My quota" />
           <small>
             {left === null
-              ? "Недостаточно данных"
-              : "Осталось " + percent(left, approximate) + " " + denominator}
+              ? "Insufficient data"
+              : "Left · " + percent(left, approximate) + " " + denominator}
           </small>
         </div>
         {(!w.mac || w.deviceShare !== 100) && (
           <div className="flow close">
-            <small>{w.mac ? "Лимит компьютера" : "Этот BB · " + count(w.tokens) + " ток."}</small>
+            <small>{w.mac ? "Device limit" : "This BB · " + count(w.tokens) + " tokens"}</small>
             <div>
-              <span className="num">{percent(deviceUsed, approximate)}</span> из {percent(w.allowance)}
+              <span className="num">{percent(deviceUsed, approximate)}</span> of {percent(w.allowance)}
             </div>
-            <Meter
-              value={ratio(deviceUsed, w.allowance)}
-              estimate={approximate}
-              label="Лимит компьютера"
-            />
+            <Meter value={ratio(deviceUsed, w.allowance)} estimate={approximate} label="Device limit" />
             <small>
               {deviceLeft === null
-                ? percent(w.deviceShare) + " личной квоты"
-                : "Осталось " + percent(deviceLeft, approximate) + " " + denominator}
+                ? percent(w.deviceShare) + " of my quota"
+                : "Left · " + percent(deviceLeft, approximate) + " " + denominator}
             </small>
           </div>
         )}
@@ -436,181 +437,195 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
       {w.mac && <MacUsage w={w} willPause={willPause} />}
       {w.mac && clipped && (
         <small className="warn">
-          Оценка Mac превысила показание провайдера. Доли приложений уменьшены пропорционально.
+          App shares scaled to provider total{" "}
+          <Info label="Adjusted app shares">
+            The estimate exceeded reported usage. Each app’s share was reduced proportionally.
+          </Info>
         </small>
       )}
       {tighter && (
         <div className="warn" role="status">
-          Общий остаток меньше личной квоты. До сброса доступно не более {percent(sharedLeft)} лимита на
-          всех.
+          Only {percent(sharedLeft)} left for everyone
         </div>
       )}
       <div className="line divide note">
         {w.source === "budget" ? (
           <span>
-            100% бюджета = {budget == null ? "—" : count(budget)}{" "}
-            {weightedBudget ? "взв. ед." : "токенов"}. Доля в расходе провайдера неизвестна.
+            100% budget = {budget == null ? "—" : count(budget)}{" "}
+            {weightedBudget ? "weighted units" : "tokens"}
+            <Info label="Budget details">
+              The budget is a local target. Your share of the provider’s reported usage is unknown.
+            </Info>
           </span>
         ) : w.source === "calibrated" || auto ? (
           <>
             <span>
-              {share === null
-                ? "Доля в общем расходе неизвестна"
-                : "Моя доля в уже потраченном · " + percent(share, true)}
+              {share === null ? "Share unknown" : "My share of usage · " + percent(share, true)}
             </span>
             <span>
               {auto
                 ? auto.method === "plan"
-                  ? "≈ Модель и тариф"
-                  : "≈ По наблюдениям"
-                : "≈ Оценка по калибровке"}
+                  ? "≈ Model and plan"
+                  : "≈ Observed usage"
+                : "≈ Calibrated"}
             </span>
           </>
         ) : (
           <span>
-            {w.mac
-              ? "Личный процент пока неизвестен. Можно задать бюджет в разделе «Квоты и Hub»."
-              : "Для расчёта личного процента задайте бюджет или выполните калибровку в разделе «Квоты и Hub»."}
+            Personal share unknown
+            <Info label="Personal share">
+              {w.mac ? "Set a budget in Quotas & Hub." : "Set a budget or calibrate in Quotas & Hub."}
+            </Info>
           </span>
         )}
       </div>
-      {auto && (
-        <div className="flow close">
-          <div className="line">
-            <span className={"tag " + (auto.reliable ? "good" : "warn")}>
-              {auto.reliable ? "Согласованные замеры" : "Низкая точность"}
-            </span>
-            <span className="note">
-              Замеров · {auto.samples} · рост на {Number(auto.points.toFixed(2))} п. п.
-            </span>
-          </div>
-          <small>
-            {auto.method === "plan"
-              ? "Размер лимита принят для расчёта. Провайдер его в таких единицах не сообщает."
-              : "По изменениям счётчиков. Для автостопа по замерам нужны согласованные наблюдения с покрытием всех моделей. Другие клиенты могут влиять на результат."}{" "}
-            {w.policy.pool && "Общий расход группы не используется для уточнения оценки. "}
-            {!w.mac && "Учитывается только этот BB. "}
-            {willPause
-              ? reject
-                ? "При превышении новая отправка будет отклонена."
-                : w.blocked
-                  ? "Лимит достигнут. Следующая отправка в BB потребует подтверждения."
-                  : "При превышении запрос подождёт подтверждения."
-              : "Эта оценка не блокирует отправку."}
-          </small>
-        </div>
-      )}
-      {w.tokens > 0 && w.weighted != null && (
-        <details className="divide">
-          <summary style={{ cursor: "pointer" }}>
-            Как рассчитано · {units(w.weighted)} взв. ед. · кеш {percent(ratio(cacheRead, w.tokens))}
-          </summary>
-          <div className="flow close" style={{ marginTop: 8 }}>
-            {w.models.map((m) => (
-              <div className="line" key={m.model}>
-                <span>{m.model}</span>
-                <span>
-                  {count(m.tokens)} ток. · {m.weighted == null ? "—" : units(m.weighted) + " ед."}
+      {(auto || (w.tokens > 0 && w.weighted != null)) && (
+        <div className="row">
+          {auto && (
+            <>
+              <span className={"tag " + (auto.reliable ? "good" : "warn")}>
+                {auto.reliable ? "Consistent readings" : "Low confidence"}
+              </span>
+              <Info label="Estimate details">
+                <span className="flow close">
+                  <span>
+                    Samples · {auto.samples} · Change · {Number(auto.points.toFixed(2))} percentage
+                    points
+                  </span>
+                  <span>
+                    {auto.method === "plan"
+                      ? "The assumed plan limit is an estimate. The provider doesn’t report it in these units."
+                      : "Auto-stop based on observed usage needs consistent readings for all models. Other clients can affect the estimate."}
+                  </span>
+                  {w.policy.pool && <span>Group usage doesn’t train the estimate.</span>}
+                  {!w.mac && <span>Only this BB instance counts.</span>}
+                  <span>
+                    {willPause
+                      ? reject
+                        ? "BB rejects new requests at the limit."
+                        : w.blocked
+                          ? "Limit reached. Confirm the next request in BB."
+                          : "BB asks for confirmation at the limit."
+                      : "This estimate won’t block requests."}
+                  </span>
                 </span>
-              </div>
-            ))}
-            {auto?.unitsPerPoint && (
-              <strong>
-                {units(w.weighted)} ед. / {units(100 * auto.unitsPerPoint)} ед.{" "}
-                {auto.method === "plan" ? "ориентира" : "по замерам"} · {percent(w.used, true)}
-              </strong>
-            )}
-            {!w.mac && clipped && (
-              <small className="warn">Оценка ограничена общим расходом подписки.</small>
-            )}
-            <small>
-              Вес зависит от модели, входа, чтения и записи кеша, выхода. Рассуждения входят в выход. Это
-              относительные единицы для сравнения нагрузки.
-            </small>
-            {w.provider.toLowerCase() === "codex" && (
-              <small>
-                {!w.mac && "Расход Codex Desktop и других приложений сюда не входит. "}
-                Для известных моделей учтены соотношения ставок Standard. Фактическая скорость и списание
-                по подписке могут отличаться.
-              </small>
-            )}
-          </div>
-        </details>
+              </Info>
+            </>
+          )}
+          {w.tokens > 0 && w.weighted != null && (
+            <span className="note">
+              {units(w.weighted)} weighted units · Cache {percent(ratio(cacheRead, w.tokens))}
+              <Info label="Model weights">
+                <span className="flow close">
+                  {w.models.map((m) => (
+                    <span className="line" key={m.model}>
+                      <span>{m.model}</span>
+                      <span>
+                        {count(m.tokens)} tokens ·{" "}
+                        {m.weighted == null ? "—" : units(m.weighted) + " units"}
+                      </span>
+                    </span>
+                  ))}
+                  {auto?.unitsPerPoint && (
+                    <strong>
+                      {units(w.weighted)} / {units(100 * auto.unitsPerPoint)} units{" "}
+                      {auto.method === "plan" ? "by plan" : "by observation"} · {percent(w.used, true)}
+                    </strong>
+                  )}
+                  {!w.mac && clipped && <span>Estimate capped at reported subscription usage.</span>}
+                  <span>
+                    Weights compare input, cache reads and writes, and output across models. Output
+                    includes reasoning.
+                  </span>
+                  {w.provider.toLowerCase() === "codex" && (
+                    <span>
+                      {!w.mac && "Codex Desktop and other apps are excluded. "}Known models use Standard
+                      rate ratios. Actual speed and subscription charges may differ.
+                    </span>
+                  )}
+                </span>
+              </Info>
+            </span>
+          )}
+        </div>
       )}
       {localPace && (
         <div className="line divide">
-          <strong>Прогноз личной квоты {w.mac ? "Mac" : "BB"}</strong>
+          <strong>
+            {w.mac ? "Mac" : "BB"} forecast
+            <Info label="Personal forecast">
+              Average change while tracking this period · {units(localPace.perHour)} percentage points
+              per hour.
+            </Info>
+          </strong>
           <span className={localPace.exhaustion ? "warn" : ""}>
             {localPace.exhaustion
-              ? "До порога · " + dateTime(localPace.exhaustion)
+              ? "Limit at " + dateTime(localPace.exhaustion)
               : percent(ratio(localPace.projected, Math.min(w.cap, w.allowance)), true) +
-                " своей доли к сбросу"}
+                " of quota by reset"}
           </span>
-          <small>
-            При среднем темпе {units(localPace.perHour)} п. п./ч за время учёта в этом периоде
-          </small>
         </div>
       )}
       {pace && (
         <div className="line divide">
-          <div className="flow close">
-            <strong>Прогноз по всей подписке</strong>
-            <small>
-              Средний темп · {Number(pace.perHour.toFixed(2)).toLocaleString("ru-RU")} п. п./ч с начала
-              периода
-            </small>
-          </div>
-          <div className="flow close">
-            <strong className={risk ? "warn" : "good"}>
-              {w.total === 100
-                ? "Лимит исчерпан"
-                : pace.exhaustion !== null
-                  ? "До 100% · " + dateTime(pace.exhaustion)
-                  : percent(pace.projected, true) + " к сбросу"}
-            </strong>
-            <small>
-              {risk ? "При том же темпе лимит закончится до сброса" : "При сохранении темпа"}
-            </small>
-          </div>
+          <strong>
+            Subscription forecast
+            <Info label="Subscription forecast">
+              Average change since the period began · {Number(pace.perHour.toFixed(2))} percentage points
+              per hour.{" "}
+              {risk ? "At this rate the limit will be reached before reset." : "Assumes the same pace."}
+            </Info>
+          </strong>
+          <strong className={risk ? "warn" : "good"}>
+            {w.total === 100
+              ? "Limit reached"
+              : pace.exhaustion !== null
+                ? "100% at " + dateTime(pace.exhaustion)
+                : percent(pace.projected, true) + " by reset"}
+          </strong>
         </div>
       )}
       {w.policy.pool && !w.shared && (
         <span className="warn">
           {waitingForUsage(w)
-            ? "Hub ждёт первого расхода и фиксированного времени сброса."
+            ? "Hub waiting for usage and reset time"
             : w.end
-              ? "Доли Hub ещё не подтверждены для этой подписки."
-              : "Синхронизация периода начнётся, когда станет известно время сброса."}
+              ? "Hub shares pending"
+              : "Hub waiting for reset time"}
         </span>
       )}
       {w.members.length > 0 && (
         <div className="flow divide">
           <h2>
-            Участники ·{" "}
+            Members ·{" "}
             {w.source === "budget"
               ? weightedBudget
-                ? "взвешенный бюджет"
-                : "бюджет токенов"
-              : "оценка расхода по данным Hub"}
+                ? "weighted budget"
+                : "token budget"
+              : "Hub estimates"}
           </h2>
           {w.members.map((m) => (
             <div className="flow close" key={m.member}>
               <div className="line">
-                <strong>{m.member === member ? "Я · " + m.member : m.member}</strong>
+                <strong>{m.member === member ? "Me · " + m.member : m.member}</strong>
                 <span>
-                  {percent(m.used, approximate)} из {percent(m.cap)}
-                  {m.used !== null && " · осталось " + percent(Math.max(0, m.cap - m.used), approximate)}
+                  {percent(m.used, approximate)} of {percent(m.cap)}
+                  {m.used !== null && " · left " + percent(Math.max(0, m.cap - m.used), approximate)}
                 </span>
               </div>
-              <Meter value={ratio(m.used, m.cap)} estimate={approximate} label={"Квота · " + m.member} />
+              <Meter value={ratio(m.used, m.cap)} estimate={approximate} label={"Quota · " + m.member} />
               <div className="line note">
                 <span>
-                  {count(m.tokens)} ток.
+                  {count(m.tokens)} tokens
                   {groupTokens > 0 &&
-                    " · " + percent(ratio(m.tokens, groupTokens)) + " токенов группы"}{" "}
+                    " · " + percent(ratio(m.tokens, groupTokens)) + " of group tokens"}{" "}
                   · {dateTime(m.lastSeen)}
                 </span>
-                <span>{m.models.map((x) => x.model + " " + count(x.tokens)).join(" · ")}</span>
+                {m.models.length > 0 && (
+                  <Info label={"Models · " + m.member}>
+                    {m.models.map((x) => x.model + " " + count(x.tokens)).join(" · ")}
+                  </Info>
+                )}
               </div>
             </div>
           ))}
@@ -652,10 +667,10 @@ export function DashboardView({
     } catch (e) {
       setFailure(
         action.type === "join"
-          ? "Подключиться не удалось. Проверьте HTTPS-адрес и одноразовое приглашение."
+          ? "Connection failed. Check the HTTPS address and invite."
           : e instanceof Error
             ? e.message
-            : "Операция не выполнена",
+            : "Action failed",
       );
     } finally {
       setBusy(false);
@@ -664,7 +679,7 @@ export function DashboardView({
   return (
     <div
       className="aqs aq-main"
-      lang="ru"
+      lang="en"
       style={{ height: "100%", minHeight: 0, flex: 1, overflowY: "auto" }}
     >
       <Styles />
@@ -672,42 +687,44 @@ export function DashboardView({
         <div className="line">
           <div className="switch">
             <button type="button" aria-pressed={view === "current"} onClick={() => setView("current")}>
-              Расход
+              Usage
             </button>
             {loadHistory && (
               <button type="button" aria-pressed={view === "history"} onClick={() => setView("history")}>
-                История
+                History
               </button>
             )}
             <button type="button" aria-pressed={settings} onClick={() => setView("settings")}>
-              Квоты и Hub
+              Quotas &amp; Hub
             </button>
           </div>
           <div className="row">
             {hub && (
               <span className={"tag " + (hub.error ? "warn" : "good")}>
-                {hub.error ? "Проверьте Hub" : hub.member}
+                {hub.error ? "Check Hub" : hub.member}
+                <Info label="Hub sync">
+                  {hub.device} · Syncs every 30 seconds. Last sync · {dateTime(hub.lastSync)}
+                </Info>
               </span>
             )}
-            <small title="Последняя проверка провайдера">
+            <small title="Last provider check">
               {w?.asOf
-                ? new Date(w.asOf).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+                ? new Date(w.asOf).toLocaleTimeString("en-US", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hourCycle: "h23",
+                  })
                 : ""}
             </small>
             <IconButton
               icon="refresh"
-              label={busy ? "Обработка…" : "Обновить"}
+              label={busy ? "Working…" : "Refresh"}
               busy={busy}
               run={() => void execute({ type: "refresh" })}
             />
           </div>
         </div>
-        {hub && (
-          <div className="line note">
-            <span>{hub.device} · синхронизация каждые 30 с</span>
-            <span className={hub.error ? "warn" : ""}>Последняя связь · {dateTime(hub.lastSync)}</span>
-          </div>
-        )}
+
         {hub?.error && !settings && (
           <small className="warn" role="status">
             {hub.error}
@@ -720,7 +737,8 @@ export function DashboardView({
         )}
         {data.unassigned > 0 && (
           <span className="warn">
-            {count(data.unassigned)} ток. без однозначной привязки к подписке или модели
+            {count(data.unassigned)} unassigned tokens{" "}
+            <Info label="Unassigned tokens">The subscription or model could not be identified.</Info>
           </span>
         )}
         {data.paused.map((p) => (
@@ -730,9 +748,9 @@ export function DashboardView({
           <>
             <div className="line">
               <label>
-                Подписка
+                Subscription
                 <select
-                  aria-label="Подписка для истории"
+                  aria-label="History subscription"
                   value={w.subscription}
                   onChange={(e) =>
                     setChosen(data.windows.find((x) => x.subscription === e.target.value)?.id ?? null)
@@ -740,7 +758,7 @@ export function DashboardView({
                 >
                   {[...new Map(data.windows.map((x) => [x.subscription, x])).values()].map((x) => (
                     <option key={x.subscription} value={x.subscription}>
-                      {x.provider} · {x.account?.slice(0, 8) ?? "без ID"} · {x.host}
+                      {x.provider} · {x.account?.slice(0, 8) ?? "no ID"} · {x.host}
                     </option>
                   ))}
                 </select>
@@ -753,14 +771,17 @@ export function DashboardView({
                     aria-pressed={period === value}
                     onClick={() => setPeriod(value)}
                   >
-                    {value === "7d" ? "7 дней" : "30 дней"}
+                    {value === "7d" ? "7 days" : "30 days"}
                   </button>
                 ))}
               </div>
             </div>
             <small>
-              Календарная история содержит только журнал BB с установки плагина. Расход за текущий период
-              подписки — на вкладке «Расход».
+              BB since install{" "}
+              <Info label="History coverage">
+                History includes BB activity since installation. See Usage for the current subscription
+                period.
+              </Info>
             </small>
             <HistoryView
               key={w.subscription + period}
@@ -793,27 +814,27 @@ export function DashboardView({
                     {[periodName(w).family, periodName(w).period].filter(Boolean).join(" ")}
                   </strong>
                   {!expanded && w.blocked && (
-                    <b className="danger">{w.policy.action === "reject" ? "Стоп" : "Пауза"}</b>
+                    <b className="danger">{w.policy.action === "reject" ? "Blocked" : "Paused"}</b>
                   )}
                   {!expanded && w.mac?.checkedAt ? (
                     <>
-                      <span title={count(w.mac.bbTokens) + " ток."}>
+                      <span title={count(w.mac.bbTokens) + " tokens"}>
                         BB <strong>{shortCount(w.mac.bbTokens)}</strong>
                       </span>
-                      <span title={count(w.mac.desktopTokens) + " ток."}>
+                      <span title={count(w.mac.desktopTokens) + " tokens"}>
                         Desktop <strong>{shortCount(w.mac.desktopTokens)}</strong>
                       </span>
-                      <span title={count(w.tokens) + " ток."}>
+                      <span title={count(w.tokens) + " tokens"}>
                         Mac <strong>{shortCount(w.tokens)}</strong>
                       </span>
                     </>
                   ) : (
-                    !expanded && <span>{shortCount(w.tokens)} ток.</span>
+                    !expanded && <span className="aq-token-summary">{shortCount(w.tokens)} tokens</span>
                   )}
                   {!expanded && personalUsage(w) !== null && (
-                    <span className={w.blocked ? "danger" : ""}>
-                      {w.source === "budget" ? "Бюджет" : "Моё"}{" "}
-                      {percent(personalUsage(w), w.source !== "budget")} из {percent(w.cap)}
+                    <span className={"aq-cap-summary" + (w.blocked ? " danger" : "")}>
+                      {w.source === "budget" ? "Budget " + percent(personalUsage(w)) + " of " : "Cap "}
+                      {percent(w.cap)}
                     </span>
                   )}
                 </div>
@@ -823,7 +844,7 @@ export function DashboardView({
                   aria-expanded={expanded}
                   onClick={() => expand(!expanded)}
                 >
-                  {expanded ? "Свернуть ↑" : "Подробнее ↓"}
+                  {expanded ? "Collapse" : "Details"}
                 </button>
               </div>
             )}
@@ -844,16 +865,19 @@ export function DashboardView({
               <div className="aq-detail flow">
                 <Overview w={w} now={data.now} member={hub?.member} />
                 {!w.mac && data.since && data.since > w.start && (
-                  <small>Личный учёт с {dateTime(data.since)}. Расход до установки исключён.</small>
+                  <small>
+                    Tracking since {dateTime(data.since)}{" "}
+                    <Info label="Tracking start">Earlier activity is excluded from your quota.</Info>
+                  </small>
                 )}
                 {!w.mac && preview && data.since != null && data.since > w.start && (
                   <Earlier key={w.id} w={w} read={preview} />
                 )}
                 <WindowBreakdown key={w.id} w={w} openThread={openThread} />
                 <div className="line divide">
-                  <small>{w.end ? "Сброс · " + dateTime(w.end) : "Сброс неизвестен"}</small>
+                  <small>{w.end ? "Reset · " + dateTime(w.end) : "Reset unknown"}</small>
                   <button type="button" className="link" onClick={() => expand(false)}>
-                    Свернуть ↑
+                    Collapse
                   </button>
                 </div>
               </div>
@@ -861,10 +885,10 @@ export function DashboardView({
           </>
         ) : (
           <div className="box flow close">
-            <h2>Пока нет данных о подписках</h2>
+            <h2>No subscription data</h2>
             <small>
-              Подключите провайдера в BB и отправьте первое сообщение в треде. Проверка выполняется раз в
-              минуту.
+              Connect a provider in BB and send a message.{" "}
+              <Info label="First reading">Usage updates every minute.</Info>
             </small>
           </div>
         )}

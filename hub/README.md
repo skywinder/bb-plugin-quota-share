@@ -1,21 +1,27 @@
 # Quota Share Hub
 
-Необязательный сервис для одной группы доверенных участников. Оба BB подключаются к одному HTTPS-адресу. Общая сеть Tailscale, вход в чужой BB и ключи провайдеров не нужны. Плагин может работать и без Hub.
+Hub lets a trusted group compare usage and divide a quota across computers. Each BB installation connects outbound to the same HTTPS address. Participants can use separate networks. Nobody needs access to another person's BB, SSH, or provider credentials.
 
-Для двух клиентов время одного сброса иногда расходится на секунду. Hub учитывает разницу менее пяти секунд, только если в этом пуле с тем же названием периода и бюджетом есть единственное подходящее открытое окно. Локальная дата у каждого остаётся прежней. Периоды с разницей от пяти секунд остаются раздельными. Для администрирования используйте метку времени из `status`. Закрытые окна больше не принимают запоздалые записи.
+Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub shares usage statistics only.
 
-## Запуск
+## Run the service
 
-Выполняйте команды на своём сервере из каталога `hub/`. Для одного и того же экземпляра используйте один каталог проекта Compose. У Hub нет удалённой панели администратора. Настройки меняются локальной командой, которая работает с той же SQLite, что и процесс сервера.
+Run the commands below on the server from the same `hub/` directory each time. Compose uses the project name to select its data volume. The admin CLI works directly with the server's SQLite database. There is no remote admin endpoint.
 
-**Если HTTPS уже настроен**, запустите только Hub. Направьте отдельный домен на `http://127.0.0.1:8787` через существующий обратный прокси на этом сервере. Передавайте заголовок Authorization. Запретите журналирование заголовков авторизации и тел запросов.
+### Existing HTTPS reverse proxy
+
+Start the service and check its local health endpoint.
 
 ```sh
 docker compose up -d --build
 curl -fsS http://127.0.0.1:8787/health
 ```
 
-**Если HTTPS ещё нет**, направьте DNS-имя на сервер и откройте в его сетевых правилах TCP 80 и 443. С заменой доменного имени выполните команды ниже. Caddy получает и обновляет сертификат. Указывать в `HUB_DOMAIN` надо только DNS-имя, без схемы, порта и пути.
+Route a dedicated HTTPS hostname to `http://127.0.0.1:8787` on that host. Forward the `Authorization` header. Keep request bodies and authorization headers out of logs. Keep the backend port bound to loopback.
+
+### New HTTPS endpoint with Caddy
+
+Point a DNS name at the server and allow inbound TCP traffic on ports 80 and 443. Replace the example with the DNS name alone, without a scheme, port or path.
 
 ```sh
 export HUB_DOMAIN=quota.example.org
@@ -23,17 +29,15 @@ docker compose -f compose.yaml -f compose.https.yaml up -d --build
 curl -fsS "https://${HUB_DOMAIN}/health"
 ```
 
-Для последующих команд управления всем стеком с Caddy повторяйте оба аргумента `-f` и задавайте тот же домен. Для `exec` достаточно основного `compose.yaml`. Клиентам нужен полный адрес без пути и перенаправлений, например `https://quota.example.org`. Порт 8787 на хосте привязан к loopback. Публиковать его напрямую в интернете нельзя.
+Caddy obtains and renews the certificate. Use the same domain and both `-f` arguments for future operations on the whole stack. The base Compose file suffices for `exec`. Give clients an HTTPS origin such as `https://quota.example.org`, without a path or redirects.
 
-**Локальная разработка** требует Node.js 22.13+ с модулем `node:sqlite`. Образ использует Node.js 24. Для запуска вне Compose используйте `node server.mjs`, а для команд администратора — `node cli.mjs` с аргументами из примеров. Сервер и CLI должны видеть тот же `HUB_DATA_DIR`, по умолчанию `./data` относительно рабочего каталога. По умолчанию сервер слушает `127.0.0.1:8787`. Параметры `HOST` и `PORT` меняют адрес и порт.
+### Local development
 
-## Подписки и компьютеры
+The container runs Node.js 24. Outside Compose, use Node.js 22.13+ with `node:sqlite`. Run `node server.mjs` and replace `docker compose exec -T hub node cli.mjs` below with `node cli.mjs`. Both processes must use the same `HUB_DATA_DIR`, which defaults to `./data` relative to the working directory. The server listens on `127.0.0.1:8787` by default. Set `HOST` and `PORT` to change the bind address.
 
-### Пример для двух участников с одним компьютером у каждого
+## Connect two people
 
-Для первого теста выберите подписку с одинаковым периодом и временем сброса на обоих компьютерах. Для совместного учёта Codex Desktop используйте плагин версии 0.6.1 или новее. При 100% личной доли на одном компьютере в пуле доступна автооценка (≈) без обучения на изменениях общего расхода. При нескольких компьютерах одного участника согласуйте бюджет.
-
-На новом Hub задайте план. Имена участников и устройств в примере вымышлены.
+Start with a subscription whose window label and reset time match on both computers. In this example, two members each get half the subscription and one device per member gets their entire share.
 
 ```sh
 docker compose exec -T hub node cli.mjs plan test '{"me":{"cap":50,"devices":{"mac":100}},"friend":{"cap":50,"devices":{"pc":100}}}'
@@ -41,15 +45,19 @@ docker compose exec -T hub node cli.mjs invite me mac
 docker compose exec -T hub node cli.mjs invite friend pc
 ```
 
-Каждому устройству нужен свой код. Передайте адресату только его одноразовое приглашение по закрытому каналу. Срок действия 15 минут. В **Квоты и Hub → Синхронизация с Hub** введите адрес HTTPS и приглашение. Нажмите **Подключить Hub**.
+Each `invite` command prints a **single-use secret valid for 15 minutes**. Send only the intended recipient's code over a private channel. Keep invitations out of logs, tickets and Git. A fresh invitation for an unpaired device invalidates the previous code.
 
-После подключения оба участника выбирают подписку и указывают `test` в поле **Код общей подписки на Hub**. Для первого теста выберите одинаковый общий бюджет периода, например 1 000 000 токенов, и режим **Только предупредить в панели**. Сохраните настройки. После появления событий на обоих компьютерах дождитесь синхронизации (обычно до 30 секунд) и сверьте **Расход → Подробнее → Участники**. При разных сроках сброса или бюджетах данные попадут в разные окна.
+1. In each BB, open **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that computer's invitation. Select **Connect Hub**.
+2. Select the subscription. Enter `test` as the pool ID. Use the same period, budget and units on both devices. For a first check, try a shared budget of 1,000,000 tokens and warnings only.
+3. Save on both devices. After both clients report usage, allow about 30 seconds for sync. Compare the members under **Usage → Details**.
 
-**На Mac** можно включить **Учитывать Codex Desktop на этом Mac** до сохранения кода пула. Для синхронизации суммы BB и Desktop потребуется отдельное согласие в настройках подписки. Передаются итоги по моделям с начала периода, включая уже накопленные токены, и доступные проценты. Разбивка по приложениям остаётся на Mac. Для смены источников сначала очистите код и сохраните. Отключение от Hub или выход из пула сохраняет учёт Desktop. Прежние итоги остаются на сервере.
+For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable Desktop on the Mac before saving the pool ID. Confirm sharing the combined counters for that subscription. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, clear the pool ID and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
 
-### Несколько компьютеров или подписок
+Automatic estimates are available in a pool when one device has 100% of its member's share. The plugin does not learn from changes to the shared meter. For multiple devices per member, agree on a budget instead.
 
-Создайте отдельное короткое имя пула для каждой подписки, даже если обе относятся к одному провайдеру. В примере два человека делят Codex поровну, а первую долю вручную делят между двумя компьютерами. Для другой подписки пропорции могут быть другими.
+## Add subscriptions or computers
+
+Give each subscription its own pool ID, even for two plans from the same provider. Here, one member splits their half of Codex 80/20 between a desktop and a laptop. A second plan uses a different split.
 
 ```sh
 docker compose exec -T hub node cli.mjs plan codex '{"me":{"cap":50,"devices":{"desktop":80,"laptop":20}},"friend":{"cap":50,"devices":{"mac":100}}}'
@@ -57,12 +65,14 @@ docker compose exec -T hub node cli.mjs plan gemini '{"me":{"cap":60,"devices":{
 docker compose exec -T hub node cli.mjs status
 ```
 
-- Имена пула, участника и устройства — от 1 до 64 латинских букв, цифр, точек, дефисов и подчёркиваний. Начинайте с буквы или цифры. Используйте псевдонимы.
-- В локальном редакторе долей BB можно задать от 1 до 100%. Сумма `cap` не превышает 100%. Значения `devices` в пределах участника дают ровно 100%. Допускается до двух знаков после запятой.
-- Первая передача расхода закрепляет план за периодом целиком. Повторная команда `plan` заменяет план для **новых периодов**. Уже действующие назначения сохраняются, даже если один из компьютеров отключился.
-- При фиксированном бюджете все участники должны выбрать одинаковый общий объём токенов. Для калибровки используйте один и тот же режим. Учитываются только совпадающие идентификаторы пула, названия периода и сроки сброса.
+- Choose aliases for members and devices. Identifiers are 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
+- Member caps total at most 100%. Each member's device shares must total exactly 100%. Use at most two decimal places. The BB editor accepts local shares from 1% to 100%.
+- The first usage report fixes the roster and plan for the full window. Running `plan` again changes **future windows**. An offline device keeps its existing allocation.
+- Match the pool ID, window label, reset time and accounting mode. For a fixed budget, agree on the total, units and weights. Each model's cumulative counter belongs to one member and device in that window.
 
-Создайте отдельное приглашение для каждого компьютера. Каждая команда выводит одноразовый секрет в терминал оператора. Передавайте его адресату приватно. Не записывайте приглашения в репозиторий или журналы. Вставьте код и адрес сервера в плагине. Приглашение действует 15 минут. Новое приглашение для ещё не подключённого устройства отменяет предыдущее.
+If provider polls differ by **less than five seconds**, Hub can match a single open window with the same pool, label and budget. The response preserves each client's exact timestamp. Multiple candidates require an exact match. A gap of five seconds or more creates separate windows. Closed windows ignore late records. Use the timestamp from `status` for admin commands.
+
+Invite each new computer once. For a new group using the second example, run the following.
 
 ```sh
 docker compose exec -T hub node cli.mjs invite me desktop
@@ -70,23 +80,35 @@ docker compose exec -T hub node cli.mjs invite me laptop
 docker compose exec -T hub node cli.mjs invite friend mac
 ```
 
-Каждое устройство подключается один раз, затем отправляет счётчики из выбранных подписок. В каждом BB укажите в настройках подписки точное имя пула из команды `plan`. В автономном режиме до первой сверки задайте такие же личные доли и доли устройства на каждой машине. При неизвестном пуле или отсутствии устройства в плане Hub пропустит эти записи.
+After pairing, set the matching pool ID for each subscription in BB. Set the same local shares before going offline so they apply until the first sync of a new window. Hub ignores records for unknown pools and devices outside the plan.
 
-Если на **том же компьютере с сохранённым локальным журналом** потребуется повторное подключение, выполните `docker compose exec -T hub node cli.mjs rotate me laptop`. Прежний ключ сразу перестанет действовать, а команда выдаст новое одноразовое приглашение. После отключения заново укажите имена пулов в плагине. Не переносите код на другую установку. Счётчики этой пары обязаны продолжить прежнюю последовательность.
+### Reconnect or replace a device
 
-Для окончательного отзыва выполните команду ниже. Доступ сразу закрывается, учтённые расходы сохраняются. Ранее выданные офлайн-лимиты нельзя отозвать у отключённого клиента. Пара идентификаторов навсегда остаётся занятой. Для замены компьютера укажите в плане новое имя и пригласите его. В существующие периоды новый компьютер не включается автоматически.
+To reconnect the **same installation with its original ledger**, rotate its key. This immediately invalidates the old key and prints a new single-use invitation.
+
+```sh
+docker compose exec -T hub node cli.mjs rotate me laptop
+```
+
+Reconnect in BB and restore the pool IDs. Keep the existing counter sequence intact. Never reuse this invitation for a fresh installation.
+
+To permanently revoke a member/device pair, run the following.
 
 ```sh
 docker compose exec -T hub node cli.mjs revoke me laptop
 ```
 
-## Перераспределение остатка
+Revocation blocks server access immediately. It keeps recorded usage and reserves that pair of IDs permanently. Hub cannot withdraw an allocation already cached offline. Give a replacement computer a new device ID, update the plan and issue a new invitation. The new device joins future windows.
 
-Изначально лимит устройства равен личной квоте, умноженной на долю компьютера. Обычная синхронизация не переносит между ними остаток. Если при подключении к Hub один компьютер уже израсходовал существенную часть квоты, можно **явно пересчитать** остаток по тем же долям.
+## Rebalance the remaining quota
 
-1. Остановите расход на всех устройствах этого участника. Оставьте BB запущенным, дождитесь обновления данных провайдера и синхронизируйте каждое устройство. Во время сверки не используйте ручное продолжение. Нужны актуальные данные по каждому устройству за последние две минуты и числовая оценка расхода для всех использованных моделей.
-2. Посмотрите `status`. Возьмите буквальные значения `pool`, `window`, `end` (Unix-время в миллисекундах) и `member` нужного периода. Для фиксированного бюджета сохраните суффикс в имени периода, например `7d · T1000`. В примере ниже имя периода и число нужно заменить.
-3. После `rebalance` выполните как минимум две синхронизации на каждом компьютере. Проверьте `status`. Завершённая сверка показывает `waiting: null` и новую версию. Обновите данные на всех устройствах ещё раз, затем продолжайте работу.
+A device initially gets the member's cap multiplied by its device share. Routine sync leaves these ceilings in place. Use `rebalance` to divide **what remains** according to the same shares.
+
+For example, a member has 50 percentage points. Their desktop has spent 40 and their laptop 0. Splitting the remaining 10 at 80/20 gives absolute ceilings of 48 and 2. After another 6 and 1 points of use, the devices have 2 and 1 left. Once the member has exceeded their total, no extra capacity is granted.
+
+1. Pause usage on **all** of that member's devices. Keep BB running. Refresh provider data and sync each device. Avoid one-time overrides during this process. Every device needs a report from the last two minutes and a numeric estimate for every model with usage.
+2. Run `status`. Copy the exact `pool`, `window`, `end` (Unix milliseconds) and `member` values. Keep any budget suffix, such as `7d · T1000`. Replace the example values below.
+3. Run `rebalance` and allow at least two sync cycles per device. Check for `waiting: null` and a new version in `status`. Refresh every device once more before resuming.
 
 ```sh
 docker compose exec -T hub node cli.mjs status
@@ -94,23 +116,21 @@ docker compose exec -T hub node cli.mjs rebalance codex "7d" 1924992000000 me
 docker compose exec -T hub node cli.mjs status
 ```
 
-Сначала Hub временно снижает доступные пороги. Увеличить резерв можно только после того, как все компьютеры примут пониженный порог и подтвердят эту версию со своими счётчиками. Если компьютер не отвечает, его резерв не расходуется другими. До завершения сверку можно отменить. Вернутся прежние абсолютные пороги, накопленный расход сохранится.
+Hub first lowers the ceilings temporarily. It increases them only after every device has applied the lower ceiling and acknowledged that version with its counters. If one device is unreachable, the others cannot spend its reserve. Cancel a pending rebalance to restore the previous absolute ceilings while retaining all recorded usage.
 
 ```sh
 docker compose exec -T hub node cli.mjs cancel codex "7d" 1924992000000 me
 ```
 
-Пример. Лимит участника составляет 50 процентных пунктов от подписки. Основной компьютер потратил 40, ноутбук — 0. После сверки Hub делит оставшиеся 10 в пропорции 80/20. Абсолютные пороги `grants` станут 48 и 2. Если устройства затем потратят ещё 6 и 1, им останется 2 и 1. Повторная доставка того же снимка ничего не прибавит. Когда общий лимит уже превышен, новые резервы не выдаются.
+## Storage, privacy and limits
 
-## Хранение и пределы контроля
+The `hub-data` volume holds SQLite data, including aliases, hashed credentials, plans, windows and model counters. Data survives restarts. History has no automatic expiry. To back up, stop writes and copy the full data directory, including the WAL. Removing the volume destroys the ledger and requires pairing again.
 
-Hub хранит данные в томе `hub-data`. В базе находятся псевдонимы участников и устройств, хеши кодов доступа, планы, периоды и счётчики за каждую модель. Состояние переживает перезапуск. Удаление тома уничтожит эти данные и потребует повторного подключения. Для копирования SQLite остановите запись и сохраните каталог данных целиком вместе с журналом WAL. История хранится без автоматического удаления.
+A usage record contains only `pool`, `window`, `end`, `model`, `seq`, `tokens` and `used`. Keep model and window labels free of sensitive information. Hub rejects extra record fields and derives member and device identity from the device credential. Peers see member totals and model counts for open windows. Hub cannot browse threads, send requests to BB or distribute provider keys.
 
-Клиент отправляет только `pool`, `window`, `end`, `model`, `seq`, `tokens` и `used`. Не помещайте конфиденциальные данные в названия моделей или периодов. Hub не принимает дополнительные поля записей. Идентификаторы участников и устройств определяются по секрету подключения. Соседи по пулу получают итоги по участникам и моделям за открытые периоды. Интерфейсов просмотра чужих тредов, запроса к BB или передачи ключей провайдера у сервиса нет.
+Peers trust each other's local accounting. A user can disable the plugin, override a pause or work outside BB. Hub can show only counters it has received. An unknown percentage is `null`. Replaying the same cumulative counters does not increase the total. Older sequence numbers cannot roll back newer readings.
 
-Участники доверяют локальному учёту друг друга. Клиент может отключить плагин, вручную продолжить работу или воспользоваться подпиской вне BB. Если часть машин ещё не синхронизировалась, показан только полученный Hub расход. Процент по калибровке остаётся оценкой, а при неизвестном расходе `used` равен `null`. Записи с одинаковыми счётчиками безопасно пересылать повторно. Старая последовательность не откатывает более свежие итоги.
-
-## Проверка
+## Test
 
 ```sh
 npm test
@@ -118,4 +138,4 @@ docker compose config --quiet
 HUB_DOMAIN=quota.example.org docker compose -f compose.yaml -f compose.https.yaml config --quiet
 ```
 
-Тесты требуют OpenSSL с параметром `-addext` и доступа к временному порту на `127.0.0.1`. Они создают локальный сертификат и проверяют HTTPS с проверкой доверия, обмен приглашения, отзыв, повторные события, разные подписки, периоды, две фазы перераспределения и перезапуск хранилища. Внешний домен и публичный сертификат для этого не требуются.
+Tests require OpenSSL with `-addext` and an available loopback port. A temporary certificate exercises HTTPS verification without public DNS. The suite covers pairing, revocation, retries, reset timing, separate subscriptions, two-phase rebalancing and database restart.

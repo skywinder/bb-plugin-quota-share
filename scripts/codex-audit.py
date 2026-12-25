@@ -162,12 +162,12 @@ def audit(home, now):
                     local_other_tokens=local - matched if matched_steps == count else None,
                     auto_review_tokens=reviews, before_install_tokens=before,
                     before_install_steps=before_steps, excluded_or_partial=dict(issues),
-                    note="Только доступные шаги этого профиля. BB и автопроверки входят в локальный журнал при совпадении. Не складывать. До установки указан весь профиль за текущую неделю.")
+                    note="Only available steps for this profile. Local totals include matched BB steps and auto-reviews. Do not add them again. Pre-install counts cover this profile in the current week.")
 
 
 if __name__ == "__main__":
     try:
         print(json.dumps(audit(Path.home(), time.time_ns() // 1_000_000), indent=2, ensure_ascii=False))
     except Exception:
-        print("Невозможно однозначно сопоставить локальный профиль, события BB и неделю Codex.", file=sys.stderr)
+        print("Cannot match a unique profile, BB activity and Codex week.", file=sys.stderr)
         sys.exit(2)

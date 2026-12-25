@@ -189,7 +189,7 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   assert.equal((await friend.dispatch("codex")).action, "proceed");
   hub.revoke("alex", "desktop");
   const offline = await a.action("refresh");
-  assert.match(offline.hub.error, /отклонён/);
+  assert.match(offline.hub.error, /rejected/);
   assert.equal((await a.dispatch("codex")).action, "wait");
   await a.action("disconnect");
   assert.equal((await a.action("refresh")).hub, null);

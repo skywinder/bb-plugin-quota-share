@@ -1,129 +1,108 @@
-# Quota Share для BB
+# Quota Share for BB
 
-Quota Share показывает расход по подпискам, сессиям и моделям. В боковой панели BB видны ваш лимит, общий расход и время сброса. При достижении порога можно получить предупреждение, приостановить отправку с разовым продолжением или отклонить её.
+Track token usage by subscription, session and model in BB. See your share, the provider total and the next reset in the sidebar. Choose whether BB should warn, pause or reject a message when you reach a limit.
 
-В разделе **Расход** строка «Я · Другие» показывает примерное распределение расхода в процентах от полного лимита. После первого обмена данными участника за тот же период его расход появится отдельно. «Другие» означает остаток без привязки. Он может включать пропуски, другие устройства, округление и ошибки оценки. Если данных недостаточно, вместо распределения видны доступные счётчики и прочерки. Не передавайте свой логин или ключи. Подключение к Hub синхронизирует только статистику.
+Quota Share starts locally. On a Mac you can include Codex Desktop. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-## Быстрый запуск
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.2) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.2/Quota-Share-demo.html)
 
-Запустите BB 0.52 или новее. На компьютере с сервером BB нужны CLI `bb` и Git. Выполните команду и подтвердите установку из указанного репозитория.
+![Quota Share in BB with sample usage data](docs/preview.png)
+
+## Install
+
+Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
 bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
+bb quota-share-peers status --json
 ```
 
-Проверить установку можно командой `bb quota-share-peers status --json`. Для обновления в пределах 0.6.x используйте `bb plugin update quota-share-peers`. Если у вас уже есть сборка Quota Share с другим идентификатором, сначала проверьте `bb plugin list`. Две копии могут одновременно реагировать на отправку. Обновляйте локальную сборку на месте, чтобы сохранить её журнал. Команда удаления плагина стирает настройки и журнал.
+**Already installed?** Run `bb plugin update quota-share-peers` to update a 0.6.x Git install. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Без Git** скачайте [Quota-Share-0.6.1.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.1/Quota-Share-0.6.1.zip) и распакуйте в постоянный каталог. Откройте терминал в папке `bb-plugin-quota-share-peers`, где находится `package.json`. На Mac выполните `bb plugin install "$PWD"`. Если `bb` отсутствует в PATH, используйте `"$HOME/.bb/bin/bb"` вместо `bb`.
+**Without Git**, extract [Quota-Share-0.6.2.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.2/Quota-Share-0.6.2.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
-[Все файлы релиза](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.1) · [Настройка в BB](PLUGIN_OVERVIEW.md) · [Подробное руководство](docs/GUIDE.md) · [Бюджеты и замеры](docs/MEASUREMENT.md) · [Демо на вымышленных данных](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.1/Quota-Share-demo.html)
+## Read your usage
 
-![Демо Quota Share с вымышленными данными](docs/preview.png)
+- **Total** in the sidebar shows the provider's reported consumption. **Mine** shows how much of your allocation you have used. Expand the list or open one limit for details. Select ⓘ for additional context.
+- **Usage** groups the current window into **Me** and **Others**. **Friend** appears separately after another member syncs that window. Others is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown. An ≈ marks an estimate.
+- **Usage → Details** shows sources, sessions and model counts. The **Quota Share** thread tab lists up to 200 recent turns, with older unlinked usage separate.
+- **History** covers 7 or 30 calendar days from the BB ledger. Filter by model or thread title and select a day for details. A separate history preview can show up to eight days of earlier BB activity.
+- **Quotas & Hub** controls shares, budgets, warning thresholds, auto-stop and sync. Automatic estimates require consistent readings before they can pause work by default.
 
-## Как протестировать вдвоём
+Read local totals without syncing or printing thread titles.
 
-1. Каждый устанавливает Quota Share в своём BB. В **Quota Share · Квоты → Квоты и Hub** выберите подписку, задайте долю 50% и долю компьютера 100%, если у каждого по одному компьютеру. Выберите **Только предупредить в панели** и сохраните настройки.
-2. Для воспроизводимого теста выберите одинаковый период и одинаковый общий бюджет, например 1 000 000 токенов. Тогда порог каждого равен 500 000 токенов. Это заданный вами бюджет. Реальный лимит провайдера может отличаться.
-3. После ближайшего обычного ответа откройте **Расход → Подробнее**. Проверьте модель, сессию и токены. Нажмите **Обновить** дважды. Без новых событий цифры не должны расти. Автостоп действует в BB. Плагин не ограничивает списания у провайдера.
-4. Для общего экрана разверните [HTTPS Hub](hub/README.md). На каждом компьютере откройте **Квоты и Hub → Синхронизация с Hub**, введите адрес и своё одноразовое приглашение. Нажмите **Подключить Hub**. Общая сеть Tailscale не нужна.
-5. После подключения выберите подписку и укажите **Код общей подписки на Hub**. Согласуйте одинаковый код для одной подписки, отдельные коды для разных подписок. Нажмите **Сохранить**. Через 30 секунд проверьте **Расход → Подробнее → Участники**. Код пула, название периода, время сброса, бюджет и единицы учёта у обоих участников должны совпадать.
+```sh
+bb quota-share-peers status --json
+bb quota-share-peers history --days 30 --json
+```
 
-**С версии 0.6.1 можно делиться суммой BB и Codex Desktop.** Перед настройкой пула обновите плагин. Если Desktop включён, после ввода кода подтвердите передачу суммарного расхода. Участники увидят уже накопленные за текущий период токены по моделям и доступные проценты. Разбивка по приложениям, названия тредов, тексты и ключи останутся локальными. Плагин не передаёт доступ к аккаунтам. Используйте разрешённые вашим тарифом учётные записи.
+## Try it with two people
 
-## Расход на Mac
+1. In **Quotas & Hub**, choose a subscription on each computer. With one computer per person, try 50% per member and 100% of each share per device. Choose **Warn only** and save.
+2. For a reproducible test, use the same window and a shared budget of 1,000,000 tokens. Each member gets 500,000. The provider may bill usage differently.
+3. After an ordinary BB reply, open **Usage → Details**. Check the model, session and tokens. Refresh twice. Without new events, the total should stay the same.
+4. For a shared view, [set up a Hub](hub/README.md). On each computer, go to **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that device's one-time invitation. Select **Connect Hub**.
+5. For the same subscription, enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Members** after the next sync, usually within 30 seconds.
 
-На компьютере с локальным сервером BB откройте **Квоты и Hub → codex → Учитывать Codex Desktop на этом Mac** и сохраните. Настройте источники до сохранения кода пула. Если подписка уже в пуле, сначала очистите код и сохраните настройки. После выбора источников введите код снова и подтвердите передачу. В разделе **Расход** появятся таблица по приложениям, сумма и фильтр сессий и моделей. По умолчанию плагин читает только данные BB. Для первой привязки нужен хотя бы один совпавший шаг BB в текущем периоде. При отсутствии привязки плагин продолжает учитывать BB и показывает причину неполного итога.
+Set the same shares locally so they apply offline before the first sync in a new window. Hub fixes the plan for each window when it receives its first report. An operator can explicitly [rebalance the remaining allowance](hub/README.md#rebalance-the-remaining-quota) between a member's devices.
 
-- [desktop.ts](desktop.ts) раз в минуту и при обновлении читает локальный индекс `~/.codex/state_5.sqlite` в режиме только чтения. Путь задан в коде. Нужна поддержка `node:sqlite` в BB. Отпечаток сессии провайдера, время и категории токенов связывают одну подписку BB и один профиль Codex. Тариф и время сброса проверяются на каждом шаге. Поддерживаются периоды 5 часов, сутки и неделя. Граница сброса берётся из BB. Снимок Desktop ограничен временем последней проверки провайдера. Сессии других клиентов и шаги без подтверждения не добавляются.
-- [rollout.ts](rollout.ts) читает записи счётчиков и служебные поля хода в локальных и архивных JSONL. Модель берётся из контекста хода. В кэше плагина остаются числа, модель и отпечатки. Тексты, пути и имена тредов Desktop не сохраняются. Повторные показания счётчика пропускаются, при скачке берётся только подтверждённый последний шаг. Копии шагов в ответвлениях сверяются по отпечатку хода, накопительному значению и категориям токенов.
-- Источник определяется для каждого хода. В частности, продолжение сессии BB из редактора Desktop относится к Desktop. События BB после установки имеют приоритет, даже если пришли с задержкой. До установки в текущем периоде восстанавливаются подтверждённые нативные шаги обоих приложений. Календарный журнал BB и карточки тредов остаются отдельными. Их нельзя прибавлять к итогу Mac.
-- Автостоп проверяет сумму на Mac для новых отправок **в BB**. Плагин не управляет отправками Desktop. Автопроверки входят в токены Desktop. Для включения `codex-auto-review` в процент автооценки нужен явный вес этой модели. При неполных данных новый замер не засчитывается. Объём тарифа в условных единицах остаётся предположением. Для паузы по такой оценке выберите соответствующий режим автостопа или установите собственный токенный бюджет.
-- При ошибке чтения сохраняются подтверждённые данные того же периода с предупреждением. Режим Mac и ручной замер BB разделены. Очистка кода пула с сохранением или отключение от Hub сохраняют локальный учёт Desktop. Прежние итоги останутся на сервере. Отключение самой опции учёта Desktop удалит локальный снимок Mac и вернёт расчёт по журналу BB. В `bb quota-share-peers status --json` доступны `tokens`, `mac.bbTokens`, `mac.desktopTokens`, `mac.checkedAt`, раздельные оценки и сведения о пропусках. Команда `history` показывает только BB.
+**Privacy.** Use accounts and seats allowed by your provider. Hub syncs usage statistics only. It receives aliases, windows, model names, cumulative token counts and available percentages, including earlier usage in the current window. Messages, thread titles, project paths and provider credentials stay local. Keep device keys and invitations private.
 
-## Новое в 0.4.0
+## Include Codex Desktop
 
-- В разделе **Расход → Как рассчитано** видны взвешенный объём, доля кеша, вклад моделей и основание оценки. Веса GPT-6.1 Terra, GPT-6.2 Sol и GPT-6.3 Astra различаются. В разделе **Квоты и Hub** можно задать свои ставки и выбрать бюджет в токенах или взвешенных единицах. Токенные бюджеты сохранены.
-- Для каждой подписки доступны пауза с разовым продолжением, отказ в отправке без очереди и предупреждение в панели. При одновременном превышении приоритет у отказа, затем у паузы. Точный `/compact` без вложений можно пропустить. Внешних уведомлений нет.
-- В карточке треда можно раскрыть последние 200 ходов. Повторные обновления счётчика и смена модели в одном ходе не увеличивают число ходов. Старые записи без надёжной связи видны отдельно.
-- Сборщик различает завершение предыдущего хода и принятие следующего запроса. Для локальных сессий Codex без истории синхронизации плагин пытается восстановить пропущенную модель за восемь дней. Проверяет запрос, подтверждение BB, ход, сессию, последовательность, время и все категории. Неоднозначные шаги остаются без модели. Токены не добавляются повторно.
-- Просмотр до установки учитывает выбранное окно и модель. Подтверждения прежнего аккаунта в этих событиях нет. Они не участвуют в лимитах, автостопе или синхронизации.
-- При наличии достаточной истории отдельный прогноз показывает время до личного порога в BB. Используется средний темп с начала наблюдения в окне, включая простои. Нужны три события, 15 минут, свежие данные и бюджет, ручная калибровка или надёжные наблюдения. Прогноз не блокирует отправку.
+In **Quotas & Hub**, select Codex and enable **Include Codex Desktop on this Mac** before joining a pool. The BB server must run on that Mac. Initial pairing requires a verified BB step in the current window. Until then, BB tracking continues. To sync the combined totals, explicitly allow sharing for that subscription. The per-app breakdown stays local.
 
-### Локальная сверка Codex
+- [Desktop scanning](desktop.ts) reads `~/.codex/state_5.sqlite` in read-only mode on refresh and once a minute. BB must support `node:sqlite`. A matching session fingerprint, timestamp and token categories identify the profile. Each step must match the plan and a five-hour, daily or weekly reset. The latest provider poll bounds the snapshot.
+- [Rollout parsing](rollout.ts) uses token records and turn metadata from live and archived JSONL files. It caches numbers, models and fingerprints. It skips repeated counters, counts only the verified last step after a gap and compares forked turns to avoid duplicates.
+- Attribution follows each turn. Resuming a BB session in Codex Desktop counts toward Desktop. Recorded BB steps take priority even if delayed. Verified native steps from before installation can count in the current window. Never add BB history or thread totals to the combined figure.
+- A failed read preserves confirmed usage for that window and shows a warning. Leaving a pool preserves local Desktop tracking. Turning off Desktop tracking removes the local snapshot. See the [Mac guide](docs/GUIDE.md#include-codex-desktop-on-a-mac) for changing sources.
 
-На Mac из папки проекта выполните `python3 scripts/codex-audit.py`. Плагин эту команду автоматически не запускает. Утилита локально читает журнал Quota Share, SQLite и записи счётчиков Codex для текущей недели. Для привязки требуются совпадение сессии BB, один подтверждённый профиль, тариф и время сброса. Версии хранилища, отличные от `state_5.sqlite`, могут быть несовместимы.
+Auto-stop uses the combined total for new **BB** messages. It cannot stop Codex Desktop. Automatic reviews count toward Desktop tokens but need an explicit `codex-auto-review` weight to affect estimates. The status command includes `tokens`, `mac.bbTokens`, `mac.desktopTokens`, `mac.checkedAt`, available estimates and gaps. The history command covers BB only. For an independent comparison, run the [local Codex audit](docs/MEASUREMENT.md#check-codex-counts-independently).
 
-В `local_tokens_including_bb` уже входят подтверждённые `bb_matched_tokens` и работа автоматических проверок. Интервал начинается с установки или начала недели, смотря что было позже. Показатель `local_other_tokens` появляется только при полном совпадении шагов BB. Это другие доступные шаги профиля, включая фоновые процессы. `before_install_tokens` относится к профилю целиком за часть текущей недели до установки. Пропуски перечислены в `excluded_or_partial`. Отчёт не определяет личное списание, ничего не отправляет и не меняет квоты. Проверки — `python3 scripts/test_codex_audit.py`.
+## What counts
 
-## Основные возможности
-
-- **Расход** показывает общий лимит, вклад этого BB, долю своей квоты и оценку для отдельных сессий и моделей. Оценка относится к полному лимиту окна. В раскрытом треде отображается сумма по каждой его активной квоте. Прогноз исчерпания относится ко всей подписке, предполагает прежний средний темп и никогда не блокирует запросы.
-- **История** собирает 7 или 30 календарных дней из журнала выбранной подписки. Здесь есть график по дням, фильтр по модели или названию треда, доля кеша и самые затратные сессии. Доступные шаги до установки можно проверить отдельно. Идентификатор аккаунта в прошлых событиях не подтверждён, поэтому они не участвуют в текущих квотах.
-- **Квоты и Hub** позволяет выбирать порог предупреждения, паузу по автооценке, допуск для завершения активного хода и поведение /compact. Первичный прогноз по весам модели не останавливает работу при стандартных настройках.
-- В терминале `bb quota-share-peers status` и `bb quota-share-peers history --days 30` показывают локальные итоги. Обе команды поддерживают `--json`. Они не выполняют синхронизацию и не выводят названия тредов.
-
-### Откуда берётся автооценка
-
-В [таблице весов](weights.ts) для перечисленных моделей GPT использованы соотношения [ставок OpenAI за дополнительные кредиты на скорости Standard](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) на 25.12.2026. Ставки разделены на 20, чтобы сохранить масштаб в 2,5 единицы за миллион входных токенов Sol. Для остальных поддерживаемых семейств используются приблизительные коэффициенты. Рассуждения входят в выход. Чтение кеша отделено от обычного входа.
-
-[Автооценка](estimate.ts) делит суммарный вес выбранных источников на предполагаемую ёмкость периода. Например, ориентир для недельного Codex Pro — 400 условных единиц. Это предположение плагина. Провайдер не подтверждает такой эквивалент, а скорость, другие приложения и параллельная работа могут менять расход. Оценка ограничена общим процентом подписки. При неизвестной модели, отсутствии даты сброса, устаревшем показании или пробелах в учёте оценка может быть недоступна. Заданный бюджет и ручная калибровка имеют приоритет.
-
-С версии 0.6.1 автооценка в общем пуле доступна участнику с одним устройством, которому выделено 100% его личной доли. У каждого из двух участников может быть по 50% подписки и по 100% своей доли на компьютер. Знак **≈** указывает на приблизительный расход. В пуле плагин не обучается на изменениях общего процента. При нескольких устройствах одного участника используйте согласованный бюджет.
-
-В локальном режиме фоновый замер сохраняет начальный вес при неизменном проценте. Засчитываются интервалы одной модели от 15 секунд до 45 минут при разрывах опроса до 5 минут и росте от 0,5 до 10 п. п. В памяти сохраняются до 20 замеров за 28 дней. При наличии двух исходных точек отбрасываются отклонения от медианы более чем втрое. После трёх согласованных замеров в сумме от 3 п. п. с разбросом до двух раз используется медиана. Одиночный замер длительностью от 15 минут с ростом от 3 п. п. даёт только предварительную оценку. Для стандартного автостопа нужны наблюдения по каждой используемой модели. При противоречивых данных доверие снижается минимум на 15 минут. Влияние других приложений полностью исключить нельзя.
-
-## Что именно считается
-
-| Показатель | Источник и границы |
+| Metric | Scope |
 | --- | --- |
-| Токены треда | События BB с момента установки. Счётчик треда охватывает все записанные периоды. |
-| Сессии и модели | Уникальные события по треду, сессии провайдера и модели. При отсутствии идентификатора сессии используется тред. |
-| Подписка | Провайдер, хост BB и локальный отпечаток аккаунта при наличии. Неоднозначные расходы видны отдельно. |
-| Период | Одновременно могут действовать 5 часов и неделя. Одна запись входит в оба применимых окна. Складывать их итоги нельзя. |
-| Общая загрузка подписки | Последний процент и время сброса из BB, когда доступны. Остаток сверх подтверждённых локальных показаний нельзя приписать конкретному человеку. |
-| Личная доля | Отдельный бюджет токенов или оценка для комбинации подписки, модели и периода. Для оценки можно задать отдельные веса входа, выхода, чтения и записи кеша. Единицы бюджета выбираются для всей подписки. |
-| Доля токенов группы | Токены участника, поделённые на все переданные токены за этот период. Видна с Hub после первой синхронизации. |
-| Остаток компьютера | Порог устройства за вычетом его расхода. После общей сверки порог включает уже использованную часть и закреплённую долю остатка. |
+| Subscription | Provider, BB host and a local account fingerprint when available. Ambiguous activity appears separately. |
+| Window | Each event counts once in each applicable window. A five-hour limit and weekly limit can overlap. Do not add them together. |
+| Thread | Recorded BB events since installation across all periods. |
+| Sessions and models | Unique events grouped by thread, provider session and model. The thread serves as a fallback when the session ID is missing. |
+| Personal use | A fixed token or weighted budget, manual BB calibration or an automatic estimate. |
+| Group token share | Member tokens divided by all tokens reported to Hub for the window. |
+| Device remaining | The device ceiling minus its recorded use. A rebalance adds a share of the remaining quota to the amount already spent. |
 
-Если провайдер не указал дату сброса, окно остаётся локальным. Снижение процента само по себе не сбрасывает период. При известной длительности нижняя граница скользит вместе со временем. Начало такого периода приблизительно, замер для него недоступен. Если известный период истёк во время обрыва связи, новые события записываются отдельно до получения актуальных границ. При первом обнаружении незнакомого типа периода отсчёт идёт с момента наблюдения.
+A falling percentage alone does not reset a window. A missing reset time keeps it local with an approximate start. For known durations, the lower bound moves with time. Unrecognized periods start when observed. If a window expires offline, new events stay separate until BB reports the next boundaries.
 
-### Правила учёта с версии 0.2.0
+The [measurement guide](docs/MEASUREMENT.md) explains [model weights](weights.ts), [automatic estimates](estimate.ts), confidence thresholds, calibration and forecasts. A configured budget is your own target. No forecast or unknown percentage can trigger a new hold. A confirmed overrun on measured models still applies if another model has no rate.
 
-- Семейство берётся из поля модели или названия периода. Окна Gemini и Claude/GPT пересчитываются по сохранённым записям при обновлении. Старые неоднозначные записи задним числом не реконструируются.
-- При смене модели и пропуске снимков счётчика подтверждённый последний шаг относится к новой модели. Остаток с неопределённой моделью остаётся в журнале треда без списания с квоты. На первом снимке без известного начала учитывается только последний шаг. Если новый общий счётчик изменился и равен последнему шагу, это считается перезапуском счётчика.
-- В калибровку не входят интервалы с пропусками. При устаревшем общем проценте или более свежей локальной активности интерфейс скрывает отношение личного расхода к общему. Без индивидуального замера расход провайдера остаётся общим.
-- Выход из ранее активной подписки, включая анонимную, снимает её ограничения. События без подтверждённой привязки хранятся отдельно. Первый запуск провайдера с API без подписки допускает локальный учёт.
-- Плагин сверяет модель с очередью BB, если запрос не задаёт её явно. При неизвестной модели и исчерпанной квоте семейства запрос остаётся в очереди с разовым разрешением. Остановка активного треда требует подтверждения последнего хода. API BB останавливает весь тред и не гарантирует атомарность проверки.
+### Provider coverage
 
-### Покрытие провайдеров
-
-| Источник BB | Что проверено на тестовых событиях | Что требует проверки на реальной подписке |
+| BB source | Covered by tests | Check on your plan |
 | --- | --- | --- |
-| Codex | Накопительные счётчики, кеш, смена аккаунта и модели, несколько периодов, очередь | Частота обновления личного тарифа, момент фактической остановки |
-| Claude Code | Разделение записи и чтения кеша, ограничение по семейству модели, независимый бюджет | Состав полей и границы периодов конкретного плана |
-| Gemini и Google через адаптер BB | Фильтр семейств моделей и работа с окнами ACP, включая отсутствие даты сброса | Передаёт ли установленный адаптер события токенов, показатель лимита и идентификатор аккаунта |
+| Codex | Cumulative counters, cache, account and model changes, multiple windows, queue and Desktop overlap | Provider polling delay and when a stop takes effect |
+| Claude Code | Separate cache reads and writes, model-family limits, independent budgets | Available fields and reset boundaries |
+| Gemini and Google through BB adapters | Family filters and ACP windows with or without reset times | Whether your adapter sends token events, limits and account identity |
 
-Основной источник данных — BB. При включённом учёте Desktop добавляются локальные счётчики Codex. Автоматической конвертации лимита запросов Gemini в токены нет. При отсутствии показаний провайдера можно выбрать собственный бюджет. Если адаптер не присылает события токенов, расход токенов определить невозможно. Быстрая смена аккаунта между двумя наблюдениями BB может остаться незамеченной. Данные, накопленные до установки, доступны для отдельного просмотра в пределах сохранившихся снимков BB.
+BB is the primary data source. A request count cannot determine Gemini token usage. Without token events the plugin cannot count tokens. A quick account change between polls may go unnoticed. Logging out releases restrictions on that subscription. An API connection without a plan can still use a local budget.
 
-### Устройство проекта
+### How it works
 
-- [collector.ts](collector.ts) слушает события, опрашивает `system.usageLimits` по хостам и повторяет сверку раз в минуту. Позиции чтения сохраняются после записи событий. Повтор доставки не прибавляет расход.
-- [ledger.ts](ledger.ts) ведёт локальный журнал SQLite в хранилище BB. Для итогов используются приращения общего счётчика. Вложенные категории кеша и рассуждений не увеличивают итог. Локальная база содержит названия тредов, короткие отпечатки и счётчики. Запросы и ответы не сохраняются в журнале плагина.
-- [guard.ts](guard.ts) проверяет очередь через `message.dispatch` без сетевого вызова. Запрос остановки активного хода и разрешение на один следующий ход учитываются отдельно. Штатный **Send now**, работа вне этого BB и задержки событий допускают перерасход.
-- [sync.ts](sync.ts) отправляет накопленные счётчики по HTTPS. Неотправленные записи переживают перезапуск. У каждой записи есть номер версии. Для одинакового бюджета и периода повторная доставка сохраняет итог. Смена бюджета меняет единицы учёта и разделяет окна группы, согласуйте её к следующему периоду.
-- [server.ts](server.ts) связывает сборщик, очередь, настройки, ключ устройства и интерфейс BB. [app.tsx](app.tsx) добавляет страницу, краткую статистику треда и индикатор в боковой панели.
-- [hub/](hub/) хранит планы и подтверждения устройств. После первых настроек используется фиксированная доля. Для перераспределения **остатка** по 80/20 оператор запускает `rebalance` после общей сверки. Увеличение порогов ждёт подтверждений от всех компьютеров участника.
+- [Collector](collector.ts) listens for events and polls `system.usageLimits` per host every minute. It saves cursors after recording events. A retry does not add tokens. After a counter reset, an unknown starting point or a model switch with missing updates, only confirmed steps count toward the affected quota.
+- [Ledger](ledger.ts) stores deltas, local thread titles, short fingerprints and counters in BB's SQLite storage. It excludes prompt and reply text. Cache and reasoning subcounts do not inflate the total. Model-family filters use the model or window label and keep Gemini separate from Claude/GPT.
+- [Recovery](recovery.ts) checks recent local Codex turns for missing model assignments. It compares BB requests, acknowledgments, session, sequence, time and token categories. A successful match updates attribution without adding tokens. Ambiguous records remain separate.
+- [Guard](guard.ts) checks `message.dispatch` locally without a network call. Rejection takes priority over pause and warning. A one-time approval applies to one queue group. **Send now**, work outside BB and in-flight requests can exceed the limit. BB stops a whole thread, so checking the active turn and stopping it cannot be atomic.
+- [Sync](sync.ts) sends cumulative per-model records over HTTPS. Pending records survive restarts. Changing a shared budget or scale creates a separate window, so coordinate changes at the next reset.
+- [Server](server.ts) connects the collector, guard, settings and device key. [BB integration](app.tsx) provides the dashboard, sidebar and thread views. [Hub](hub/) stores plans and device acknowledgments. See [Hub operations](hub/README.md) for pairing, revocation, migration and backup.
 
-Для одной установки BB используйте одно приглашение и один локальный журнал. Каждый пул соответствует одной выбранной подписке. Первый релиз рассчитан на доверенную группу. Смена машины, отключение ключа и резервное копирование описаны в [инструкции Hub](hub/README.md).
+## Build and verify
 
-## Сборка и проверка
-
-Для разработки используйте Node.js 24 или новее, npm, Python 3, OpenSSL с поддержкой `-addext` и CLI BB. По умолчанию скрипт ищет `$HOME/.bb/bin/bb`, затем `bb` в PATH. Путь можно задать через `BB_CLI`. Установка в рабочий BB и публикация не входят в эти команды.
+Use Node.js 24+, npm, Python 3, OpenSSL with `-addext` and the BB CLI. The build looks for `$HOME/.bb/bin/bb` and then `bb` on the path. Override the location with `BB_CLI`. These steps do not install or publish the plugin.
 
 ```sh
 npm ci
 npm run typecheck
 npm test
+python3 scripts/test_codex_audit.py
 npm run build
 npm run release:local
 npm run verify:local
@@ -132,14 +111,9 @@ npm run release
 (cd release && shasum -a 256 -c SHA256SUMS)
 ```
 
-- `npm test` проверяет расчёты, смены периода, сессии, обработку очереди, интерфейс, синхронизацию и отдельно сам Hub.
-- `npm run verify:local` проверяет собранный плагин в изолированном BB без Hub. Сценарий охватывает два ID сессий, переход Gemini → Claude, порог 50% и повторное чтение.
-- `npm run verify` запускает собранный сервер в трёх отдельных тестовых экземплярах SDK BB. Два участника и две подписки обмениваются данными через настоящий HTTPS на 127.0.0.1 с временным сертификатом. Скрипт проверяет изоляцию квот и отзыв устройства. В тестах нет пользовательских ключей и платных вызовов моделей.
-- `npm run release` создаёт архивы и автономное демо, распаковывает оба комплекта во временную папку, повторяет проверку и записывает контрольные суммы.
+- `npm test` covers accounting, window changes, sessions, dispatch, UI, sync and Hub.
+- `npm run verify:local` checks the built plugin in an isolated BB host with two sessions, a Gemini-to-Claude switch, a 50% threshold and repeated reads.
+- `npm run verify` runs three isolated BB SDK hosts with two participants and two subscriptions. It checks quota isolation and revocation over HTTPS on loopback with a temporary certificate. No user credentials or paid model calls are needed.
+- `npm run release` builds the plugin and Hub archives plus the standalone demo, verifies both extracted packages and writes checksums.
 
-### Проверка после установки
-
-1. Сопоставьте названия провайдеров, периоды и показания **Всего по подписке** со встроенным Provider Usage в BB.
-2. После обычного рабочего ответа проверьте совпадение токенов в разбивках по сессиям и моделям за один период. Дважды нажмите **Обновить**. Без новых событий расход должен сохраниться.
-3. Для проверки паузы на отдельном тестовом треде временно задайте бюджет ниже уже зарегистрированного расхода и убедитесь, что обычная отправка задержана. Удалите ненужное сообщение из очереди перед возвратом настроек. **Продолжить один раз** может инициировать реальный запрос.
-4. После подключения Hub проверьте время синхронизации, одинаковые коды пулов, периоды и бюджеты. Названия тредов видны только в локальном BB. Не отправляйте приглашения и ключи в публичный чат или журнал.
+After installing, compare the provider, period, reset and total with BB's Provider Usage. To test a pause in a separate thread, temporarily set a local test budget below already recorded usage. Remove any unwanted queued message before restoring the original settings. Approving a turn can send a real provider request.

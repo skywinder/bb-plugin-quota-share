@@ -101,12 +101,16 @@ export function windowStart(label: string, end: number, seen: number, previousEn
   // An unlabeled, unfamiliar window cannot safely include earlier activity.
   return seen;
 }
+// This 0.6.x storage and wire key participates in window IDs and calibration.
+// Keep it stable for existing ledgers and peers. Translate at the display boundary.
+const calendarKey = "Месяц UTC";
+export const displayLabel = (label: string) => label === calendarKey ? "UTC month" : label;
 function localMonth(now: number): Period {
   const d = new Date(now),
     y = d.getUTCFullYear(),
     m = d.getUTCMonth();
   return {
-    label: "Месяц UTC",
+    label: calendarKey,
     start: Date.UTC(y, m, 1),
     end: Date.UTC(y, m + 1, 1),
     used: null,
@@ -310,16 +314,16 @@ export class Ledger {
   }
   configure(key: string, policy: Policy) {
     const s = this.find(key);
-    if (!s) throw Error("Подписка не найдена");
+    if (!s) throw Error("Subscription not found");
     if (policy.pool && this.subscriptions().some((x) => x.key !== key && x.policy.pool === policy.pool))
-      throw Error("Этот идентификатор Hub уже привязан к другой подписке.");
+      throw Error("Another subscription uses this pool ID.");
     if (policy.includeDesktop && (s.provider !== "codex" || !s.account))
-      throw Error("Для Codex Desktop нужна подписка Codex с привязкой к аккаунту.");
+      throw Error("Connect a Codex account to include Desktop.");
     if (!!policy.shareDesktop !== !!(policy.includeDesktop && policy.pool))
-      throw Error("Подтвердите передачу суммарных счётчиков Mac для выбранного пула.");
+      throw Error("Confirm sharing combined Mac usage with this pool.");
     const changedSource = !!s.policy.includeDesktop !== !!policy.includeDesktop;
     if (s.policy.pool && changedSource)
-      throw Error("Сначала отключите подписку от пула, затем измените источники.");
+      throw Error("Leave the pool before changing sources.");
     if (s.policy.pool !== policy.pool) {
       // Never learn a rate over an interval that includes another person's usage.
       this.db
@@ -365,9 +369,9 @@ export class Ledger {
     }
     const w = this.windows(now).find((x) => x.id === id);
     if (!w || w.end === null || w.total === null || w.stale || !this.find(w.subscription)?.active)
-      throw Error("Для замера нужны актуальный процент, подписка и дата сброса.");
-    if (w.policy.includeDesktop) throw Error("Ручной замер доступен при отдельном учёте BB.");
-    if (w.budget) throw Error("Чтобы провести замер, очистите бюджет этого периода.");
+      throw Error("Calibration needs a current plan reading and reset time.");
+    if (w.policy.includeDesktop) throw Error("Manual calibration requires BB only.");
+    if (w.budget) throw Error("Clear this period’s budget before calibrating.");
     // The user confirms exclusive use. Also reject intervals where Hub
     // actually observed another participant or device working.
     const sw = w.policy.pool
@@ -384,7 +388,7 @@ export class Ledger {
       ).n;
     if (mode === "start") {
       if (w.sessions.some((row) => row.last > w.asOf!))
-        throw Error("Обновите данные провайдера после последнего ответа.");
+        throw Error("Refresh usage after the last response.");
       const since = (this.db.prepare("SELECT COALESCE(MAX(rowid),0) n FROM aq_events").get() as { n: number })
         .n;
       this.set(key, { at: now, used: w.total, end: w.end, since, otherTokens });
@@ -392,10 +396,10 @@ export class Ledger {
     }
     const sample = this.get<Sample>(key);
     if (!sample || sample.end !== w.end || !w.asOf || w.asOf <= sample.at || w.total - sample.used < 0.1)
-      throw Error("Дождитесь изменения показаний провайдера и повторите замер.");
+      throw Error("Wait for usage to change, then try again.");
     if (otherTokens !== sample.otherTokens || unassignedSince(sample.since) > 0) {
       this.set(key, undefined);
-      throw Error("Замер отменён. За это время появился расход другого устройства или расход без привязки.");
+      throw Error("Calibration canceled. Usage from another device or an unknown source.");
     }
     const events = this.db
       .prepare(
@@ -408,20 +412,20 @@ export class Ledger {
     })[];
     if (events.some((r) => r.gap || r.at < sample.at || r.model === "unknown")) {
       this.set(key, undefined);
-      throw Error("Замер отменён. Есть пропуски или неоднозначные данные сессии.");
+      throw Error("Calibration canceled. Session data has gaps or conflicts.");
     }
     const relevant = events.filter((r) => matches(r.model, w.group) && r.tokens > 0);
     const models = new Set(relevant.map((r) => r.model));
     if (models.size !== 1 || models.has("unknown"))
-      throw Error("Нужна работа ровно с одной известной моделью во время замера.");
+      throw Error("Use one known model during calibration.");
     if (relevant.some((r) => r.at > w.asOf!))
-      throw Error("Обновите данные провайдера после последнего ответа.");
+      throw Error("Refresh usage after the last response.");
     const model = relevant[0].model,
       rate = this.rateKey(this.find(w.subscription)!, w.label, model);
     const old = this.get<Rate>(rate);
     const measured = relevant.reduce((n, r) => n + (units(r, w.policy) ?? NaN), 0);
     if (!Number.isFinite(measured) || measured <= 0)
-      throw Error("Для этой модели нет весов или расхода. Проверьте настройки.");
+      throw Error("Missing model weights or usage.");
     this.set(rate, {
       tokens: measured + (old?.tokens ?? 0),
       pp: (old?.pp ?? 0) + w.total - sample.used,

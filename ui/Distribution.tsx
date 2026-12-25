@@ -1,9 +1,9 @@
+import { Info } from "./Info.js";
 import type { Dashboard, QuotaWindow } from "../types.js";
 import { count, percent, shortCount } from "./format.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
-const unassigned =
-  "Расход без привязки к человеку. Сюда может входить работа вне Hub, в том числе ваша.";
+const unassigned = "Others includes unassigned usage, rounding and any untracked work of your own.";
 
 // A clipped local estimate does not prove everyone else spent zero.
 export function clippedEstimate(w: QuotaWindow) {
@@ -34,8 +34,7 @@ export function distribution({ w, now, hub }: Props) {
     others: null,
     note,
   });
-  if (w.source === "budget" || (w.budget ?? w.policy.budget))
-    return missing("Бюджет не показывает доли расхода подписки.");
+  if (w.source === "budget" || (w.budget ?? w.policy.budget)) return missing("Local budget only");
   if (
     w.stale ||
     !asOf ||
@@ -47,7 +46,7 @@ export function distribution({ w, now, hub }: Props) {
     w.approximateStart ||
     w.sessions.some((s) => s.last > asOf)
   )
-    return missing("Нужны свежие показания за один период.");
+    return missing("Waiting for current readings");
   if (
     total === null ||
     !Number.isFinite(total) ||
@@ -60,7 +59,7 @@ export function distribution({ w, now, hub }: Props) {
     personalUsed < 0 ||
     (w.used !== null && w.used > personalUsed)
   )
-    return missing("Недостаточно данных для распределения.");
+    return missing("Insufficient data");
   if (
     mac &&
     (!mac.checkedAt ||
@@ -68,10 +67,9 @@ export function distribution({ w, now, hub }: Props) {
       now - mac.checkedAt > 180_000 ||
       (mac.status !== "ready" && mac.status !== "partial"))
   )
-    return missing("Ожидается сверка расхода Mac.");
-  if (clippedEstimate(w) || personalUsed > total)
-    return missing("Оценка превышает показание провайдера.");
-  if (w.shared && !hub) return missing("Не удалось сопоставить участников Hub.");
+    return missing("Checking Mac usage");
+  if (clippedEstimate(w) || personalUsed > total) return missing("Estimate exceeds reported usage");
+  if (w.shared && !hub) return missing("Unknown Hub member");
   // lastSeen is the receipt of a cumulative snapshot, not the time of a
   // request. A heartbeat from our own device is not another source of spend.
   if (
@@ -87,12 +85,12 @@ export function distribution({ w, now, hub }: Props) {
           Math.abs(p.lastSeen - asOf) > 120_000,
       ))
   )
-    return missing("Нужны свежие данные участника.", personalUsed);
+    return missing("Waiting for a member update", personalUsed);
   if (peers.some((p) => p.used === null || !Number.isFinite(p.used) || p.used < 0))
-    return missing("Доля участника пока неизвестна.", personalUsed);
+    return missing("Member share unknown", personalUsed);
   const friend = peers.reduce((n, p) => n + p.used!, 0);
   const rest = total - personalUsed - friend;
-  if (rest < -1e-9) return missing("Сумма оценок превышает показание провайдера.");
+  if (rest < -1e-9) return missing("Estimates exceed reported usage");
   return {
     localTokens,
     peers,
@@ -109,11 +107,11 @@ export function Distribution(props: Props) {
   const d = distribution(props);
   const partial = w.mac?.status === "partial";
   const parts = [
-    { name: "Я", value: d.me, color: "var(--brand)", tokens: d.localTokens, hint: "" },
+    { name: "Me", value: d.me, color: "var(--brand)", tokens: d.localTokens, hint: "" },
     ...(d.peers.length
       ? [
           {
-            name: d.peers.length > 1 ? "Друзья" : "Друг",
+            name: d.peers.length > 1 ? "Friends" : "Friend",
             value: d.friend,
             color: "color-mix(in oklch,#7784ef 78%,var(--ink))",
             tokens: d.tokens,
@@ -121,20 +119,20 @@ export function Distribution(props: Props) {
           },
         ]
       : []),
-    { name: "Другие", value: d.others, color: "var(--soft)", tokens: null, hint: unassigned },
+    { name: "Others", value: d.others, color: "var(--soft)", tokens: null, hint: "" },
   ];
   return (
     <section
       className="flow close"
-      aria-label="Распределение расхода подписки"
+      aria-label="Subscription usage by member"
       style={{ padding: "0 4px" }}
     >
       <div className="row" style={{ fontSize: 12, columnGap: 14, rowGap: 3 }}>
-        <span className="note">Подписка {percent(w.total)}</span>
+        <span className="note">Subscription {percent(w.total)}</span>
         {parts.map(({ name, value, color, tokens, hint }) => (
           <span
             key={name}
-            title={[hint, tokens === null ? "" : count(tokens) + " ток."].filter(Boolean).join(" · ")}
+            title={[hint, tokens === null ? "" : count(tokens) + " tokens"].filter(Boolean).join(" · ")}
           >
             <span
               aria-hidden
@@ -149,10 +147,17 @@ export function Distribution(props: Props) {
             />
             {name} <strong>{percent(value, true)}</strong>
             {d.others === null && tokens !== null && (
-              <small>{" · " + shortCount(tokens) + " ток."}</small>
+              <small>{" · " + shortCount(tokens) + " tokens"}</small>
             )}
           </span>
         ))}
+        <Info label="Usage details">
+          Shares are estimates against the full plan limit.
+          {d.peers.length > 0 && " Friend usage comes from the Hub."} {unassigned}
+          {partial && " Missing Mac activity may count toward Others."}
+          {d.others === null &&
+            " A dash means the readings can’t be compared. Token counts alone don’t determine percentages."}
+        </Info>
       </div>
       {d.others !== null && (
         <div className="track" aria-hidden style={{ height: 5 }}>
@@ -165,11 +170,7 @@ export function Distribution(props: Props) {
       )}
       {(d.note || partial) && (
         <small className="warn">
-          {partial &&
-            (d.others === null
-              ? "Неполный учёт Mac. "
-              : "Неполный учёт Mac. Пропуски могут входить в «Другие». ")}
-          {d.note}
+          {[partial && "Partial Mac data", d.note].filter(Boolean).join(" · ")}
         </small>
       )}
     </section>

@@ -2,6 +2,7 @@ import { modelWeights } from "../weights.js";
 import { useState } from "react";
 import type { Dashboard, Policy, QuotaWindow } from "../types.js";
 import type { Act } from "./Usage.js";
+import { Info } from "./Info.js";
 import { dateTime, percent } from "./format.js";
 
 type Controls = { act: Act; busy: boolean };
@@ -14,8 +15,14 @@ export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
   return (
     <div className="flow box">
       <div className="line">
-        <h2>Синхронизация с Hub</h2>
-        <span className="note">{hub ? "Каждые 30 с" : "Необязательно"}</span>
+        <div className="row">
+          <h2>Hub sync</h2>
+          <Info label="About Hub sync">
+            Connect a device once, then choose a pool for each subscription. The Hub receives per-model
+            totals and reset times. Messages, thread titles and provider keys stay on this device.
+          </Info>
+        </div>
+        <span className="note">{hub ? "Every 30 seconds" : "Optional"}</span>
       </div>
       {hub ? (
         <>
@@ -26,14 +33,14 @@ export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
               </strong>
               <span>{hub.url}</span>
             </div>
-            <div className="note">Последняя синхронизация · {dateTime(hub.lastSync)}</div>
+            <div className="note">Last sync · {dateTime(hub.lastSync)}</div>
             {hub.error && <span className="warn">{hub.error}</span>}
           </div>
           {confirm ? (
             <div className="row">
-              <span>Отключить устройство от Hub? Уже переданные итоги останутся на сервере.</span>
+              <span>Disconnect this device? The Hub keeps previously shared totals.</span>
               <button disabled={busy} type="button" onClick={() => setConfirm(false)}>
-                Отмена
+                Cancel
               </button>
               <button
                 disabled={busy}
@@ -44,71 +51,71 @@ export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
                   void act({ type: "disconnect" });
                 }}
               >
-                Да, отключить
+                Disconnect
               </button>
             </div>
           ) : (
             <div>
               <button type="button" disabled={busy} onClick={() => setConfirm(true)}>
-                Отключить устройство
+                Disconnect device
               </button>
             </div>
           )}
         </>
       ) : (
-        <form
-          className="flow"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (busy || !invite.trim()) return;
-            setInvite("");
-            void act({ type: "join", url: url.trim(), invite: invite.trim() });
-          }}
-        >
-          <div className="columns">
-            <label>
-              Адрес Hub
-              <input
-                type="url"
-                autoComplete="off"
-                required
-                pattern="https://.+"
-                placeholder="https://quota.example.org"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-              />
-            </label>
-            <label>
-              Одноразовое приглашение
-              <input
-                type="password"
-                autoComplete="off"
-                required
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
-              />
-            </label>
-          </div>
-          <div>
-            <button type="submit" className="primary" disabled={busy || !invite.trim()}>
-              Подключить Hub
-            </button>
-          </div>
-        </form>
+        <details>
+          <summary style={{ cursor: "pointer" }}>Connect a device</summary>
+          <form
+            className="flow"
+            style={{ marginTop: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (busy || !invite.trim()) return;
+              setInvite("");
+              void act({ type: "join", url: url.trim(), invite: invite.trim() });
+            }}
+          >
+            <div className="columns">
+              <label>
+                Hub URL
+                <input
+                  type="url"
+                  autoComplete="off"
+                  required
+                  pattern="https://.+"
+                  placeholder="https://quota.example.org"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </label>
+              <label>
+                One-time invite
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required
+                  value={invite}
+                  onChange={(e) => setInvite(e.target.value)}
+                />
+              </label>
+            </div>
+            <div>
+              <button type="submit" className="primary" disabled={busy || !invite.trim()}>
+                Connect Hub
+              </button>
+            </div>
+          </form>
+        </details>
       )}
-      <small>
-        Совместный учёт включается отдельно для каждой подписки. Hub получает модели, счётчики и период.
-        Названия тредов, сообщения и ключи провайдеров остаются здесь.
-      </small>
     </div>
   );
 }
 
 const weightLabels = [
-  ["input", "Вход без кеша"],
-  ["output", "Выход"],
-  ["cacheRead", "Чтение кеша"],
-  ["cacheWrite", "Запись в кеш"],
+  ["input", "Uncached input"],
+  ["output", "Output"],
+  ["cacheRead", "Cache read"],
+  ["cacheWrite", "Cache write"],
 ] as const;
 
 // Preserve overrides for periods temporarily absent from a provider response.
@@ -184,6 +191,9 @@ export function PolicyForm({
   const sharing = !!pool.trim();
   const desktop = codex ? desktopPolicy(w.policy, mac, pool, approvedPool) : {};
   const consent = mac && sharing && pool.trim() === approvedPool;
+  const alreadyShared = consent && w.policy.shareDesktop && pool.trim() === w.policy.pool;
+  const disclosure =
+    "Members see token totals by model and available quota percentages, including tokens already used this period. Messages, thread titles and app breakdowns stay on this Mac.";
   const [enabled, setEnabled] = useState(w.policy.enabled);
   const [automatic, setAutomatic] = useState(w.policy.automatic ?? true);
   const [autoPause, setAutoPause] = useState(w.policy.autoPause ?? "observed");
@@ -255,46 +265,21 @@ export function PolicyForm({
       }}
     >
       <div className="line">
-        <h2>Все периоды · {w.provider}</h2>
+        <div className="row">
+          <h2>{w.provider} · All periods</h2>
+          <Info label="How quotas work">
+            Set your share of the full subscription, then allocate part of it to this device. A Hub plan
+            overrides these local shares while connected.
+          </Info>
+        </div>
         <label className="row">
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          Автостоп
+          Auto-stop
         </label>
       </div>
-      {codex && (
-        <div className="flow close">
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={includeDesktop}
-              disabled={!!w.policy.pool}
-              onChange={(e) => {
-                setDesktop(e.target.checked);
-                approvePool("");
-              }}
-            />
-            Учитывать Codex Desktop на этом Mac
-          </label>
-          {mac && (
-            <small>
-              Раз в минуту плагин сверяет Codex Desktop и BB. Автостоп учитывает сумму на Mac и действует
-              только в BB. Ручной замер отключён.
-            </small>
-          )}
-          {w.policy.pool && (
-            <small>
-              Чтобы изменить источники, сначала очистите код пула и сохраните настройки. Уже переданные
-              итоги останутся на Hub.
-            </small>
-          )}
-          {w.policy.includeDesktop && !mac && (
-            <small className="warn">После сохранения локальный снимок Desktop будет удалён.</small>
-          )}
-        </div>
-      )}
       <div className="columns">
         <label>
-          Моя локальная квота, % лимита
+          My share (%)
           <input
             type="number"
             step="0.01"
@@ -306,7 +291,7 @@ export function PolicyForm({
           />
         </label>
         <label>
-          Этот компьютер, % локальной квоты
+          Device share (%)
           <input
             type="number"
             step="0.01"
@@ -317,46 +302,80 @@ export function PolicyForm({
             onChange={(e) => setDevice(e.target.value)}
           />
         </label>
-        <label>
-          {weighted ? "Бюджет по умолчанию, взв. ед." : "Бюджет токенов по умолчанию"}
-          <input
-            type="number"
-            min="1"
-            max="1000000000000"
-            step="1"
-            placeholder="Без заданного бюджета"
-            value={budget}
-            onChange={(e) => setBudget(e.target.value)}
-          />
-        </label>
       </div>
-      <small>
-        При локальном учёте этому устройству доступно {percent((+personal * +device) / 100)} общего
-        лимита. Заданный бюджет имеет приоритет над личным замером и автооценкой.
-      </small>
+      <div className="line">
+        <small>Local cap · {percent((+personal * +device) / 100)}</small>
+        {codex && (
+          <div className="row">
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={includeDesktop}
+                disabled={!!w.policy.pool}
+                onChange={(e) => {
+                  setDesktop(e.target.checked);
+                  approvePool("");
+                }}
+              />
+              Include Codex Desktop on this Mac
+            </label>
+            <Info label="Codex Desktop details">
+              Quota Share checks BB and Codex Desktop usage every minute. The combined total counts
+              toward your quota. Auto-stop only affects BB. Manual calibration is unavailable in this
+              mode.
+              {w.policy.pool &&
+                " To change sources, clear the pool ID first and save. The Hub keeps past totals."}
+            </Info>
+          </div>
+        )}
+      </div>
+      {codex && w.policy.includeDesktop && !mac && (
+        <small className="warn">Saving will delete the local Desktop snapshot.</small>
+      )}
       <div className="flow close divide">
         <div className="line">
-          <h2>Оценка расхода и предупреждения</h2>
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={automatic}
-              onChange={(e) => setAutomatic(e.target.checked)}
-            />
-            Автооценка
-          </label>
+          <div className="row">
+            <h2>Limits &amp; alerts</h2>
+            <Info label="Limit actions">
+              {action === "reject"
+                ? "BB won’t queue rejected messages. You’ll need to resend them."
+                : action === "notify"
+                  ? "Alerts appear in this panel. BB keeps running."
+                  : "BB pauses new messages at the limit. You can allow one message through."}
+              {action !== "notify" &&
+                automatic &&
+                autoPause === "always" &&
+                " A rough estimate can trigger auto-stop early."}
+            </Info>
+          </div>
+          <div className="row">
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={automatic}
+                onChange={(e) => setAutomatic(e.target.checked)}
+              />
+              Automatic estimates
+            </label>
+            <Info label="About automatic estimates">
+              Estimates only affect auto-stop for new BB messages.
+              {sharing
+                ? " In a pool, estimates require your entire share to be assigned to this device. Group usage doesn’t affect the estimate."
+                : " By default, auto-stop needs at least three consistent readings covering a rise of three percentage points or more."}
+            </Info>
+          </div>
         </div>
         <div className="columns">
           <label>
-            При достижении квоты
+            At the limit
             <select value={action} onChange={(e) => setAction(e.target.value as typeof action)}>
-              <option value="wait">Пауза с продолжением</option>
-              <option value="reject">Отклонить отправку</option>
-              <option value="notify">Только предупредить в панели</option>
+              <option value="wait">Pause and allow one retry</option>
+              <option value="reject">Reject new messages</option>
+              <option value="notify">Warn only</option>
             </select>
           </label>
           <label>
-            Предупредить в BB, % своей квоты
+            Warn at (% of my quota)
             <input
               type="number"
               min="1"
@@ -368,143 +387,160 @@ export function PolicyForm({
             />
           </label>
           <label>
-            Когда применять автостоп
+            Stop on estimates
             <select
               disabled={!enabled || !automatic || action === "notify"}
               value={autoPause}
               onChange={(e) => setAutoPause(e.target.value as typeof autoPause)}
             >
-              <option value="observed">После согласованных замеров</option>
-              <option value="never">Только предупреждать</option>
-              <option value="always">Даже при низкой точности</option>
+              <option value="observed">After consistent readings</option>
+              <option value="never">Never</option>
+              <option value="always">Even with low confidence</option>
             </select>
           </label>
         </div>
-        {action === "reject" && enabled && (
-          <small className="warn">
-            BB отклонит сообщение без очереди. После сброса нужно отправить его снова.
-          </small>
-        )}
-        {action === "notify" && (
-          <small>Предупреждение видно в панели. Новые и активные запросы продолжаются.</small>
-        )}
-        {sharing ? (
-          <small>
-            В пуле автооценка (≈) доступна для участника с одним устройством. Общий расход не уточняет
-            личную оценку. Автостоп по оценке касается только новых отправок в BB.
-          </small>
-        ) : (
-          <small>
-            Для паузы по наблюдениям нужны минимум три согласованных замера с суммарным ростом от 3 п. п.
-            Автооценка применяется только к новым отправкам. Запущенный запрос продолжит работу.
-          </small>
-        )}
-        {enabled && action === "wait" && automatic && autoPause === "always" && (
-          <small className="warn">
-            Приблизительная оценка может вызвать лишнюю паузу. Можно продолжить один раз.
-          </small>
-        )}
-        <label className="row">
-          <input
-            type="checkbox"
-            checked={stopActive}
-            disabled={!enabled || action === "notify"}
-            onChange={(e) => setStopActive(e.target.checked)}
-          />
-          {mac
-            ? "Останавливать активный ход BB по бюджету"
-            : "Останавливать активный ход по бюджету или ручной калибровке"}
-        </label>
-        {enabled && action !== "notify" && stopActive && (
-          <label>
-            Допуск для активного хода, п. п. от общего лимита
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              required
-              value={stopGrace}
-              onChange={(e) => setStopGrace(e.target.value)}
-            />
-          </label>
-        )}
-        <label className="row">
-          <input
-            type="checkbox"
-            disabled={!enabled}
-            checked={allowCompact}
-            onChange={(e) => setAllowCompact(e.target.checked)}
-          />
-          Разрешать /compact во время паузы
-        </label>
-      </div>
-      <div className="columns">
-        <label>
-          Единицы бюджета и ручного замера
-          <select
-            value={unit}
-            disabled={hasSavedBudget}
-            onChange={(e) => setUnit(e.target.value as typeof unit)}
-          >
-            <option value="tokens">Токены</option>
-            <option value="weighted">Взвешенные единицы</option>
-          </select>
-        </label>
-        <small>
-          {hasSavedBudget
-            ? "Для смены единиц сначала очистите и сохраните бюджеты."
-            : weighted
-              ? "Вес учитывает модель, вход, выход и кеш. Задайте бюджет в тех же единицах, что в разделе «Расход»."
-              : "В бюджете каждый токен имеет одинаковый вес."}
-        </small>
-      </div>
-      {hasSavedBudget && (
-        <button
-          type="button"
-          onClick={() => {
-            setBudget("");
-            setEdits(
-              Object.fromEntries(Object.keys({ ...w.policy.budgets, ...edits }).map((key) => [key, ""])),
-            );
-          }}
-        >
-          Очистить все бюджеты перед сохранением
-        </button>
-      )}
-      {periods.size > 0 && (
         <details>
-          <summary style={{ cursor: "pointer" }}>
-            Бюджеты по периодам
-            {Object.keys(budgets).length > 0 && " · " + Object.keys(budgets).length}
-          </summary>
+          <summary style={{ cursor: "pointer" }}>Active turns &amp; /compact</summary>
           <div className="flow close" style={{ marginTop: 8 }}>
-            <div className="columns">
-              {[...periods].map(([key, label]) => (
-                <label key={key}>
-                  {label} · {weighted ? "взв. ед." : "токены"}
-                  <input
-                    type="number"
-                    min="1"
-                    max="1000000000000"
-                    step="1"
-                    placeholder={budget || (mac ? "Без бюджета" : "По калибровке")}
-                    value={edits[key] ?? String(w.policy.budgets?.[key] ?? "")}
-                    onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
-                  />
-                </label>
-              ))}
+            <div className="row">
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={stopActive}
+                  disabled={!enabled || action === "notify"}
+                  onChange={(e) => setStopActive(e.target.checked)}
+                />
+                {mac ? "Stop active BB turns at the budget limit" : "Stop active BB turns at the limit"}
+              </label>
+              <Info label="When active turns stop">
+                {mac
+                  ? "Only a fixed budget can stop an active turn."
+                  : "An active turn can stop only with a fixed budget or manual calibration."}{" "}
+                Grace allows the turn to run past your quota by the specified number of percentage
+                points.
+              </Info>
             </div>
-            <small>Пустое поле использует бюджет по умолчанию.</small>
+            {enabled && action !== "notify" && stopActive && (
+              <label>
+                Grace (percentage points of the full limit)
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  required
+                  value={stopGrace}
+                  onChange={(e) => setStopGrace(e.target.value)}
+                />
+              </label>
+            )}
+            <label className="row">
+              <input
+                type="checkbox"
+                disabled={!enabled}
+                checked={allowCompact}
+                onChange={(e) => setAllowCompact(e.target.checked)}
+              />
+              Allow /compact while paused
+            </label>
           </div>
         </details>
-      )}
-      <details>
+      </div>
+      <details className="divide">
         <summary style={{ cursor: "pointer" }}>
-          Веса токенов для калибровки
-          {!restoreWeights && (w.policy.weights || weightsChanged) && " · свои значения"}
+          Budgets &amp; units{hasSavedBudget && " · Custom"}
         </summary>
         <div className="flow close" style={{ marginTop: 8 }}>
+          <div className="row">
+            <strong>Fixed budget</strong>
+            <Info label="Budget details">
+              A fixed budget takes priority over estimates and manual calibration. Weighted units account
+              for the model, input, output and cache. In token mode, each token counts equally. Leave a
+              period blank to use the default budget.
+            </Info>
+          </div>
+          <div className="columns">
+            <label>
+              {weighted ? "Default budget (weighted units)" : "Default budget (tokens)"}
+              <input
+                type="number"
+                min="1"
+                max="1000000000000"
+                step="1"
+                placeholder="No fixed budget"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+            <label>
+              Budget and calibration units
+              <select
+                value={unit}
+                disabled={hasSavedBudget}
+                onChange={(e) => setUnit(e.target.value as typeof unit)}
+              >
+                <option value="tokens">Tokens</option>
+                <option value="weighted">Weighted units</option>
+              </select>
+            </label>
+          </div>
+          {hasSavedBudget && <small>Clear all budgets and save before changing units.</small>}
+          {hasSavedBudget && (
+            <button
+              type="button"
+              onClick={() => {
+                setBudget("");
+                setEdits(
+                  Object.fromEntries(
+                    Object.keys({ ...w.policy.budgets, ...edits }).map((key) => [key, ""]),
+                  ),
+                );
+              }}
+            >
+              Clear all budgets
+            </button>
+          )}
+          {periods.size > 0 && (
+            <details>
+              <summary style={{ cursor: "pointer" }}>
+                Budgets by period
+                {Object.keys(budgets).length > 0 && " · " + Object.keys(budgets).length}
+              </summary>
+              <div className="flow close" style={{ marginTop: 8 }}>
+                <div className="columns">
+                  {[...periods].map(([key, label]) => (
+                    <label key={key}>
+                      {label} · {weighted ? "weighted units" : "tokens"}
+                      <input
+                        type="number"
+                        min="1"
+                        max="1000000000000"
+                        step="1"
+                        placeholder={budget || (mac ? "No budget" : "Use calibration")}
+                        value={edits[key] ?? String(w.policy.budgets?.[key] ?? "")}
+                        onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </details>
+          )}
+        </div>
+      </details>
+      <details>
+        <summary style={{ cursor: "pointer" }}>
+          Token weights
+          {!restoreWeights && (w.policy.weights || weightsChanged) && " · Custom"}
+        </summary>
+        <div className="flow close" style={{ marginTop: 8 }}>
+          <div className="row">
+            <strong>Category multipliers</strong>
+            <Info label="Token weight details">
+              These multipliers override the standard ratios for models without custom rates. They affect
+              estimates, weighted budgets and manual calibration. Raw token budgets stay the same.
+            </Info>
+          </div>
           <div className="columns">
             {weightLabels.map(([key, label]) => (
               <label key={key}>
@@ -524,11 +560,6 @@ export function PolicyForm({
               </label>
             ))}
           </div>
-          <small>
-            По умолчанию автооценка и взвешенный режим используют ставки модели. Эти множители заменяют
-            соотношение категорий у всех моделей без своих ставок. В обычном режиме они применяются к
-            ручному замеру. Бюджет в токенах не меняется.
-          </small>
           {w.policy.weights && !restoreWeights && (
             <button
               type="button"
@@ -537,19 +568,22 @@ export function PolicyForm({
                 setRestoreWeights(true);
               }}
             >
-              Восстановить стандартные веса категорий
+              Restore default weights
             </button>
           )}
         </div>
       </details>
       {models.length > 0 && (
         <details>
-          <summary style={{ cursor: "pointer" }}>Веса по моделям · за миллион токенов</summary>
+          <summary style={{ cursor: "pointer" }}>Model rates</summary>
           <div className="flow" style={{ marginTop: 8 }}>
-            <small>
-              Собственные значения модели имеют приоритет над общими весами в автооценке и взвешенном
-              режиме. Вход не включает чтение кеша.
-            </small>
+            <div className="row">
+              <strong>Units per million tokens</strong>
+              <Info label="Model rate details">
+                Custom rates override category multipliers for estimates and weighted budgets. Enter
+                input and cache reads separately.
+              </Info>
+            </div>
             {models.map((model) => {
               const custom = Object.hasOwn(modelRates, model) ? modelRates[model] : null;
               const base = modelWeights(model);
@@ -568,7 +602,7 @@ export function PolicyForm({
                         setModelRates(next);
                       }}
                     >
-                      {custom ? "Вернуть стандартные" : "Задать веса"}
+                      {custom ? "Reset" : "Edit rates"}
                     </button>
                   </div>
                   {custom ? (
@@ -596,10 +630,10 @@ export function PolicyForm({
                   ) : (
                     <small>
                       {mac && model === "codex-auto-review"
-                        ? "Автооценка исключает автопроверки до задания веса."
+                        ? "Set rates to include automatic reviews in estimates."
                         : base
                           ? weightLabels.map(([key, label]) => label + " " + base[key]).join(" · ")
-                          : "Нет стандартного веса"}
+                          : "No default rate"}
                     </small>
                   )}
                 </div>
@@ -609,12 +643,22 @@ export function PolicyForm({
         </details>
       )}
       {(weightsChanged || unitChanged || ratesChanged) && (
-        <small className="warn">Смена весов сбросит калибровку всех периодов этой подписки.</small>
+        <small className="warn">
+          Saving these changes resets calibration for all periods on this subscription.
+        </small>
       )}
       {(hub || pool) && (
         <div className="flow close divide">
+          <div className="row">
+            <strong>Sharing</strong>
+            <Info label="Pool details">
+              Use the same pool ID, units and budget on each device. The Hub sets member and device
+              shares. Rebalancing applies only to the remaining quota. To stop sharing, clear the
+              pool ID and save.
+            </Info>
+          </div>
           <label>
-            Код общей подписки на Hub
+            Hub pool ID
             <input
               type="text"
               value={pool}
@@ -624,62 +668,54 @@ export function PolicyForm({
               }}
               pattern={"[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}"}
               maxLength={64}
-              placeholder="Пусто для локального учёта"
+              placeholder="Leave blank for local use"
               autoComplete="off"
               spellCheck={false}
             />
           </label>
           {mac && sharing && (
             <>
-              <label className="row">
-                <input
-                  type="checkbox"
-                  required
-                  checked={consent}
-                  onChange={(e) => {
-                    approvePool(e.target.checked ? pool.trim() : "");
-                    if (!e.target.checked && w.policy.shareDesktop && pool.trim() === w.policy.pool)
-                      setPool("");
-                  }}
-                />
-                Разрешаю передавать на Hub суммарный расход BB и Codex Desktop
-              </label>
-              <small>
-                Участники увидят токены по моделям и доступные проценты с начала текущего периода,
-                включая уже потраченные токены. Тексты, названия тредов и разбивка по приложениям
-                останутся на Mac.
-              </small>
+              <div className="row">
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={consent}
+                    onChange={(e) => {
+                      approvePool(e.target.checked ? pool.trim() : "");
+                      if (!e.target.checked && w.policy.shareDesktop && pool.trim() === w.policy.pool)
+                        setPool("");
+                    }}
+                  />
+                  Share combined BB and Codex Desktop usage with the Hub
+                </label>
+                {alreadyShared && <Info label="Shared data">{disclosure}</Info>}
+              </div>
+              {!alreadyShared && <small>{disclosure}</small>}
               {!consent && (
                 <small className="warn" role="status">
-                  Для сохранения подтвердите передачу или очистите код пула. Учёт Desktop сохранится.
+                  Confirm sharing or clear the pool ID to save. Desktop tracking stays on.
                 </small>
               )}
             </>
           )}
           {w.shared && (
             <small>
-              Сейчас на Hub выделено {percent(w.cap)} участнику и {percent(w.deviceShare)} от его остатка
-              этому устройству.
+              Hub · Me {percent(w.cap)} · Device {percent(w.deviceShare)}
             </small>
           )}
-          <small>
-            Для одной подписки используйте одинаковый код и бюджет. Доли задаются на Hub. Чтобы отключить
-            синхронизацию, очистите поле и сохраните настройки.
-          </small>
         </div>
       )}
       <div className="row">
         <button type="submit" disabled={busy || !changed || !desktop} className="primary">
-          Сохранить
+          Save
         </button>
-        {changed && <small>Есть несохранённые изменения</small>}
+        {changed && <small>Unsaved changes</small>}
         {sharing && pool.trim() !== w.policy.pool && !mac && (
-          <small>После сохранения на Hub будут отправлены итоги BB за текущий период.</small>
+          <small>Saving shares BB totals for the current period with the Hub.</small>
         )}
         {!sharing && w.policy.pool && (
-          <small>
-            После сохранения синхронизация подписки прекратится. Прежние итоги останутся на Hub.
-          </small>
+          <small>Saving stops sync for this subscription. The Hub keeps past totals.</small>
         )}
       </div>
     </form>
@@ -692,52 +728,56 @@ export function Calibration({ w, act, busy }: Controls & { w: QuotaWindow }) {
   const disabled =
     !!(w.budget ?? w.policy.budget) || busy || !confirmed || w.stale || w.total === null || !w.end;
   return (
-    <div className="flow box">
-      <div className="line">
-        <h2>Калибровка · {w.label}</h2>
-        {w.calibrating && <span className="tag warn">Идёт замер</span>}
-      </div>
-      {(w.budget ?? w.policy.budget) && (
-        <small className="warn">
-          Пока задан бюджет, автостоп и личная квота рассчитываются по нему. Для замера очистите бюджет
-          этого периода.
-        </small>
-      )}
-      <small>
-        {w.calibrating
-          ? "После работы в одной модели обновите данные провайдера. Если подпиской пользовался кто-то ещё, отмените замер."
-          : "Начните замер, поработайте в одной модели до изменения общего процента и завершите замер. При одновременной работе оценка будет неточной."}
-      </small>
-      <label className="row">
-        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        {w.calibrating
-          ? "Только я использовал подписку в одной модели"
-          : "Работаю один и на одной модели"}
-      </label>
-      <div className="row">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            setConfirmed(false);
-            void act({ type: "calibrate", id: w.id, mode });
-          }}
-        >
-          {w.calibrating ? "Завершить замер" : "Начать замер"}
-        </button>
+    <details className="box" open={w.calibrating || undefined}>
+      <summary style={{ cursor: "pointer" }}>
+        Manual calibration · {w.label}
+        {w.calibrating && <span className="tag warn">In progress</span>}
+      </summary>
+      <div className="flow close" style={{ marginTop: 8 }}>
+        <div className="row">
+          <strong>Exclusive use</strong>
+          <Info label="How to calibrate">
+            Start calibration, use one model until the provider percentage changes, then refresh usage
+            and finish. Cancel if anyone else used this subscription during the measurement.
+          </Info>
+        </div>
+        {(w.budget ?? w.policy.budget) && (
+          <small className="warn">Clear this period’s budget before calibrating.</small>
+        )}
         {w.calibrating && (
+          <small>Refresh usage before finishing. Cancel if anyone else used the subscription.</small>
+        )}
+        <label className="row">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          {w.calibrating
+            ? "I used one model with no other users active"
+            : "I’ll use one model with no other users active"}
+        </label>
+        <div className="row">
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void act({ type: "calibrate", id: w.id, mode: "cancel" })}
+            disabled={disabled}
+            onClick={() => {
+              setConfirmed(false);
+              void act({ type: "calibrate", id: w.id, mode });
+            }}
           >
-            Отменить замер
+            {w.calibrating ? "Finish calibration" : "Start calibration"}
           </button>
-        )}
-        {(w.stale || w.total === null || !w.end) && (
-          <small>Нужны свежие показания и время сброса.</small>
-        )}
+          {w.calibrating && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act({ type: "calibrate", id: w.id, mode: "cancel" })}
+            >
+              Cancel calibration
+            </button>
+          )}
+          {(w.stale || w.total === null || !w.end) && (
+            <small>Refresh usage to check the current limit and reset time.</small>
+          )}
+        </div>
       </div>
-    </div>
+    </details>
   );
 }

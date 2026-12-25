@@ -100,7 +100,7 @@ it("serves a cached, client-only projection with the same active periods as the 
     harness.callRpc("compact", null, {
       experimental_caller: { kind: "plugin", pluginId: "another" },
     }),
-  ).rejects.toThrow(/другого плагина/);
+  ).rejects.toThrow(/another plugin/);
   await expect(harness.callRpc("compact", { includeSessions: true })).rejects.toThrow();
 });
 
@@ -148,4 +148,19 @@ it("marks incomplete Desktop snapshots without exporting local diagnostics", asy
   const result = await read();
   expect(result.windows[0]).toMatchObject({ partial: true, incomplete: false, action: "notify" });
   expect(result.windows[0]).not.toHaveProperty("mac");
+});
+
+it("keeps calendar month allocations stable and displays the English name on both BB surfaces", async () => {
+  const { bb, harness, ledger, read, now } = fixture();
+  const monthly = { ...meta, provider: "claude-code" };
+  ledger.limits({ ...monthly, at: now, windows: [] });
+  const current = ledger.windows(now).find((w) => w.provider === monthly.provider)!;
+  expect(current.label).toBe("Месяц UTC"); // Stable key for earlier peers and budgets.
+  await plugin(bb);
+  const full = (await harness.callRpc("dashboard")) as Dashboard;
+  for (const view of [full, await read()]) {
+    const w = view.windows.find((r) => r.id === current.id);
+    expect(w).toMatchObject({ label: "UTC month", end: current.end, total: null });
+  }
+  expect(ledger.windows(now).find((w) => w.id === current.id)?.label).toBe(current.label);
 });

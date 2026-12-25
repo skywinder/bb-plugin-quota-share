@@ -1,66 +1,87 @@
-# Quota Share
+# Using Quota Share
 
-Личные квоты в BB, токены по сессиям и моделям, пауза с разовым продолжением. Плагин работает локально с первого запуска. Общий экран для нескольких компьютеров включается отдельно.
+Quota Share works locally in BB. You can track one computer, include Codex Desktop on a Mac or compare usage across computers through an optional [HTTPS Hub](../hub/README.md).
 
-В разделе **Расход** строка «Я · Другие» показывает примерное распределение расхода в процентах от полного лимита. После первого обмена данными участника за тот же период его расход появится отдельно. «Другие» означает остаток без привязки. Он может включать пропуски, другие устройства, округление и ошибки оценки. Если данных недостаточно, вместо распределения видны доступные счётчики и прочерки. Не передавайте свой логин или ключи. Подключение к Hub синхронизирует только статистику.
+## Install or update
 
-## Установка
-
-Запустите BB 0.52 или новее. На компьютере с сервером BB нужны CLI `bb` и Git. Выполните команду и подтвердите установку из указанного репозитория.
+Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
 bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
+bb quota-share-peers status --json
 ```
 
-Проверить установку можно командой `bb quota-share-peers status --json`. Для обновления в пределах 0.6.x используйте `bb plugin update quota-share-peers`. Если установлена локальная копия Quota Share, обновляйте её на месте. Команда удаления плагина стирает настройки и журнал.
+For an existing Git install in the 0.6.x range, run `bb plugin update quota-share-peers`. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-**Без Git** скачайте [Quota-Share-0.6.1.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.1/Quota-Share-0.6.1.zip) и распакуйте в постоянный каталог. Откройте терминал в папке `bb-plugin-quota-share-peers`, где находится `package.json`. На Mac выполните `bb plugin install "$PWD"`. Если `bb` отсутствует в PATH, используйте `"$HOME/.bb/bin/bb"` вместо `bb`.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.2/Quota-Share-0.6.2.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
-## Компактный вид
+## Read the sidebar
 
-В нижнем левом углу BB откройте **Quota Share** со значком из трёх полосок. Переключатель **Всего** показывает процент всей подписки, **Моё** — процент личной квоты. При лимите 50% расход в 25% подписки заполнит половину личной полоски. Краткая подпись под списком сохраняет исходный процент и порог. При бюджете проценты относятся к выбранному бюджету.
+Open **Quota Share** at the bottom left of BB. Use the arrow to show one limit or the full list. Each row shows the time until reset. Hover or focus a row for the exact date, then select it to view the full breakdown. **Collapse** returns to the compact view. Select an ⓘ button for details about a figure or setting.
 
-Стрелка сворачивает список до одного ограничения. У каждой полоски указано время до сброса. Точная дата видна при наведении или фокусе на строке. Прочерк означает отсутствие показаний. Клик по строке открывает полную статистику. В разделе **Quota Share · Квоты** подробности можно свернуть. В боковой панели треда доступна вкладка **Quota Share** с моделями и ходами.
+| View | What it measures |
+| --- | --- |
+| **Total** | The provider's reported consumption across the subscription. |
+| **Mine** | The fraction of your personal share used. Spending 25 points of a 50% allocation fills half the bar. |
+| **Usage** | Current windows, local sources, model counts, sessions and available estimates. |
+| **History** | The selected subscription's BB ledger for 7 or 30 calendar days. |
+| **Quotas & Hub** | Shares, budgets, auto-stop behavior and optional sync. |
 
-## Первый запуск
+A budget makes your personal percentage relative to that budget. An ≈ marks an estimate. A dash means there is no reliable value. **Others** is the portion of the reported total left after subtracting attributed usage. It can include untracked work on your own devices, other clients, gaps and rounding. **Friend** appears separately after another member reports for the same window. If the readings cannot be compared, available token counts remain visible.
 
-1. Откройте **Quota Share · Квоты → Расход** и нажмите **Обновить**. Если провайдеров пока нет, проверьте подключение в BB. Плагин опрашивает BB раз в минуту. После обычного ответа с данными о токенах откройте **Подробнее → Сессии** или **Модели**.
-2. В **Квоты и Hub** выберите подписку. Для двух участников с одним устройством у каждого оставьте личную долю 50% и долю компьютера 100%. Для двух своих компьютеров можно разделить личную долю в пропорции 80/20.
-3. Для первого теста выберите **Только предупредить в панели** и задайте бюджет периода. Например, при общем бюджете 1 000 000 токенов и доле 50% личный порог составит 500 000. Нажмите **Сохранить**. Участникам нужно согласовать бюджет, единицы и период.
-4. Без Hub каждый видит собственный журнал и доступные общие показания провайдера. Для автоматического обмена смотрите раздел ниже.
+## Set your first quota
 
-## Codex Desktop
+1. Open **Usage** and refresh. If no subscriptions appear, check the provider connection in BB. The plugin polls once a minute. After a normal reply, open **Details** to check the model, session and tokens. Refresh twice. With no new activity, the total should stay the same.
+2. In **Quotas & Hub**, select the subscription. For two participants with one device each, try a personal share of 50% and a device share of 100%. If you use two computers, divide your own share between them, for example 80/20.
+3. Start with **Warn only** and a shared budget of 1,000,000 tokens. A personal share of 50% gives you 500,000. Select **Save**. Use the same budget, units and window across participants.
+4. When you're ready, choose how BB should respond at the limit. See [budgets and estimates](MEASUREMENT.md) for alternatives to a fixed token budget.
 
-В **Квоты и Hub** выберите подписку Codex и включите **Учитывать Codex Desktop на этом Mac**. Сохраните настройку до привязки к пулу. Если подписка уже в пуле, сначала очистите его код и сохраните. Нужен сервер BB на этом же Mac и хотя бы один подтверждённый шаг BB за текущий период. Quota Share сверяет счётчики из локального индекса и журналов `~/.codex`. В разделе **Расход** видны BB, Desktop и сумма без повторного учёта совпавших шагов. Автостоп действует только на отправки в BB.
+Without Hub each installation has its own ledger. It cannot verify other devices' shares or see their counters.
 
-**С версии 0.6.1** после подключения к Hub и ввода кода пула появляется флажок **Разрешаю передавать на Hub суммарный расход BB и Codex Desktop**. Согласие требуется для выбранной подписки. В общий итог входят доступные счётчики с начала текущего периода, включая уже израсходованные токены. Участники видят сумму по моделям и доступные проценты. Разбивка по приложениям остаётся на Mac.
+## Include Codex Desktop on a Mac
 
-Для прекращения передачи снимите флажок согласия или очистите код пула и нажмите **Сохранить**. Отключение от Hub также сохраняет локальный снимок и учёт Desktop. Ранее переданные итоги остаются на сервере. Если отключить саму опцию **Учитывать Codex Desktop на этом Mac**, локальный снимок будет удалён.
+This requires a local BB server on the same Mac as Codex. The first connection needs at least one matching BB step in the current window. Quota Share compares BB records with the local index and logs under `~/.codex`.
 
-## Проценты и автостоп
+1. Select Codex in **Quotas & Hub**. If the subscription already has a pool ID, clear it and save first.
+2. Enable **Include Codex Desktop on this Mac** and save. Open **Usage → Details** to see BB, Desktop and their combined total. Matched steps count once. Filter the breakdown by app to compare models and sessions.
+3. To sync the combined usage, enter the pool ID, select **Share combined BB and Codex Desktop usage with the Hub** and save. This choice applies to the selected subscription. Other members see combined model totals and available percentages from the start of the window, including earlier recorded usage. The app split stays on your Mac.
 
-**Всего** показывает доступное показание провайдера. Процент **Моё** зависит от заданного бюджета, ручного замера или автоматической оценки. Знак ≈ означает оценку. Бюджет в токенах задаёт ваш собственный ориентир. Провайдер может считать расход иначе. Пока личный процент неизвестен, плагин показывает известные токены и не ставит на паузу по этому проценту.
+To stop sharing, clear the pool ID or withdraw consent and save. Disconnecting from Hub also preserves the local Desktop snapshot. Totals already sent remain on the server. Turning off Desktop tracking itself removes the local snapshot and returns to BB-only tracking.
 
-В пуле автооценка доступна при доле устройства 100% личной квоты. Новые изменения общего расхода не используются для обучения. Если доля распределена между несколькими компьютерами, согласуйте одинаковый бюджет. Для суммы BB и Desktop ручной замер недоступен.
+Auto-stop in BB uses the combined total. It cannot stop work in Codex Desktop. A combined Mac total supports a budget or automatic estimates. Manual calibration requires BB-only tracking.
 
-При учёте только BB можно выполнить ручную калибровку. Очистите бюджет, выберите период с известным сбросом и убедитесь, что только вы сейчас пользуетесь подпиской. Нажмите **Начать замер**, дождитесь изменения процента на одной модели, затем нажмите **Завершить замер**.
+## Choose what happens at the limit
 
-## После достижения порога
+In **Quotas & Hub → At the limit**, choose a policy for each subscription.
 
-В **Квоты и Hub → При достижении квоты** можно выбрать предупреждение в панели, паузу с продолжением или отказ в отправке. Отказ не создаёт очередь. При нескольких ограничениях он имеет приоритет над паузой и предупреждением. Сжатие контекста командой `/compact` допускается отдельным сообщением без аргументов и вложений, если все активные ограничения это разрешают.
+| Setting | What BB does |
+| --- | --- |
+| **Warn only** | Shows the warning and lets messages through. |
+| **Pause and allow one retry** | Holds a normal send until the limit clears or you approve one turn. |
+| **Reject new messages** | Refuses the send without queuing it. Resend manually when ready. |
 
-По умолчанию плагин задерживает обычную отправку в BB. Если модель не удалось определить и один из лимитов семейства исчерпан, укажите модель или разрешите отправку один раз. Если нет подтверждения, какой ход активен, плагин проверяет следующую отправку и оставляет текущий ход в работе. **Продолжить один раз** разрешает один ход в выбранном треде. Если BB объединяет сообщения, проверьте их в треде перед отправкой. Разрешение привязано к текущей группе очереди, действует до пяти минут и не переносится через перезапуск. После остановки работающего агента отправьте следующий ход самостоятельно. Уже выполненные действия не повторяются автоматически.
+Rejection takes precedence over a pause, and a pause takes precedence over a warning. A standalone `/compact` with no arguments or attachments can proceed during a pause if every applicable policy allows it. It does not consume a one-time approval.
 
-Автостоп действует в пределах доступных событий BB. **Send now** обходит проверку очереди. Запрос в работе может успеть израсходовать дополнительные токены. Состояние «Остановка не подтверждена» означает, что нужно проверить тред в BB. После ручного продолжения новый расход тоже записывается.
+If a model is unknown and a matching family has reached its limit, select the model explicitly. In pause mode you can also approve one turn. Check the queue first because BB may group messages. Approval applies only to that thread and queue group, lasts up to five minutes and expires on restart.
 
-## Подключение к общему серверу
+For a manually calibrated limit or a fixed budget, you can allow an active turn to finish or set a grace margin in percentage points before a stop. Automatic estimates only affect future sends. If the active turn cannot be confirmed, Quota Share leaves it running and checks the next send instead. If BB does not confirm a stop, inspect the thread. After a stop, send the next turn yourself. Completed actions do not replay automatically.
 
-Оператор запускает [Quota Share Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.1/hub/README.md) и создаёт по одному приглашению на компьютер. Общая сеть Tailscale не требуется.
+BB's **Send now** bypasses the queue check. In-flight work and delayed events can overshoot a limit. Usage after a manual override still counts. No external notifications are sent.
 
-1. Откройте **Квоты и Hub → Синхронизация с Hub** и укажите адрес вида `https://quota.example.org` без пути. Вставьте своё одноразовое приглашение и нажмите **Подключить Hub**. Приглашение действует 15 минут.
-2. После подключения выберите подписку и введите **Код общей подписки на Hub**. Для каждой следующей подписки укажите отдельный код. Согласуйте режим расчёта, бюджет и единицы. При включённом Desktop подтвердите передачу суммы.
-3. Нажмите **Сохранить** и откройте **Расход → Подробнее → Участники**. Если данные расходятся, проверьте код, дату сброса, название периода и бюджеты.
+## Connect to a shared Hub
 
-Обмен выполняется каждые 30 секунд. При обрыве связи учитывается последний полученный лимит устройства на этот период. Чужие данные могут отставать, сверяйте время обновления. До первой синхронизации нового периода действуют локальные доли. Задайте их на каждом устройстве заранее. Автономные установки без Hub не могут проверить сумму долей и расход других компьютеров.
+The operator [starts the Hub](../hub/README.md) and issues one invitation per computer. Participants can use different networks.
 
-На сервер уходят псевдонимы, код подписки, период, модель, накопленные токены и процент при наличии. Тексты, названия и идентификаторы тредов, пути проектов, email и ключи провайдеров остаются вне обмена. Плагин не выдаёт доступ к подпискам. Используйте разрешённые вашим тарифом учётные записи. Для выхода из общего режима очистите код подписки или отключите устройство. Уже отправленные итоги сохраняются на Hub.
+1. Open **Quotas & Hub → Hub sync → Connect a device**. Enter an HTTPS origin such as `https://quota.example.org` in **Hub URL**. Use no path. Paste your **One-time invite** and select **Connect Hub** within 15 minutes.
+2. Select a subscription and enter the **Hub pool ID** supplied by the operator. Use a different ID for each subscription. Agree on the accounting mode, window, budget and units. If Desktop is enabled, confirm sharing the combined counters.
+3. Save and open **Usage → Details → Members**. Allow about 30 seconds for sync. If a member is missing, compare pool IDs, reset times, window labels and budgets.
+
+During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Set local shares in advance. They apply until the first successful sync of the next window. Clear the pool ID to leave one pool, or select **Disconnect device** to leave all of them.
+
+Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. It does not send thread names or IDs, text, project paths, email or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
+
+## See past activity
+
+In **History**, choose a subscription and time span. Search by thread title or model, then select a bar for the day's usage. The **Quota Share** tab on a thread lists models and up to 200 recent turns. Counter updates and model changes within a turn do not add turns. Older events without a reliable turn link appear separately.
+
+The optional BB history preview looks back up to eight days, bounded by the selected window and model. BB may have already removed some records. Because past account identity is uncertain, preview events do not affect limits, sync or auto-stop. Separately verified Codex steps may already be in the Mac total. Never add a history preview to current usage.

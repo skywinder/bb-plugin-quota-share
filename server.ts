@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { CompactSnapshot, Dashboard, QuotaWindow } from "./types.js";
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
-import { Ledger, STALE_MS, subKey } from "./ledger.js";
+import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
 import { Peer } from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
@@ -283,8 +283,8 @@ export default async function plugin(bb: BbPluginApi) {
     syncKey: {
       type: "string",
       secret: true,
-      label: "Ключ устройства Hub",
-      description: "Заполняется при подключении в Quota Share.",
+      label: "Hub device key",
+      description: "Set automatically on connection.",
     },
   });
   const ledger = new Ledger(bb.storage.database());
@@ -332,6 +332,7 @@ export default async function plugin(bb: BbPluginApi) {
       paused: guard.paused.length,
       windows: windows.map((w) => ({
         ...windowSummary.parse(w),
+        label: displayLabel(w.label),
         stale: isStale(w, now),
         action: w.policy.action ?? "wait",
         partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
@@ -344,6 +345,7 @@ export default async function plugin(bb: BbPluginApi) {
     since,
     windows: windows.map(({ group, contributions, minimum, personalMinimum, ...w }) => ({
       ...w,
+      label: displayLabel(w.label),
       stale: isStale(w, Date.now()),
     })),
     paused: guard.paused,
@@ -373,7 +375,7 @@ export default async function plugin(bb: BbPluginApi) {
     ) {
       void bb.experimental_hooks
         .recheck("message.dispatch")
-        .catch(() => bb.log.debug("Quota Share: повторная проверка отложена"));
+        .catch(() => bb.log.debug("Quota Share: recheck deferred"));
     }
     notify();
   };
@@ -400,7 +402,7 @@ export default async function plugin(bb: BbPluginApi) {
       usage(e) {
         if (disposed || !ledger.ingest(e)) return;
         recompute(true);
-        void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: остановка не подтверждена"));
+        void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: stop unconfirmed"));
       },
       finished(threadId, turnId) {
         if (!disposed) guard.finished(threadId, turnId);
@@ -416,12 +418,12 @@ export default async function plugin(bb: BbPluginApi) {
       await collector.refresh();
       error = null;
     } catch {
-      error = "Не все данные удалось обновить. Проверьте соединение с BB.";
+      error = "Refresh incomplete. Check BB.";
     }
   };
   function clientOnly(ctx: { experimental_caller: { kind: string } }) {
     if (ctx.experimental_caller.kind !== "client")
-      throw Error("Доступ к личным данным из другого плагина закрыт.");
+      throw Error("Private data cannot be accessed by another plugin.");
   }
   bb.rpc.register(
     rpcContract,
@@ -436,12 +438,12 @@ export default async function plugin(bb: BbPluginApi) {
       },
       preview: ({ subscription, windowId }, ctx) => {
         clientOnly(ctx);
-        if (!ledger.find(subscription)) throw Error("Подписка не найдена");
+        if (!ledger.find(subscription)) throw Error("Subscription not found");
         return previewBeforeInstall(bb, ledger, subscription, Date.now(), windowId);
       },
       history: ({ subscription, period }, ctx) => {
         clientOnly(ctx);
-        if (!ledger.find(subscription)) throw Error("Подписка не найдена");
+        if (!ledger.find(subscription)) throw Error("Subscription not found");
         return history(ledger, subscription, period);
       },
       thread: ({ threadId, summaryOnly }, ctx) => {
@@ -454,7 +456,7 @@ export default async function plugin(bb: BbPluginApi) {
             if (!sessions.length || sessions.some((row) => row.portion === undefined)) return [];
             return [
               {
-                label: w.provider + " · " + w.label,
+                label: w.provider + " · " + displayLabel(w.label),
                 portion: sessions.reduce((n, s) => n + s.portion!, 0),
                 budget: w.source === "budget",
               },
@@ -465,12 +467,12 @@ export default async function plugin(bb: BbPluginApi) {
       },
       action: async (input, ctx) => {
         clientOnly(ctx);
-        if (busy) throw Error("Предыдущая операция ещё выполняется.");
+        if (busy) throw Error("Operation in progress.");
         busy = true;
         try {
           switch (input.type) {
             case "save":
-              if (input.policy.pool && !peer.connection()) throw Error("Сначала подключите Hub.");
+              if (input.policy.pool && !peer.connection()) throw Error("Connect Hub first.");
               peer.invalidate();
               ledger.configure(input.subscription, input.policy);
               if (input.policy.includeDesktop) await refresh();
@@ -513,7 +515,7 @@ export default async function plugin(bb: BbPluginApi) {
       void peer
         .sync()
         .then(() => recompute())
-        .catch(() => bb.log.debug("Quota Share: проверка отложена"));
+        .catch(() => bb.log.debug("Quota Share: check deferred"));
   }, 30_000);
   bb.onDispose(() => {
     disposed = true;

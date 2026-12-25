@@ -586,7 +586,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
       .trim();
     return { d: distribution(props), w, text };
   };
-  expect(render().text).toBe("Подписка 50% Я ≈30% Другие ≈20%");
+  expect(render().text).toBe("Subscription 50% Me ≈30% Others ≈20%");
   expect(render().d).toMatchObject({ me: 30, others: 20, peers: [] });
   const db = new Database(":memory:");
   cleanup.push(() => {
@@ -635,5 +635,5 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const { d, w } = render();
   expect(d).toMatchObject({ me: 30, friend: 15, others: 25 });
   expect(w).toMatchObject({ blocked: false, tokens: 12e6, mac: { bbTokens: 10e6, desktopTokens: 2e6 } });
-  expect(render().text).toBe("Подписка 70% Я ≈30% Друг ≈15% Другие ≈25%");
+  expect(render().text).toBe("Subscription 70% Me ≈30% Friend ≈15% Others ≈25%");
 });

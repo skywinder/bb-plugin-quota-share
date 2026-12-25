@@ -115,15 +115,17 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
 describe("Mac usage dashboard", () => {
   it("keeps app totals, deduplication, estimate basis, review and BB stop scope visible", () => {
     const page = render();
-    expect(page).toContain("BB24 000≈4%Codex Desktop13 000≈3%Всего на Mac37 000≈7%");
-    expect(page).toContain("Совпало с BB · 12 000 ток.");
-    expect(page).toContain("12 000 ток. до установки");
-    expect(page).toContain("автопроверки · 800 ток.");
-    expect(page).toContain("если задать вес codex-auto-review");
-    expect(page).toContain("исключено шагов 7");
-    expect(page).toContain("Автостоп действует только в BB");
-    expect(page).not.toMatch(/Учитывается только этот BB|Расход до установки исключён|private|internal/);
-    expect(page.match(/Открыть тред/g)).toHaveLength(1);
+    expect(page).toContain("BB24,000≈4%Codex Desktop13,000≈3%Mac total37,000≈7%");
+    const html = renderHTML();
+    for (const label of ["Log matching", "Mac usage", "Model weights", "Estimate details"]) {
+      expect(html).toContain('aria-label="' + label + '" aria-expanded="false"');
+    }
+    expect(page).not.toMatch(
+      /auto-review|tokens matched BB|Only this BB instance|Tracking since|private|internal/,
+    );
+    expect(page).toContain("Skipped · 7");
+    expect(page).toContain("BB-only auto-stop");
+    expect(page.match(/Open thread/g)).toHaveLength(1);
   });
   it("does not present a missing snapshot or estimates as a measured zero", () => {
     for (const status of ["pending", "unavailable"] as const) {
@@ -143,23 +145,23 @@ describe("Mac usage dashboard", () => {
         used: null,
         personalUsed: null,
       });
-      expect(page).toContain("BB12 000—Codex Desktop——Всего на Mac——");
-      expect(page).not.toContain("Сверка журналов");
+      expect(page).toContain("BB12,000—Codex Desktop——Mac total——");
+      expect(page).not.toContain("Log matching");
     }
-    expect(render({ mac: { ...snapshot, status: "partial" } })).toContain("известный минимум");
+    expect(render({ mac: { ...snapshot, status: "partial" } })).toContain("minimum usage shown");
   });
   it("distinguishes a provider cap from confirmed attribution", () => {
     const page = render({ weighted: 350, total: 7 });
-    expect(page).toContain("Доли приложений уменьшены пропорционально");
-    expect(page).not.toMatch(/Моя доля в уже потраченном|остальное 0%/);
+    expect(page).toContain("App shares scaled to provider total");
+    expect(page).not.toMatch(/My share of usage|Others 0%/);
   });
   it("shows Codex Desktop locally without a sharing toggle or manual calibration", () => {
-    expect(render({}, true)).toContain("Учитывать Codex Desktop");
+    expect(render({}, true)).toContain("Include Codex Desktop on this Mac");
     expect(render({}, true)).not.toMatch(
-      /Начать замер|Есть несохранённые изменения|Разрешаю передавать/,
+      /Start calibration|Unsaved changes|Share combined BB and Codex Desktop usage with the Hub/,
     );
-    expect(render({ provider: "gemini" }, true)).not.toContain("Учитывать Codex Desktop");
-    expect(render()).not.toContain("Для Hub включена");
+    expect(render({ provider: "gemini" }, true)).not.toContain("Include Codex Desktop on this Mac");
+    expect(render()).not.toContain("Sharing totals");
   });
   it("requires pool-specific consent and preserves Desktop when unsharing", () => {
     const saved = { ...active.policy, pool: "team", shareDesktop: true };
@@ -182,32 +184,40 @@ describe("Mac usage dashboard", () => {
       shareDesktop: false,
     });
     const html = renderHTML({ policy: { ...active.policy, pool: "team" } }, true);
-    expect(html).toContain("подтвердите передачу или очистите код пула");
-    expect(html).toMatch(/<input[^>]*required[^>]*>Разрешаю передавать/);
-    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Сохранить/);
+    expect(html).toContain("Confirm sharing or clear the pool ID");
+    expect(html).toContain("including tokens already used");
+    expect(html).toMatch(
+      /<input[^>]*required[^>]*>Share combined BB and Codex Desktop usage with the Hub/,
+    );
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Save/);
   });
   it("shows the shared Mac aggregate and approximate auto-stop without offering a manual measurement", () => {
     const group = { policy: { ...active.policy, pool: "team", shareDesktop: true }, shared: true };
     const html = renderHTML(group, true);
-    expect(html).toMatch(/<input[^>]*disabled[^>]*>Учитывать Codex Desktop/);
-    expect(html).toMatch(/<input[^>]*checked[^>]*>Разрешаю передавать/);
-    expect(html).toContain("включая уже потраченные токены");
-    expect(html).toContain("сначала очистите код пула");
-    expect(html).toContain("автооценка (≈)");
-    expect(html).not.toMatch(/Начать замер|Есть несохранённые изменения|Счётчики Desktop не передаются/);
+    expect(html).toMatch(/<input[^>]*disabled[^>]*>Include Codex Desktop on this Mac/);
+    expect(html).toMatch(
+      /<input[^>]*checked[^>]*>Share combined BB and Codex Desktop usage with the Hub/,
+    );
+    expect(html).toContain('aria-label="Shared data"');
+    expect(html).toContain('aria-label="Codex Desktop details"');
+    expect(html).not.toContain("including tokens already used");
+    expect(html).not.toContain("clear the pool ID first");
+    expect(html).toContain("About automatic estimates");
+    expect(html).not.toMatch(/Start calibration|Unsaved changes|Desktop tracking stays on/);
     expect(html).not.toMatch(
-      /<input[^>]*disabled[^>]*>Автооценка|<select[^>]*disabled[^>]*><option value="observed"/,
+      /<input[^>]*disabled[^>]*>Automatic estimates|<select[^>]*disabled[^>]*><option value="observed"/,
     );
     const detail = render(group);
-    expect(detail).toContain("Всего на Mac37 000≈7%");
-    expect(detail).toContain("Для Hub включена передача суммы BB и Desktop с начала периода");
-    expect(detail).toContain("Общий расход группы не используется");
+    expect(detail).toContain("Mac total37,000≈7%");
+    expect(detail).toContain("Sharing totals");
+    expect(renderHTML(group)).toContain('aria-label="Shared Mac totals"');
+    expect(renderHTML(group)).toContain('aria-label="Estimate details"');
     const bbOnly = renderHTML(
       { policy: { ...group.policy, includeDesktop: false, shareDesktop: false } },
       true,
     );
-    expect(bbOnly).not.toContain("Разрешаю передавать");
-    expect(bbOnly).toMatch(/<input[^>]*disabled[^>]*>Учитывать Codex Desktop/);
+    expect(bbOnly).not.toContain("Share combined BB and Codex Desktop usage with the Hub");
+    expect(bbOnly).toMatch(/<input[^>]*disabled[^>]*>Include Codex Desktop on this Mac/);
   });
   it("adds model portions on source selection only when every session has a known estimate", () => {
     expect(filterHistory([bb, prior], "").models[0]).toMatchObject({

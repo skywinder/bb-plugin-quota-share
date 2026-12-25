@@ -13,14 +13,14 @@ node cli.mjs cancel <pool> <window> <end-ms> <member>`
 function run(hub) {
   if (cmd === 'plan' && args.length === 2) {
     hub.plan(args[0], JSON.parse(args[1]))
-    return 'План сохранён. Открытые периоды сохраняют свои доли.'
+    return 'Plan saved. Current allocations remain in effect until reset.'
   }
   if (cmd === 'status' && args.length === 0) return JSON.stringify(hub.status(), null, 2)
   if (cmd === 'invite' && args.length === 2) return hub.invite(...args)
   if (cmd === 'rotate' && args.length === 2) return hub.rotate(...args)
   if (cmd === 'revoke' && args.length === 2) {
     hub.revoke(...args)
-    return 'Устройство отозвано.'
+    return 'Device revoked.'
   }
   if ((cmd === 'rebalance' || cmd === 'cancel') && args.length === 4) {
     const [pool, window, end, member] = args
@@ -36,7 +36,7 @@ try {
   console.log(run(hub))
 } catch (error) {
   const message = error instanceof HubError ? error.message
-    : error instanceof SyntaxError ? 'Ошибка в JSON плана.' : 'Ошибка хранилища Hub.'
+    : error instanceof SyntaxError ? 'Invalid plan JSON.' : 'Hub storage error.'
   console.error(message)
   process.exitCode = 1
 } finally {

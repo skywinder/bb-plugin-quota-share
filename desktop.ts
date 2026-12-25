@@ -459,7 +459,7 @@ export class DesktopUsage {
         origin,
         threadId: origin + "-" + e.key,
         session: e.key,
-        title: e.desktop ? "Codex Desktop" : "BB до установки",
+        title: e.desktop ? "Codex Desktop" : "BB before install",
         last: 0,
         eventCount: 0,
         model: e.model,

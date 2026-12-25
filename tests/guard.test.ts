@@ -129,9 +129,9 @@ it("does not give a different plugin access to the ledger or pause controls", as
   const { bb, harness } = setup();
   await plugin(bb);
   const caller = { experimental_caller: { kind: "plugin" as const, pluginId: "other" } };
-  await expect(harness.callRpc("dashboard", null, caller)).rejects.toThrow(/другого плагина/);
+  await expect(harness.callRpc("dashboard", null, caller)).rejects.toThrow(/another plugin/);
   await expect(harness.callRpc("action", { type: "disconnect" }, caller)).rejects.toThrow(
-    /другого плагина/,
+    /another plugin/,
   );
 });
 
@@ -182,7 +182,7 @@ it("uses queue models for unresolved dispatch, explicitly holds unknown models w
   expect(g.dispatch(ctx).action).toBe("proceed");
   ctx.queuedMessages[0].model = "gpt-5";
   expect(g.dispatch(ctx).action).toBe("wait");
-  expect(g.paused[0].reason).not.toContain("модель не определена");
+  expect(g.paused[0].reason).not.toContain("unknown model");
   ctx.requestedExecution.model = "claude-sonnet";
   expect(g.dispatch(ctx).action).toBe("proceed");
   expect(g.paused).toEqual([]);
@@ -190,9 +190,9 @@ it("uses queue models for unresolved dispatch, explicitly holds unknown models w
   ctx.queuedMessages[0].model = "";
   expect(g.dispatch(ctx)).toMatchObject({
     action: "wait",
-    reason: expect.stringContaining("модель не определена"),
+    reason: expect.stringContaining("unknown model"),
   });
-  expect(g.paused[0].reason).toContain("модель не определена");
+  expect(g.paused[0].reason).toContain("unknown model");
   await g.resume(threadId);
   expect(g.dispatch(ctx).action).toBe("proceed");
   expect(g.dispatch(ctx).action).toBe("wait");
@@ -278,7 +278,7 @@ it("removes a queued approval when the policy changes and never stops on notify"
   expect(g.paused).toEqual([]);
   expect(g.dispatch(queued)).toMatchObject({
     action: "reject",
-    message: expect.stringContaining("взвешенного бюджета"),
+    message: expect.stringContaining("weighted budget"),
   });
   g.refresh([w]);
   expect(g.dispatch(queued).action).toBe("wait");

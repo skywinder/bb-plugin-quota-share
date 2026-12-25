@@ -73,6 +73,26 @@ export function Styles() {
   .aqs .cell {grid-template-columns:minmax(0,1fr) minmax(65px,auto)}
   .aqs .cell > .optional {display:none}
 }
+.aqs .aq-info {display:inline-flex;vertical-align:middle;align-items:center;font-size:12px;flex:none}
+.aqs button.aq-info-trigger {padding:0;width:20px;height:20px;display:inline-grid;place-items:center;background:none;color:var(--soft);border:0;border-radius:50%;vertical-align:middle}
+.aqs button.aq-info-trigger:is(:hover,[aria-expanded=true]) {color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,transparent)}
+.aqs .aq-pop {
+  position:fixed;inset:auto;z-index:1000;box-sizing:border-box;margin:0;
+  width:min(300px,calc(100vw - 16px));max-width:none;max-height:calc(100vh - 16px);
+  padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;
+  border-radius:11px;border:1px solid var(--line);background:var(--panel);
+  box-shadow:0 5px 28px #0002,0 2px 5px #0001;
+  white-space:normal;overflow-wrap:anywhere;text-align:left;text-transform:none;
+  color:var(--ink);font-size:12px;font-weight:400;letter-spacing:normal;line-height:1.5;
+}
+.aqs .aq-pop-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.aqs .aq-pop-head button.aq-icon {font-size:17px;margin-right:-4px}
+.aqs .aq-pop-body {display:block;color:var(--soft)}
+.aqs .aq-pop-body :is(strong,b) {color:var(--ink)}
+.aqs .aq-info .aq-pop-body > small {display:block}
+.aqs .aq-pop-body > * + * {margin-top:5px}
+.aqs .aq-pop-body .line {gap:5px}
+.aqs .aq-pop-body .row {white-space:normal}
 .aqs .aq-grid {font-size:12px; min-width:0; line-height:1.25}
 .aqs .aq-line {
   display:grid; grid-template-columns:minmax(54px,1.12fr) minmax(23px,.41fr) minmax(28px,1fr) 45px 47px;
@@ -130,12 +150,15 @@ export function Styles() {
 .aqs .aq-detail > .box+.box {border-top:1px solid var(--line);padding-top:12px}
 .aqs.aq-main .pad {max-width:940px; padding:14px 18px;gap:10px}
 .aqs :is(.aq-line,.aq-icon,.aq-mode button,.aq-brief):focus-visible {outline-offset:-1px}
+.aqs .aq-key :is(.aq-token-summary,.aq-cap-summary) {display:none}
 @container (max-width:720px) {
+ .aqs .aq-key .aq-token-summary {display:inline}
  .aqs .aq-wide .aq-line {grid-template-columns:minmax(82px,1fr) 36px minmax(44px,1.55fr) 45px 108px 56px;gap:6px;padding:4px 7px}
  .aqs .aq-wide .aq-tokens {display:none}
  .aqs .aq-wide .aq-sub {padding-left:4px}
 }
 @container (max-width:525px) {
+ .aqs .aq-key .aq-cap-summary {display:inline}
  .aqs.aq-main .pad {padding:9px;gap:8px}
  .aqs .aq-wide .aq-line {grid-template-columns:minmax(70px,.86fr) 28px minmax(28px,1fr) 42px 53px;gap:5px; min-height:27px}
  .aqs .aq-wide :is(.aq-name,.aq-sub) {font-size:12px}

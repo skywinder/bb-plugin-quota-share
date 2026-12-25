@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-quota-share-peers",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -13,7 +13,7 @@
   },
   "bb": {
     "name": "Quota Share",
-    "description": "Личные квоты в BB, статистика сессий и моделей, автостоп и необязательная синхронизация с собственным сервером.",
+    "description": "Track usage by subscription, session and model. Pause at your quota and sync with an optional Hub.",
     "server": "./server.ts",
     "app": "./app.tsx",
     "branding": {

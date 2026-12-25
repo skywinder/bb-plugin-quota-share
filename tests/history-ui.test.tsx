@@ -20,7 +20,7 @@ const first: Session = {
 };
 const sessions = [
   first,
-  { ...first, threadId: "b", session: "2", title: "ОТЧЁТ" },
+  { ...first, threadId: "b", session: "2", title: "REPORT" },
   { ...first, model: "gpt" },
 ];
 const data: History = {
@@ -38,25 +38,25 @@ describe("Local history view", () => {
   it("scales daily bars to the peak and distinguishes missing days from recorded zeros", () => {
     const html = render();
     expect(html.match(/data-missing="true"/g)).toHaveLength(4);
-    expect(html).toContain("Неполная история · учёт с");
-    expect(html).toContain("60 ток. · часть дня");
-    expect(html).toContain("0 ток.");
+    expect(html).toContain("Partial history · since");
+    expect(html).toContain("60 tokens · partial day");
+    expect(html).toContain("0 tokens");
     expect(html).toContain("height:50%");
     expect(html).toContain("height:100%");
-    expect(html).toContain("Пик · ");
-    expect(render({ since: data.start })).toContain("в журнале есть пропуски");
+    expect(html).toContain("Peak · ");
+    expect(render({ since: data.start })).toContain("gaps in log");
   });
   it("normalizes cache reads against all input, keeps reasoning in output and groups a multi-model session", () => {
     const html = render();
     expect(html).toContain("80%");
-    expect(html).toContain("Выход · 30");
-    expect(html).toContain("Сессии · 2");
-    expect(html).toContain("Модели · 2");
+    expect(html).toContain("Output · 30");
+    expect(html).toContain("Sessions · 2");
+    expect(html).toContain("Models · 2");
     expect(html).toMatch(/&lt;Demo&gt;<\/button><strong>120<\/strong>/);
     expect(html).not.toContain("<Demo>");
   });
   it("recalculates search results across model or title matches", () => {
-    expect(filterHistory(sessions, "  отчёт ")).toMatchObject({
+    expect(filterHistory(sessions, "  report ")).toMatchObject({
       tokens: 60,
       models: [{ model: "gemini", tokens: 60 }],
     });
@@ -72,7 +72,7 @@ describe("Local history view", () => {
   });
   it("shows an empty local ledger without chart or invalid percentages", () => {
     const html = render({ sessions: [], tokens: 0, models: [], incomplete: false, days: [] });
-    expect(html).toContain("За этот период нет записей");
-    expect(html).not.toMatch(/Неполная|NaN|Infinity|<button/);
+    expect(html).toContain("No activity this period");
+    expect(html).not.toMatch(/Partial|NaN|Infinity|<button/);
   });
 });

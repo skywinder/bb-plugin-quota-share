@@ -1,3 +1,4 @@
+import { Info } from "./Info.js";
 import { useState } from "react";
 import type { CompactSnapshot, CompactWindow, QuotaWindow } from "../types.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
@@ -28,12 +29,12 @@ export function periodName(w: Row) {
     family = parts[1].trim();
     const unit = parts[3].toLowerCase();
     const days = /^[wн]/.test(unit);
-    period = String(Number(parts[2]) * (days ? 7 : 1)) + (/^[hч]/.test(unit) ? "ч" : "д");
-  } else if (/^(weekly( limit)?|неделя)$/i.test(label)) period = "7д";
-  else if (/^(daily( limit)?|сутки)$/i.test(label)) period = "24ч";
-  else if (/^(month(ly)?( limit)?|месяц( utc)?)$/i.test(label)) period = "мес";
+    period = String(Number(parts[2]) * (days ? 7 : 1)) + (/^[hч]/.test(unit) ? "h" : "d");
+  } else if (/^(weekly( limit)?|неделя)$/i.test(label)) period = "7d";
+  else if (/^(daily( limit)?|сутки)$/i.test(label)) period = "24h";
+  else if (/^(month(ly)?( limit)?|utc month|месяц( utc)?)$/i.test(label)) period = "1mo";
   else if (/^(five.hour( limit)?|session)$/i.test(label) && w.end && w.end - w.start === 18000000)
-    period = "5ч";
+    period = "5h";
   if (
     family.toLowerCase() === w.provider.toLowerCase() ||
     family.toLowerCase() === providerName(w.provider).toLowerCase()
@@ -57,8 +58,7 @@ export function grouped(windows: readonly Row[]) {
     const peers = result.filter((g) => g.name.toLowerCase() === group.name.toLowerCase());
     if (peers.length > 1) {
       const w = group.rows[0];
-      group.hint =
-        "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
+      group.hint = "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
     }
     const families = new Map<string, Row[]>();
     for (const w of group.rows) {
@@ -72,63 +72,56 @@ export function grouped(windows: readonly Row[]) {
   return result;
 }
 function clock(ms: number) {
-  return new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 export function remaining(end: number | null, now: number) {
   if (!end) return "—";
   const minutes = Math.ceil((end - now) / 60000);
   if (minutes <= 0) return "↻";
-  if (minutes < 60) return minutes + "м";
+  if (minutes < 60) return minutes + "m";
   const h = Math.floor(minutes / 60);
-  if (h < 24) return h + "ч" + (minutes % 60 ? " " + (minutes % 60) + "м" : "");
-  return Math.floor(h / 24) + "д" + (h % 24 ? " " + (h % 24) + "ч" : "");
+  if (h < 24) return h + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
+  return Math.floor(h / 24) + "d" + (h % 24 ? " " + (h % 24) + "h" : "");
 }
 const expired = (w: Row, now: number) => w.end !== null && w.end <= now;
 const old = (w: Row, now: number) => !!w.asOf && (w.stale || now - w.asOf > 180000 || expired(w, now));
 // The built-in calendar fallback isn't a provider reset.
-const isLocalMonth = (w: Row) => !w.asOf && w.label === "Месяц UTC";
+const isLocalMonth = (w: Row) => !w.asOf && w.label === "UTC month";
 const partial = (w: Row) =>
   "partial" in w ? w.partial : w.incomplete || (!!w.mac && w.mac.status !== "ready");
 const low = (w: Row) => ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
-const amount = (w: Row) =>
-  w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed;
+const amount = (w: Row) => (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed);
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
 const own = (w: Row) => percent(amount(w), w.source !== "budget");
 const goal = (w: Row) =>
   w.source === "budget"
     ? ("budgetWeighted" in w ? w.budgetWeighted : w.policy.unit === "weighted")
-      ? "взвешенного бюджета"
-      : "моего бюджета токенов"
-    : "подписки";
+      ? "weighted budget"
+      : "token budget"
+    : "plan";
 function description(w: Row, now: number) {
   return [
     providerName(w.provider) + " · " + w.label,
-    w.blocked
-      ? action(w) === "reject"
-        ? "Отправка закрыта"
-        : "Пауза"
-      : w.warning
-        ? "Близко к порогу"
-        : "",
-    w.total == null ? "Нет показаний провайдера" : "Вся подписка " + percent(w.total),
+    w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
+    w.total == null ? "No provider reading" : "Plan " + percent(w.total),
     amount(w) != null &&
-      "Мой расход " +
+      "Mine " +
         own(w) +
-        " из " +
+        " of " +
         percent(w.cap) +
         " " +
         goal(w) +
         " (" +
         percent(ownRatio(w), w.source !== "budget") +
-        " квоты)",
-    w.allowance !== w.cap && "Лимит компьютера " + percent(w.allowance),
-    count(w.tokens) + " ток.",
-    w.end ? (isLocalMonth(w) ? "Конец месяца UTC " : "Сброс ") + dateTime(w.end) : "Сброс неизвестен",
-    old(w, now) && "Устарело",
-    partial(w) && "Неполный учёт",
-    low(w) && "Низкая точность",
-    w.asOf && "Проверка " + dateTime(w.asOf),
+        " of my cap)",
+    w.allowance !== w.cap && "Device cap " + percent(w.allowance),
+    count(w.tokens) + " tokens",
+    w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset unknown",
+    old(w, now) && "Stale",
+    partial(w) && "Partial data",
+    low(w) && "Low confidence",
+    w.asOf && "Checked " + dateTime(w.asOf),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -191,21 +184,21 @@ export function UsageGrid({
     .filter((w) => w.end && w.end > now && !old(w, now) && !w.approximateStart && !isLocalMonth(w))
     .sort((a, b) => a.end! - b.end!)[0];
   const reset = visible.find((w) => w.id === focus) ?? nearest ?? (folded ? current : undefined);
-  if (!windows.length) return <small>Нет данных о подписках</small>;
+  if (!windows.length) return <small>No plans yet</small>;
   return (
     <div
       className={"aq-grid" + (wide ? " aq-wide" : "") + (mine ? " aq-mine" : "")}
       role="group"
-      aria-label="Подписки и периоды"
+      aria-label="Plans and periods"
     >
       {wide && (
         <div className="aq-line aq-heading" aria-hidden="true">
-          <span className="aq-name">Провайдер</span>
-          <span>Период</span>
-          <span className="aq-barhead">Подписка</span>
-          <span className="aq-personal">Моё / лимит</span>
-          <span className="aq-tokens">Токены</span>
-          <span className="aq-time">Сброс</span>
+          <span className="aq-name">Provider</span>
+          <span>Period</span>
+          <span className="aq-barhead">Plan</span>
+          <span className="aq-personal">Me / cap</span>
+          <span className="aq-tokens">Tokens</span>
+          <span className="aq-time">Reset</span>
         </div>
       )}
       {grouped(visible).map((g) => {
@@ -245,9 +238,7 @@ export function UsageGrid({
                   title={detail}
                   aria-label={detail}
                   aria-pressed={wide ? w.id === chosen : undefined}
-                  aria-expanded={
-                    wide && expanded !== undefined ? w.id === chosen && expanded : undefined
-                  }
+                  aria-expanded={wide && expanded !== undefined ? w.id === chosen && expanded : undefined}
                   className={"aq-line" + (stale ? " aq-old" : "")}
                   onClick={() => onSelect(w.id)}
                   onMouseEnter={() => highlight(w.id)}
@@ -283,18 +274,14 @@ export function UsageGrid({
                   </span>
                   <span className="aq-period clip">{period}</span>
                   <span className={"aq-track " + (value == null ? "aq-missing" : tone)}>
-                    {value !== null && (
-                      <span style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />
-                    )}
+                    {value !== null && <span style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />}
                   </span>
                   <span className={"aq-value " + (tone === "good" ? "" : tone)}>{readout}</span>
                   {wide && (
                     <>
-                      <span
-                        className={"aq-personal " + (w.blocked ? "danger" : w.warning ? "warn" : "")}
-                      >
+                      <span className={"aq-personal " + (w.blocked ? "danger" : w.warning ? "warn" : "")}>
                         {expired(w, now) || amount(w) == null ? "—" : own(w) + " / " + percent(w.cap)}
-                        {w.source === "budget" ? " Б" : ""}
+                        {w.source === "budget" ? " B" : ""}
                       </span>
                       <span className="aq-tokens">{shortCount(w.tokens)}</span>
                     </>
@@ -311,21 +298,22 @@ export function UsageGrid({
       <div className="aq-reset">
         {reset && reset.end && !reset.approximateStart && !expired(reset, now) ? (
           <span className="clip" title={description(reset, now)}>
-            {isLocalMonth(reset) ? "Месяц UTC" : "Сброс"} ·{" "}
+            {isLocalMonth(reset) ? "UTC month" : "Reset"} ·{" "}
             {periodName(reset).family || providerName(reset.provider)} {periodName(reset).period} ·{" "}
             {new Date(reset.end).toDateString() === new Date(now).toDateString()
               ? clock(reset.end)
               : dateTime(reset.end)}
           </span>
         ) : (
-          <span>{reset && expired(reset, now) ? "Ожидается сброс" : "Сброс неизвестен"}</span>
+          <span>{reset && expired(reset, now) ? "Reset pending" : "Reset unknown"}</span>
         )}
-        {wide && (
-          <span className="aq-legend">
-            {windows.some(partial) && "* неполные данные"}
-            {windows.some((w) => w.source === "budget") && " · Б — бюджет"}
-          </span>
-        )}
+        <Info label="Reading the meters">
+          {wide
+            ? "Plan shows total usage. Me / cap compares your usage with your personal limit."
+            : "Total shows plan usage. Mine shows the fraction of your own quota used."}
+          <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
+          {windows.some((w) => w.source === "budget") && <small>B marks a local budget.</small>}
+        </Info>
       </div>
     </div>
   );
@@ -392,35 +380,30 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
   return (
     <div className="aq-mini">
       <div className="aq-head">
-        <strong title="Quota Share">Квоты</strong>
+        <strong title="Quota Share">Quotas</strong>
         {focus?.blocked && (
-          <span className="danger">{action(focus) === "reject" ? "Стоп" : "Пауза"}</span>
+          <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
         )}
         <span className="aq-spacer" />
-        <div className="aq-mode" role="group" aria-label="Что показывать">
-          <button
-            type="button"
-            aria-pressed={!mine}
-            onClick={() => setMine(false)}
-            title="Расход всей подписки"
-          >
-            Всего
+        <div className="aq-mode" role="group" aria-label="Usage view">
+          <button type="button" aria-pressed={!mine} onClick={() => setMine(false)} title="Total plan usage">
+            Total
           </button>
           <button
             type="button"
             aria-pressed={mine}
             onClick={() => setMine(true)}
-            title="Процент моей квоты. 100% — мой лимит"
+            title="My usage as a percentage of my quota"
           >
-            Моё
+            Mine
           </button>
         </div>
-        <IconButton icon="refresh" label={busy ? "Обновление…" : "Обновить"} run={refresh} busy={busy} />
-        <IconButton icon="open" label="Открыть Quota Share" run={() => open(focus?.id)} />
+        <IconButton icon="refresh" label={busy ? "Refreshing…" : "Refresh"} run={refresh} busy={busy} />
+        <IconButton icon="open" label="Open Quota Share" run={() => open(focus?.id)} />
         <IconButton
           icon={folded ? "down" : "up"}
           expanded={!folded}
-          label={folded ? "Все провайдеры" : "Свернуть до одного лимита"}
+          label={folded ? "All providers" : "Show one limit"}
           run={() => {
             fold(!folded);
             saveFold?.(!folded);
@@ -429,7 +412,7 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
       </div>
       {(failed || data.attention) && (
         <div role="status" className="warn">
-          Показания могли устареть
+          Readings may be stale
         </div>
       )}
       <UsageGrid windows={data.windows} now={data.now} onSelect={open} mine={mine} folded={folded} />
@@ -441,11 +424,11 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
           onClick={() => open(focus.id)}
         >
           <span className="clip">
-            {providerName(focus.provider)} · {focus.source === "budget" ? "Бюджет" : "Моё"}
+            {providerName(focus.provider)} · {focus.source === "budget" ? "Budget" : "Mine"}
             {partial(focus) ? " *" : ""}
           </span>
           <strong className={focus.blocked ? "danger" : ""}>
-            {own(focus)} из {percent(focus.cap)}
+            {own(focus)} of {percent(focus.cap)}
           </strong>
         </button>
       )}

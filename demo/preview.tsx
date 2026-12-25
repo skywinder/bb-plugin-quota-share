@@ -15,7 +15,7 @@ function example(id, provider, label, start, end, total, used, personalUsed, pee
     output: Math.ceil(tokens * 0.1),
     reasoning: Math.floor(tokens * 0.04),
     threadId: id + "-thread-" + i,
-    title: ["Расчёт личных квот", "Сводка за неделю", "Новая модель учёта", "Интерфейс для мобильных"][
+    title: ["Quota calculations", "Weekly summary", "Usage tracking", "Mobile layout"][
       i
     ],
     last: now - (i + 1) * 600000,
@@ -86,7 +86,7 @@ const hub = {
 };
 const day = 86400000,
   hour = 3600000;
-const mac = example("mac", "codex", "7 дней", now - 4 * day, now + 3 * day, 72, null, null, null, "", [
+const mac = example("mac", "codex", "7d", now - 4 * day, now + 3 * day, 72, null, null, null, "", [
   ["gpt-6.2-sol", 14500890],
   ["gpt-6.1-terra", 6500300],
   ["gpt-6.2-sol", 45002600],
@@ -159,7 +159,7 @@ function macWindow(policy) {
           reviewTokens: raw[3].tokens,
           checkedAt: mac.asOf,
           status: "ready",
-          skipped: 2,
+          skipped: 0,
           duplicates: 11,
         }
       : undefined,
@@ -167,16 +167,16 @@ function macWindow(policy) {
 }
 const scenario = {
   windows: [
-    example("a", "Codex", "7 дней", now - 4 * day, now + 3 * day, 60, 18, 24, 36, "codex", [
+    example("a", "Codex", "7d", now - 4 * day, now + 3 * day, 60, 18, 24, 36, "codex", [
       ["gpt-5.4", 320120],
       ["gpt-5.4-mini", 121400],
       ["gpt-5.3-codex", 43550],
     ]),
-    example("b", "Codex", "5 часов", now - 3 * hour, now + 2 * hour, 82, 36, 41, 41, "codex", [
+    example("b", "Codex", "5h", now - 3 * hour, now + 2 * hour, 82, 36, 41, 41, "codex", [
       ["gpt-5.4", 181250],
       ["gpt-5.3-codex", 32890],
     ]),
-    example("c", "Claude Code", "7 дней", now - day, now + 6 * day, 53, null, null, null, "", [
+    example("c", "Claude Code", "7d", now - day, now + 6 * day, 53, null, null, null, "", [
       ["claude-opus-4-6", 152250],
       ["claude-sonnet-4-6", 77300],
     ]),
@@ -229,9 +229,9 @@ async function loadHistory(subscription, period) {
   };
 }
 const pause = {
-  title: "Расчёт личных квот",
+  title: "Quota calculations",
   threadId: "a-thread-0",
-  reason: "Codex · 7 дней · лимит компьютера 40% из 40%",
+  reason: "Codex · 7d · device cap 40% of 40%",
   state: "queued",
   count: 1,
 };
@@ -258,10 +258,10 @@ function Preview() {
     <DashboardView
       data={data}
       loadHistory={loadHistory}
-      openThread={(id) => window.alert("Пример перехода к треду " + id)}
+      openThread={(id) => window.alert("Preview thread " + id)}
       act={async (a) => {
         if (a.type === "disconnect" || a.type === "join")
-          throw Error("В примере подключение к Hub отключено.");
+          throw Error("Hub connections are disabled in the preview.");
         setData((d) => ({
           ...d,
           now: Date.now(),

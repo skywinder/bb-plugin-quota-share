@@ -217,7 +217,7 @@ it("rejects a calibration when another device reports activity in the same perio
     ],
   });
   l.set("tokensSynced:" + w.id, 100);
-  expect(() => l.calibrate(w.id, "finish", now + 3)).toThrow(/другого устройства/);
+  expect(() => l.calibrate(w.id, "finish", now + 3)).toThrow(/another device/);
   expect(l.windows(now + 4)[0]).toMatchObject({ calibrating: false, used: null });
 });
 
@@ -321,7 +321,7 @@ it("excludes incomplete first snapshots from calibration, permits a later clean 
   l.calibrate(id, "start", now);
   l.ingest(event("1", 20, { at: now + 1, incomplete: true }));
   observe(l, 11, now + 2);
-  expect(() => l.calibrate(id, "finish", now + 3)).toThrow(/пропуски/);
+  expect(() => l.calibrate(id, "finish", now + 3)).toThrow(/gaps/);
   expect(new Ledger(l.db).windows(now + 3)[0]).toMatchObject({
     incomplete: true,
     used: null,
@@ -363,7 +363,7 @@ it("requires a new provider reading before beginning a sample after recent work"
   observe(l, 10);
   l.ingest(event("new", 100, { at: now + 1 }));
   const w = l.windows(now + 2)[0];
-  expect(() => l.calibrate(w.id, "start", now + 2)).toThrow(/последнего ответа/);
+  expect(() => l.calibrate(w.id, "start", now + 2)).toThrow(/last response/);
   observe(l, 11, now + 3);
   l.calibrate(w.id, "start", now + 4);
   expect(l.windows(now + 4)[0].calibrating).toBe(true);

@@ -1,24 +1,25 @@
-const integer = new Intl.NumberFormat("ru-RU");
-const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
-const date = new Intl.DateTimeFormat("ru-RU", {
+const integer = new Intl.NumberFormat("en-US");
+const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+const date = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
+  hourCycle: "h23",
 });
 
 export const count = (value: number) => integer.format(value);
-export const dateTime = (ms: number | null) => (ms ? date.format(ms) : "нет данных");
+export const dateTime = (ms: number | null) => (ms ? date.format(ms) : "—");
 
 export function shortCount(value: number) {
   if (value < 10_000) return count(value);
-  if (value < 1_000_000) return decimal.format(value / 1_000) + " тыс.";
-  return decimal.format(value / 1_000_000) + " млн";
+  if (value < 1_000_000) return decimal.format(value / 1_000) + "K";
+  return decimal.format(value / 1_000_000) + "M";
 }
 
 export function percent(value: number | null, estimate = false) {
   if (value === null || !Number.isFinite(value)) return "—";
-  if (value > 0 && value < 0.1) return "<0,1%";
+  if (value > 0 && value < 0.1) return "<0.1%";
   if (value > 99.95 && value < 100) return "<100%";
   return (estimate && value !== 0 ? "≈" : "") + decimal.format(value) + "%";
 }
@@ -28,15 +29,15 @@ export function ratio(used: number | null, limit: number | null) {
 }
 
 export function resetIn(end: number | null, now: number): string {
-  if (!end) return "Сброс неизвестен";
+  if (!end) return "Reset unknown";
   const minutes = Math.ceil((end - now) / 60_000);
-  if (minutes <= 0) return "Ожидается сброс";
+  if (minutes <= 0) return "Reset pending";
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
   const duration = days
-    ? days + " дн. " + (hours % 24) + " ч"
+    ? days + "d " + (hours % 24) + "h"
     : hours
-      ? hours + " ч " + (minutes % 60) + " мин"
-      : minutes + " мин";
-  return "Сброс через " + duration;
+      ? hours + "h " + (minutes % 60) + "m"
+      : minutes + "m";
+  return "Resets in " + duration;
 }
