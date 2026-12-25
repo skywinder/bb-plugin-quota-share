@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-quota-share-peers",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -17,7 +17,7 @@
     "server": "./server.ts",
     "app": "./app.tsx",
     "branding": {
-      "icon": "Gauge"
+      "icon": "./assets/icon.svg"
     }
   },
   "scripts": {
