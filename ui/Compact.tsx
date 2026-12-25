@@ -367,6 +367,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
 
 const icons = {
   refresh: "M20 5v5h-5M4 19v-5h5M5 9a7.5 7.5 0 0 1 13-2l2 3M4 14l2 3a7.5 7.5 0 0 0 13-2",
+  settings: "M4 7h16M4 17h16M9 4v6m6 4v6",
   open: "M6 18 18 6M7 6h11v11",
   up: "m6 15 6-6 6 6",
   down: "m6 9 6 6 6-6",
@@ -418,8 +419,9 @@ type MiniProps = {
   failed?: boolean;
   initialFold?: boolean;
   saveFold?: (folded: boolean) => void;
+  settings?: () => void;
 };
-export function Mini({ data, open, refresh, busy, failed, initialFold = false, saveFold }: MiniProps) {
+export function Mini({ data, open, refresh, busy, failed, initialFold = false, saveFold, settings }: MiniProps) {
   const [folded, fold] = useState(initialFold);
   const focus = priority(data.windows, data.now);
   return (
@@ -432,6 +434,7 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
         <span className="aq-spacer" />
         <IconButton icon="refresh" label={busy ? "Refreshing…" : "Refresh"} run={refresh} busy={busy} />
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
+        {settings && <IconButton icon="settings" label="Display settings" run={settings} />}
         <IconButton
           icon={folded ? "down" : "up"}
           expanded={!folded}

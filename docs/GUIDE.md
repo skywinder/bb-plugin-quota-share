@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.1'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install in the 0.7.x range, run `bb plugin update quota-share-peers --range '^0.8.0'` once. Plain `bb plugin update quota-share-peers` stays within the saved 0.7.x range. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.8.1'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.0/Quota-Share-0.8.0.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.1/Quota-Share-0.8.1.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -32,7 +32,11 @@ An ≈ marks an estimate. A dash means there is no reliable value. If a percenta
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
-**Details** adds the reset time, a forecast, sync times, the split between BB and Codex outside BB, sessions and models. The sidebar shows the same colors for all periods and names each person's share of the most urgent one.
+**Details** adds the reset time, a forecast, sync times, the split between BB and Codex outside BB, sessions and models. The bottom-left footer shows the same colors for all periods and names each person's share of the most urgent one.
+
+## Choose where Quota Share appears
+
+Open **Display settings** from the Quota Share footer, or find **Quota Share** in BB Settings. Enable the bottom-left footer, the left navigation shortcut, or both. Clear both to hide them. Choose **Apply and reload** to save the placement in the current app or browser. You can still open **Quotas & friends** from BB Settings.
 
 ## Set your quota
 

@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. Set your quota, see 
 
 Quota Share starts locally. On a Mac you can include Codex used outside BB. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.8.0) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.0/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.8.1) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.1/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -13,13 +13,13 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.1'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** For a 0.7.x Git install, run `bb plugin update quota-share-peers --range '^0.8.0'` once. Plain `bb plugin update quota-share-peers` stays within the saved 0.7.x range. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.8.1'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.8.0.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.0/Quota-Share-0.8.0.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.8.1.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.1/Quota-Share-0.8.1.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Read your usage
 
@@ -30,7 +30,7 @@ bb quota-share-peers status --json
 - If the provider reports several periods, choose one next to the name. The bar and all figures follow it. Overlapping periods are never added together.
 - **Details** shows sync times, sessions, models and the split between BB and Codex outside BB. **History** there covers 7 or 30 days from the BB ledger.
 
-The sidebar shows the same colors for every period and names each person's share of the most urgent one. The **Quota Share** thread tab lists up to 200 recent turns.
+Open **Quota Share** at the bottom left of BB. The footer shows the same colors for every period and names each person's share of the most urgent one. Its **Display settings** button opens the placement controls. You can also reach them from the Quota Share settings in BB after hiding the footer.
 
 ## Set quotas
 
@@ -107,7 +107,7 @@ BB is the primary data source. A request count cannot determine Gemini token usa
 - [Recovery](recovery.ts) checks recent local Codex turns for missing model assignments. It compares BB requests, acknowledgments, session, sequence, time and token categories. A successful match updates attribution without adding tokens. Ambiguous records remain separate.
 - [Guard](guard.ts) checks `message.dispatch` locally without a network call. Rejection takes priority over pause and warning. A one-time approval applies to one queue group. **Send now**, work outside BB and in-flight requests can exceed the limit. BB stops a whole thread, so checking the active turn and stopping it cannot be atomic.
 - [Sync](sync.ts) sends cumulative per-model records over HTTPS. Pending records survive restarts. Changing a shared budget or scale creates a separate window, so coordinate changes at the next reset.
-- [Server](server.ts) connects the collector, guard, settings and device key. [BB integration](app.tsx) provides the dashboard, sidebar and thread views. [Hub](hub/) stores plans and device acknowledgments. See [Hub operations](hub/README.md) for pairing, revocation, migration and backup.
+- [Server](server.ts) connects the collector, guard, settings and device key. [BB integration](app.tsx) provides the dashboard and footer. [Hub](hub/) stores plans and device acknowledgments. See [Hub operations](hub/README.md) for pairing, revocation, migration and backup.
 
 ## Build and verify
 

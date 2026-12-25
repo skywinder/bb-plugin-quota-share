@@ -5,7 +5,6 @@ import {
   useRealtime,
   useRpc,
   type ExperimentalSidebarFooterDisclosureProps,
-  type ExperimentalThreadTabProps,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.js";
@@ -14,13 +13,11 @@ import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
 import { Mini, badge, grouped, priority } from "./ui/Compact.js";
-import { ThreadUsage, type ThreadView } from "./ui/ThreadUsage.js";
 
 const path = "quota-share-peers";
 const offline = "BB offline. Showing the last reading.";
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 
-// The compact thread surface never fetches other threads or the full ledger.
 function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {
   const rpc = useRpc<typeof rpcContract>();
   const readRef = useRef(() => read(rpc));
@@ -178,6 +175,16 @@ function BarsIcon({ className }: { className?: string }) {
   );
 }
 const foldKey = path + ".footer.folded";
+const placementKey = path + ".placement";
+function readPlacement() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(placementKey) ?? "null");
+    return { footer: saved?.footer !== false, navigation: saved?.navigation === true };
+  } catch {
+    return { footer: true, navigation: false };
+  }
+}
+
 function readFlag(key: string) {
   try {
     return localStorage.getItem(key) === "1";
@@ -192,7 +199,7 @@ function writeFlag(key: string, value: boolean) {
     /* Ephemeral client. */
   }
 }
-function SmallPanel({ dismiss, inline = false }: { dismiss?: () => void; inline?: boolean }) {
+function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const nav = useBbNavigate();
   const snap = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
   const [refreshing, setRefreshing] = useState(false);
@@ -217,74 +224,71 @@ function SmallPanel({ dismiss, inline = false }: { dismiss?: () => void; inline?
         data={snap.data}
         busy={refreshing}
         failed={failed || snap.failed}
-        initialFold={inline || readFlag(foldKey)}
-        saveFold={inline ? undefined : (value) => writeFlag(foldKey, value)}
+        initialFold={readFlag(foldKey)}
+        saveFold={(value) => writeFlag(foldKey, value)}
+        settings={() => {
+          dismiss();
+          nav.experimental_toSettings();
+        }}
         refresh={() => void refresh()}
         open={(id) => {
-          dismiss?.();
+          dismiss();
           nav.toPluginPanel(path, id ? { subPath: "window/" + id } : undefined);
         }}
       />
     </div>
   );
 }
-function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
-  return <SmallPanel dismiss={dismiss} />;
-}
-
-function ThreadTab({ threadId }: ExperimentalThreadTabProps) {
+function PluginSettings() {
   const nav = useBbNavigate();
-  const snap = useSnapshot<ThreadView>(threadId, (rpc) => rpc.call("thread", { threadId }));
-  const [busy, setBusy] = useState(false);
+  const [initial] = useState(readPlacement);
+  const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
-  if (!snap.data) return <Status {...snap} />;
-  const act: Act = async (action) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await snap.act(action);
-      setError(false);
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const changed = placement.footer !== initial.footer || placement.navigation !== initial.navigation;
   return (
-    <div className="aqs" lang="en" style={{ height: "100%", overflowY: "auto", padding: 12 }}>
+    <form
+      className="aqs flow"
+      lang="en"
+      onSubmit={(event) => {
+        event.preventDefault();
+        try {
+          localStorage.setItem(placementKey, JSON.stringify(placement));
+          window.location.reload();
+        } catch {
+          setError(true);
+        }
+      }}
+    >
       <Styles />
-      {(error || snap.failed) && (
-        <p role="alert" className="danger">
-          {error ? "Check the BB queue." : offline}
-        </p>
-      )}
-      <ThreadUsage
-        key={threadId}
-        data={snap.data}
-        busy={busy}
-        act={act}
-        open={() => nav.toPluginPanel(path)}
-      />
-      <div className="divide" style={{ marginTop: 12 }}>
-        <SmallPanel inline />
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={placement.footer}
+          onChange={(event) => setPlacement({ ...placement, footer: event.target.checked })}
+        />
+        Show in bottom-left footer
+      </label>
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={placement.navigation}
+          onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
+        />
+        Show in left navigation
+      </label>
+      <div className="row">
+        <button type="submit" disabled={!changed}>Apply and reload</button>
+        <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
+          Quotas &amp; friends
+        </button>
       </div>
-    </div>
-  );
-}
-
-function SettingsLink() {
-  const nav = useBbNavigate();
-  return (
-    <div className="aqs">
-      <Styles />
-      <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
-        Quotas &amp; friends
-      </button>
-    </div>
+      {error && <small role="alert">BB couldn’t save your display settings.</small>}
+    </form>
   );
 }
 
 export default definePluginApp((app) => {
+  const { footer, navigation } = readPlacement();
   app.experimental_icons.register({ name: icon, component: BarsIcon });
   app.slots.navPanel({
     id: "dashboard",
@@ -292,36 +296,28 @@ export default definePluginApp((app) => {
     icon,
     title: "Quota Share",
     component: Panel,
-    experimental_useBadge: useNavBadge,
-  });
-  const disclosure = app.experimental_sidebarFooter.register({
-    kind: "disclosure",
-    id: "quota-share-footer",
-    icon,
-    label: "Quota Share",
-    component: Footer,
-  });
-  app.slots.experimental_tab({
-    context: { kind: "thread" },
-    availability: "fixed",
-    id: "quota-share-thread-usage",
-    title: "Quota Share",
-    tooltip: "Thread usage",
-    icon,
-    layout: "flush",
-    component: ThreadTab,
+    experimental_hideFromNavigation: !navigation,
+    experimental_useBadge: footer || navigation ? useNavBadge : undefined,
   });
   app.slots.settingsSection({
     id: "quota-share-settings",
     title: "Quota Share",
-    component: SettingsLink,
-    description: "Limits and sync.",
+    component: PluginSettings,
+    description: "Display, quotas and sharing.",
   });
-  // Show the new control once. Never repeatedly force open a disclosure
-  // after the user closes it or chooses an adjacent BB footer item.
-  const seen = path + ".footer.seen";
-  if (!readFlag(seen)) {
-    writeFlag(seen, true);
-    disclosure.open();
+  if (footer) {
+    const disclosure = app.experimental_sidebarFooter.register({
+      kind: "disclosure",
+      id: "quota-share-footer",
+      icon,
+      label: "Quota Share",
+      component: Footer,
+    });
+    // Open once and let the user decide when to reopen it.
+    const seen = path + ".footer.seen";
+    if (!readFlag(seen)) {
+      writeFlag(seen, true);
+      disclosure.open();
+    }
   }
 });
