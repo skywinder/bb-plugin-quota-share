@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. See your share, the 
 
 Quota Share starts locally. On a Mac you can include Codex Desktop. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.3) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.3/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.4) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -19,7 +19,15 @@ bb quota-share-peers status --json
 
 **Already installed?** Run `bb plugin update quota-share-peers` to update a 0.6.x Git install. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.6.3.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.3/Quota-Share-0.6.3.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.6.4.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-0.6.4.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+
+## Choose subscriptions
+
+Open **Quotas & Hub**. Select a subscription and turn on **Share**, enter its pool ID, then **Save**. Turn off **Share** and save to leave a pool. Hub keeps past totals.
+
+**Show** controls the usage bars and sidebar immediately, including all periods of that subscription. **Shared only** keeps subscriptions with a saved pool, even while the first reading is pending. Hidden subscriptions remain available in settings and History. Visibility never changes tracking, auto-stop or Hub sync.
+
+In **Plan**, the tick marks your limit against the whole plan. In **Mine**, the right edge represents your full allocation and the tick marks how much you have used. For example, 42.5% of the plan with an 85% cap fills 50% of your personal bar. The bar stops at the edge on overrun, while the number shows the full amount.
 
 ## Read your usage
 
@@ -42,7 +50,7 @@ bb quota-share-peers history --days 30 --json
 2. For a reproducible test, use the same window and a shared budget of 1,000,000 tokens. Each member gets 500,000. The provider may bill usage differently.
 3. After an ordinary BB reply, open **Usage → Details**. Check the model, session and tokens. Refresh twice. Without new events, the total should stay the same.
 4. For a shared view, [set up a Hub](hub/README.md). On each computer, go to **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that device's one-time invitation. Select **Connect Hub**.
-5. For the same subscription, enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Members** after the next sync, usually within 30 seconds.
+5. Select the same subscription, turn on **Share** and enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Members** after the next sync, usually within 30 seconds.
 
 Set the same shares locally so they apply offline before the first sync in a new window. Hub fixes the plan for each window when it receives its first report. An operator can explicitly [rebalance the remaining allowance](hub/README.md#rebalance-the-remaining-quota) between a member's devices.
 

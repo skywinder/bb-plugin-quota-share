@@ -15,9 +15,7 @@ function example(id, provider, label, start, end, total, used, personalUsed, pee
     output: Math.ceil(tokens * 0.1),
     reasoning: Math.floor(tokens * 0.04),
     threadId: id + "-thread-" + i,
-    title: ["Quota calculations", "Weekly summary", "Usage tracking", "Mobile layout"][
-      i
-    ],
+    title: ["Quota calculations", "Weekly summary", "Usage tracking", "Mobile layout"][i],
     last: now - (i + 1) * 600000,
   }));
   const tokens = sessions.reduce((n, m) => n + m.tokens, 0);
@@ -262,6 +260,24 @@ function Preview() {
       act={async (a) => {
         if (a.type === "disconnect" || a.type === "join")
           throw Error("Hub connections are disabled in the preview.");
+        if (a.type === "visibility" || a.type === "sharedOnly") {
+          setData((d) => {
+            const display = d.display ?? { sharedOnly: false, hidden: [] };
+            const hidden = new Set(display.hidden);
+            if (a.type === "visibility") {
+              if (a.visible) hidden.delete(a.subscription);
+              else hidden.add(a.subscription);
+            }
+            return {
+              ...d,
+              display: {
+                sharedOnly: a.type === "sharedOnly" ? a.enabled : display.sharedOnly,
+                hidden: [...hidden],
+              },
+            };
+          });
+          return;
+        }
         setData((d) => ({
           ...d,
           now: Date.now(),

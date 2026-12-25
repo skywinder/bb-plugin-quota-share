@@ -80,7 +80,11 @@ const active: QuotaWindow = {
   mac: snapshot,
   ...filterHistory([bb, prior, desktop], ""),
 };
-function renderHTML(overrides: Partial<QuotaWindow> = {}, settings = false) {
+function renderHTML(
+  overrides: Partial<QuotaWindow> = {},
+  settings = false,
+  connected = !!overrides.policy?.pool,
+) {
   return renderToStaticMarkup(
     <DashboardView
       detailId="a"
@@ -88,7 +92,7 @@ function renderHTML(overrides: Partial<QuotaWindow> = {}, settings = false) {
         now,
         since: now - 1200,
         error: null,
-        hub: overrides.policy?.pool
+        hub: connected
           ? {
               member: "alice",
               device: "mac",
@@ -155,7 +159,17 @@ describe("Mac usage dashboard", () => {
     expect(page).toContain("App shares scaled to provider total");
     expect(page).not.toMatch(/My share of usage|Others 0%/);
   });
-  it("shows Codex Desktop locally without a sharing toggle or manual calibration", () => {
+  it("keeps sharing off and unavailable until the Hub is connected", () => {
+    const offline = renderHTML({}, true);
+    expect(offline).toMatch(/<input[^>]*disabled[^>]*>Share<\/label>/);
+    expect(offline).toContain("Connect in Hub sync");
+    expect(offline).not.toContain("Hub pool ID");
+    const connected = renderHTML({}, true, true);
+    expect(connected).toMatch(/<input type="checkbox"\/?>Share<\/label>/);
+    expect(connected).not.toContain("Hub pool ID");
+    expect(connected).not.toContain("Unsaved changes");
+  });
+  it("shows Codex Desktop locally without pool consent or manual calibration", () => {
     expect(render({}, true)).toContain("Include Codex Desktop on this Mac");
     expect(render({}, true)).not.toMatch(
       /Start calibration|Unsaved changes|Share combined BB and Codex Desktop usage with the Hub/,
@@ -184,7 +198,9 @@ describe("Mac usage dashboard", () => {
       shareDesktop: false,
     });
     const html = renderHTML({ policy: { ...active.policy, pool: "team" } }, true);
-    expect(html).toContain("Confirm sharing or clear the pool ID");
+    expect(html).toContain("Confirm sharing or turn off Share");
+    expect(html).toMatch(/<input[^>]*checked[^>]*>Share<\/label>/);
+    expect(html).toMatch(/Hub pool ID<input[^>]*required[^>]*value="team"/);
     expect(html).toContain("including tokens already used");
     expect(html).toMatch(
       /<input[^>]*required[^>]*>Share combined BB and Codex Desktop usage with the Hub/,
@@ -201,7 +217,7 @@ describe("Mac usage dashboard", () => {
     expect(html).toContain('aria-label="Shared data"');
     expect(html).toContain('aria-label="Codex Desktop details"');
     expect(html).not.toContain("including tokens already used");
-    expect(html).not.toContain("clear the pool ID first");
+    expect(html).not.toContain("turn off Share and save first");
     expect(html).toContain("About automatic estimates");
     expect(html).not.toMatch(/Start calibration|Unsaved changes|Desktop tracking stays on/);
     expect(html).not.toMatch(

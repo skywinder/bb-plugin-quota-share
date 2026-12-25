@@ -222,8 +222,32 @@ describe("Quota Share dashboard", () => {
       },
       true,
     );
-    expect(connected).toContain("Hub pool ID");
+    expect(connected).toContain(">Share</label>");
+    expect(connected).not.toContain("Hub pool ID");
     expect(connected).toContain("Disconnect device");
     expect(connected).not.toContain("One-time invite");
   });
+});
+
+it("filters Usage and falls back to a visible selection while keeping all settings reachable", () => {
+  const linked = {
+    ...sample,
+    id: "s",
+    subscription: "team",
+    provider: "gemini-cli",
+    policy: { ...sample.policy, pool: "pair" },
+    shared: false,
+  };
+  const windows = [sample, linked, { ...linked, id: "s2", label: "5h" }];
+  const display = { sharedOnly: true, hidden: [] };
+  const usage = render({ windows, display });
+  expect(usage).toContain("Gemini CLI");
+  expect(usage).not.toContain("Codex");
+  expect(usage.match(/class="aq-line"/g)).toHaveLength(2);
+  const allHidden = { ...display, hidden: ["team"] };
+  expect(render({ windows, display: allHidden })).toContain("Manage subscriptions");
+  const settings = render({ windows, display: allHidden }, true);
+  expect(settings.match(/aria-label="Show Gemini CLI"/g)).toHaveLength(1);
+  expect(settings).toContain('aria-label="Show Codex"');
+  expect(settings).toContain("Pending");
 });

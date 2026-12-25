@@ -13,7 +13,18 @@ bb quota-share-peers status --json
 
 For an existing Git install in the 0.6.x range, run `bb plugin update quota-share-peers`. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.3/Quota-Share-0.6.3.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-0.6.4.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+
+## Choose subscriptions
+
+Open **Quotas & Hub** and select a subscription by name. Its status is **Local**, **Pending** (assigned to a pool but awaiting a report), or **Shared**. Each subscription has two independent controls.
+
+- **Show** changes visibility immediately for all its periods. The setting stays on this BB server. **Shared only** filters out local subscriptions, while remembering individual preferences. Uncheck the filter to restore local subscriptions. If the list is empty, use **Manage subscriptions**.
+- **Share** enables Hub sync after you enter a pool ID and save. Turn it off and save to stop syncing. Earlier totals remain on the Hub.
+
+Hiding a subscription preserves history, local tracking, alerts, auto-stop and current sharing. Open **History** to review hidden subscriptions.
+
+On the **Plan** scale (sidebar **Total**), the fill is the provider total and the tick is your cap. A fixed token budget has a different unit and does not put a tick on the provider scale. On **Mine**, the tick follows your usage and 100% is your personal allocation. For example, spending 42.5% of the plan against an 85% cap uses 50% of your allowance. A missing or stale reading has no tick. Overruns keep their numeric value even when the bar is full.
 
 ## Read the sidebar
 
@@ -42,11 +53,11 @@ Without Hub each installation has its own ledger. It cannot verify other devices
 
 This requires a local BB server on the same Mac as Codex. The first connection needs at least one matching BB step in the current window. Quota Share compares BB records with the local index and logs under `~/.codex`.
 
-1. Select Codex in **Quotas & Hub**. If the subscription already has a pool ID, clear it and save first.
+1. Select Codex in **Quotas & Hub**. If it already has a pool, turn off **Share** and save first.
 2. Enable **Include Codex Desktop on this Mac** and save. Open **Usage → Details** to see BB, Desktop and their combined total. Matched steps count once. Filter the breakdown by app to compare models and sessions.
-3. To sync the combined usage, enter the pool ID, select **Share combined BB and Codex Desktop usage with the Hub** and save. This choice applies to the selected subscription. Other members see combined model totals and available percentages from the start of the window, including earlier recorded usage. The app split stays on your Mac.
+3. To sync the combined usage, turn on **Share**, enter the pool ID, select **Share combined BB and Codex Desktop usage with the Hub** and save. This choice applies to the selected subscription. Other members see combined model totals and available percentages from the start of the window, including earlier recorded usage. The app split stays on your Mac.
 
-To stop sharing, clear the pool ID or withdraw consent and save. Disconnecting from Hub also preserves the local Desktop snapshot. Totals already sent remain on the server. Turning off Desktop tracking itself removes the local snapshot and returns to BB-only tracking.
+To stop sharing, turn off **Share** or withdraw consent and save. Disconnecting from Hub also preserves the local Desktop snapshot. Totals already sent remain on the server. Turning off Desktop tracking itself removes the local snapshot and returns to BB-only tracking.
 
 Auto-stop in BB uses the combined total. It cannot stop work in Codex Desktop. A combined Mac total supports a budget or automatic estimates. Manual calibration requires BB-only tracking.
 
@@ -73,10 +84,10 @@ BB's **Send now** bypasses the queue check. In-flight work and delayed events ca
 The operator [starts the Hub](../hub/README.md) and issues one invitation per computer. Participants can use different networks.
 
 1. Open **Quotas & Hub → Hub sync → Connect a device**. Enter an HTTPS origin such as `https://quota.example.org` in **Hub URL**. Use no path. Paste your **One-time invite** and select **Connect Hub** within 15 minutes.
-2. Select a subscription and enter the **Hub pool ID** supplied by the operator. Use a different ID for each subscription. Agree on the accounting mode, window, budget and units. If Desktop is enabled, confirm sharing the combined counters.
+2. Select a subscription, enable **Share** and enter the **Hub pool ID** supplied by the operator. Use a different ID for each subscription. Agree on the accounting mode, window, budget and units. If Desktop is enabled, confirm sharing the combined counters.
 3. Save and open **Usage → Details → Members**. Allow about 30 seconds for sync. If a member is missing, compare pool IDs, reset times, window labels and budgets.
 
-During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Set local shares in advance. They apply until the first successful sync of the next window. Clear the pool ID to leave one pool, or select **Disconnect device** to leave all of them.
+During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Set local shares in advance. They apply until the first successful sync of the next window. Turn off **Share** and save to leave one pool, or select **Disconnect device** to leave all of them.
 
 Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. It does not send thread names or IDs, text, project paths, email or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
 

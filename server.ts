@@ -1,6 +1,6 @@
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import type { CompactSnapshot, Dashboard, QuotaWindow } from "./types.js";
+import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } from "./types.js";
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
@@ -63,7 +63,18 @@ const policy = z.strictObject({
     .trim()
     .regex(/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/),
 });
+const subscriptionId = z.string().regex(/^[a-f0-9]{32}$/);
+const displaySchema = z.strictObject({
+  sharedOnly: z.boolean(),
+  hidden: z.array(subscriptionId),
+});
 const action = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("visibility"),
+    subscription: subscriptionId,
+    visible: z.boolean(),
+  }),
+  z.strictObject({ type: z.literal("sharedOnly"), enabled: z.boolean() }),
   z.strictObject({
     type: z.literal("save"),
     subscription: z.string().min(1),
@@ -145,6 +156,7 @@ const windowSummary = z.object({
   shared: z.boolean(),
 });
 const compact = z.strictObject({
+  hasHidden: z.boolean().optional(),
   now: amount,
   attention: z.boolean(),
   paused: amount.int(),
@@ -160,6 +172,7 @@ const compact = z.strictObject({
   ),
 });
 const dashboard = z.object({
+  display: displaySchema.optional(),
   since: amount.optional(),
   windows: z.array(
     windowSummary.extend({
@@ -197,7 +210,9 @@ const dashboard = z.object({
           reliable: z.boolean(),
         })
         .optional(),
-      personalForecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
+      personalForecast: z
+        .object({ perHour: amount, projected: amount, exhaustion: nullable })
+        .optional(),
       forecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       models: z.array(stat),
       sessions: z.array(session),
@@ -288,6 +303,10 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   const ledger = new Ledger(bb.storage.database());
+  let display = displaySchema.safeParse(ledger.get("display")).data ?? {
+    sharedOnly: false,
+    hidden: [],
+  };
   const peer = new Peer(ledger, {
     read: async () => (await secrets.get()).syncKey ?? "",
     write: async (secret) => {
@@ -326,11 +345,13 @@ export default async function plugin(bb: BbPluginApi) {
   // explicit allowlist, without copying sessions, user policy or identities.
   const compactSnapshot = (): CompactSnapshot => {
     const now = Date.now();
+    const visible = windows.filter((w) => isVisible(w, display));
     return {
       now,
+      ...(visible.length < windows.length && { hasHidden: true }),
       attention: !!error || !!peer.connection()?.error,
       paused: guard.paused.length,
-      windows: windows.map((w) => ({
+      windows: visible.map((w) => ({
         ...windowSummary.parse(w),
         label: displayLabel(w.label),
         stale: isStale(w, now),
@@ -342,6 +363,7 @@ export default async function plugin(bb: BbPluginApi) {
     };
   };
   const snapshot = (): Dashboard => ({
+    display,
     since,
     windows: windows.map(({ group, contributions, minimum, personalMinimum, ...w }) => ({
       ...w,
@@ -354,6 +376,13 @@ export default async function plugin(bb: BbPluginApi) {
     now: Date.now(),
     error,
   });
+  // Display choices stay local. They never restage Hub records or change dispatch.
+  function saveDisplay(next: NonNullable<Dashboard["display"]>) {
+    ledger.set("display", next);
+    display = next;
+    notify();
+    return snapshot();
+  }
   registerCli(bb, ledger, snapshot);
   const recompute = (stage = false, learn = false) => {
     if (disposed) return;
@@ -410,8 +439,9 @@ export default async function plugin(bb: BbPluginApi) {
     },
     (meta) => !!ledger.find(subKey(meta))?.policy.includeDesktop,
   );
-  since = (ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number })
-    .installed;
+  since = (
+    ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number }
+  ).installed;
   bb.experimental_hooks.on("message.dispatch", (ctx) => guard.dispatch(ctx));
   const refresh = async () => {
     try {
@@ -471,6 +501,15 @@ export default async function plugin(bb: BbPluginApi) {
         busy = true;
         try {
           switch (input.type) {
+            case "sharedOnly":
+              return saveDisplay({ ...display, sharedOnly: input.enabled });
+            case "visibility": {
+              if (!ledger.find(input.subscription)) throw Error("Subscription not found");
+              const hidden = new Set(display.hidden);
+              if (input.visible) hidden.delete(input.subscription);
+              else hidden.add(input.subscription);
+              return saveDisplay({ ...display, hidden: [...hidden] });
+            }
             case "save":
               if (input.policy.pool && !peer.connection()) throw Error("Connect Hub first.");
               peer.invalidate();

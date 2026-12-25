@@ -2,11 +2,13 @@ import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/pl
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_POLICY, Ledger, STALE_MS, subKey } from "../ledger.js";
 import plugin from "../server.js";
+import { Peer } from "../sync.js";
 import type { CompactSnapshot, Dashboard } from "../types.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const fn of dispose.splice(0)) await fn();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -163,4 +165,84 @@ it("keeps calendar month allocations stable and displays the English name on bot
     expect(w).toMatchObject({ label: "UTC month", end: current.end, total: null });
   }
   expect(ledger.windows(now).find((w) => w.id === current.id)?.label).toBe(current.label);
+});
+
+it("filters whole subscriptions without changing Hub sharing, history or offline policy", async () => {
+  const { bb, harness, ledger, read, now, usageLimits } = fixture();
+  const subscription = subKey(meta);
+  const local = { ...meta, provider: "claude-code" };
+  ledger.limits({ ...local, at: now, windows: [] });
+  ledger.configure(subscription, { ...DEFAULT_POLICY, pool: "private-pool" });
+  await plugin(bb);
+  const previous = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(previous.display).toEqual({ sharedOnly: false, hidden: [] });
+  expect(previous.windows).toHaveLength(3);
+  expect(previous.windows.every((w) => !w.shared)).toBe(true);
+  const sync = vi.spyOn(Peer.prototype, "sync");
+  const stage = vi.spyOn(Peer.prototype, "stage");
+  const history = () => harness.callRpc("history", { period: "7d", subscription });
+  const before = await history();
+  await harness.callRpc("action", { type: "sharedOnly", enabled: true });
+  const waiting = await read();
+  expect(waiting.hasHidden).toBe(true);
+  expect(waiting.windows.map((w) => w.subscription)).toEqual([subscription, subscription]);
+  expect(JSON.stringify(waiting)).not.toMatch(/private-|policy|hidden|sharedOnly/);
+  const hide = { type: "visibility", subscription, visible: false };
+  await harness.callRpc("action", hide);
+  const full = (await harness.callRpc("action", hide)) as Dashboard;
+  expect(full.display).toEqual({ sharedOnly: true, hidden: [subscription] });
+  expect(full.windows).toEqual(previous.windows);
+  expect(await read()).toMatchObject({ hasHidden: true, windows: [] });
+  expect(await history()).toEqual(before);
+  expect(JSON.parse((await harness.runCli(["status", "--json"])).stdout).windows).toHaveLength(3);
+
+  const restart = fixture();
+  restart.ledger.set("display", ledger.get("display"));
+  await plugin(restart.bb);
+  const reloaded = (await restart.harness.callRpc("dashboard")) as Dashboard;
+  expect(reloaded.display).toEqual(full.display);
+  await harness.callRpc("action", { type: "sharedOnly", enabled: false });
+  expect((await read()).windows.map((w) => w.subscription)).toEqual([subKey(local)]);
+  await harness.callRpc("action", { ...hide, visible: true });
+  const restored = await read();
+  expect(restored.hasHidden).toBeUndefined();
+  expect(restored.windows).toHaveLength(3);
+  expect(sync).not.toHaveBeenCalled();
+  expect(stage).not.toHaveBeenCalled();
+  expect(usageLimits).not.toHaveBeenCalled();
+});
+
+it("rejects invalid display changes and still pauses a hidden subscription at its limit", async () => {
+  const { bb, harness, ledger, read } = fixture();
+  const subscription = subKey(meta);
+  ledger.configure(subscription, { ...DEFAULT_POLICY, budget: 100000 });
+  await plugin(bb);
+  const hide = { type: "visibility", subscription, visible: false };
+  for (const invalid of [
+    { ...hide, subscription: "invalid" },
+    { ...hide, subscription: "0".repeat(32) },
+    { ...hide, visible: "false" },
+    { ...hide, policy: DEFAULT_POLICY },
+    { type: "sharedOnly", enabled: "true" },
+  ]) {
+    await expect(harness.callRpc("action", invalid)).rejects.toThrow();
+  }
+  await expect(
+    harness.callRpc("action", hide, {
+      experimental_caller: { kind: "plugin", pluginId: "another" },
+    }),
+  ).rejects.toThrow(/another plugin/);
+  expect((await read()).windows).toHaveLength(2);
+  await harness.callRpc("action", hide);
+  const run = harness.registrations.hooks["message.dispatch"]!;
+  const decision = await run(
+    makeMessageDispatchHookContext({
+      host: { id: meta.host },
+      thread: { id: "private-request", providerId: meta.provider },
+      initiator: "user",
+      requestedExecution: { providerId: meta.provider, model: "gpt-6.3-astra" },
+    }),
+  );
+  expect(decision.action).toBe("wait");
+  expect(await read()).toMatchObject({ windows: [], hasHidden: true, paused: 1 });
 });

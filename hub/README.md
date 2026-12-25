@@ -48,10 +48,10 @@ docker compose exec -T hub node cli.mjs invite friend pc
 Each `invite` command prints a **single-use secret valid for 15 minutes**. Send only the intended recipient's code over a private channel. Keep invitations out of logs, tickets and Git. A fresh invitation for an unpaired device invalidates the previous code.
 
 1. In each BB, open **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that computer's invitation. Select **Connect Hub**.
-2. Select the subscription. Enter `test` as the pool ID. Use the same period, budget and units on both devices. For a first check, try a shared budget of 1,000,000 tokens and warnings only.
+2. Select the subscription. Enable **Share** and enter `test` as the pool ID. Use the same period, budget and units on both devices. For a first check, try a shared budget of 1,000,000 tokens and warnings only.
 3. Save on both devices. After both clients report usage, allow about 30 seconds for sync. Compare the members under **Usage → Details**.
 
-For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable Desktop on the Mac before saving the pool ID. Confirm sharing the combined counters for that subscription. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, clear the pool ID and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
+For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable Desktop on the Mac before saving the pool ID. Confirm sharing the combined counters for that subscription. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
 
 Automatic estimates are available in a pool when one device has 100% of its member's share. The plugin does not learn from changes to the shared meter. For multiple devices per member, agree on a budget instead.
 
@@ -80,7 +80,7 @@ docker compose exec -T hub node cli.mjs invite me laptop
 docker compose exec -T hub node cli.mjs invite friend mac
 ```
 
-After pairing, set the matching pool ID for each subscription in BB. Set the same local shares before going offline so they apply until the first sync of a new window. Hub ignores records for unknown pools and devices outside the plan.
+After pairing, turn on **Share** and set the matching pool ID for each subscription in BB. Set the same local shares before going offline so they apply until the first sync of a new window. Hub ignores records for unknown pools and devices outside the plan.
 
 ### Reconnect or replace a device
 

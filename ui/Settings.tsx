@@ -2,6 +2,7 @@ import { modelWeights } from "../weights.js";
 import { useState } from "react";
 import type { Dashboard, Policy, QuotaWindow } from "../types.js";
 import type { Act } from "./Usage.js";
+import { providerName } from "./Compact.js";
 import { Info } from "./Info.js";
 import { dateTime, percent } from "./format.js";
 
@@ -181,17 +182,20 @@ export function PolicyForm({
   const [restoreWeights, setRestoreWeights] = useState(false);
   const weightsChanged =
     restoreWeights || weightLabels.some(([key]) => +weights[key] !== (w.policy.weights?.[key] ?? 1));
-  const [pool, setPool] = useState(w.policy.pool);
+  // Turning Share off drafts an unlink, without forgetting the ID if the user changes their mind.
+  const [sharing, setSharing] = useState(!!w.policy.pool);
+  const [poolId, setPoolId] = useState(w.policy.pool);
+  const pool = sharing ? poolId.trim() : "";
+  const validPool = !sharing || (!!hub && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(poolId));
   const [includeDesktop, setDesktop] = useState(w.policy.includeDesktop ?? false);
   const [approvedPool, approvePool] = useState(
     w.policy.includeDesktop && w.policy.shareDesktop ? w.policy.pool : "",
   );
   const codex = w.provider === "codex";
   const mac = codex && includeDesktop;
-  const sharing = !!pool.trim();
   const desktop = codex ? desktopPolicy(w.policy, mac, pool, approvedPool) : {};
-  const consent = mac && sharing && pool.trim() === approvedPool;
-  const alreadyShared = consent && w.policy.shareDesktop && pool.trim() === w.policy.pool;
+  const consent = mac && !!pool && pool === approvedPool;
+  const alreadyShared = consent && w.policy.shareDesktop && pool === w.policy.pool;
   const disclosure =
     "Members see token totals by model and available quota percentages, including tokens already used this period. Messages, thread titles and app breakdowns stay on this Mac.";
   const [enabled, setEnabled] = useState(w.policy.enabled);
@@ -212,7 +216,8 @@ export function PolicyForm({
     (budget === "" ? null : +budget) !== w.policy.budget ||
     budgetsChanged ||
     weightsChanged ||
-    pool.trim() !== w.policy.pool ||
+    sharing !== !!w.policy.pool ||
+    pool !== w.policy.pool ||
     mac !== !!w.policy.includeDesktop ||
     consent !== !!w.policy.shareDesktop ||
     enabled !== w.policy.enabled ||
@@ -222,12 +227,13 @@ export function PolicyForm({
     +stopGrace !== (w.policy.stopGrace ?? 0) ||
     allowCompact !== (w.policy.allowCompact ?? true) ||
     stopActive !== (w.policy.stopActive ?? true);
+  const canSave = !busy && changed && validPool && !!desktop;
   return (
     <form
       className="flow box"
       onSubmit={(e) => {
         e.preventDefault();
-        if (busy || !changed || !desktop) return;
+        if (!canSave) return;
         const { weights: savedWeights, ...existing } = w.policy;
         void act({
           type: "save",
@@ -258,7 +264,7 @@ export function PolicyForm({
                   cacheWrite: +weights.cacheWrite,
                 },
               }),
-            pool: pool.trim(),
+            pool,
             ...desktop,
           },
         });
@@ -266,17 +272,89 @@ export function PolicyForm({
     >
       <div className="line">
         <div className="row">
-          <h2>{w.provider} · All periods</h2>
+          <h2>{providerName(w.provider)} · All periods</h2>
           <Info label="How quotas work">
             Set your share of the full subscription, then allocate part of it to this device. A Hub plan
             overrides these local shares while connected.
           </Info>
         </div>
-        <label className="row">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          Auto-stop
-        </label>
+        <div className="row">
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={sharing}
+              disabled={!hub && !sharing}
+              onChange={(e) => setSharing(e.target.checked)}
+            />
+            Share
+          </label>
+          {hub ? (
+            <Info label="Pool details">
+              Share this subscription with the Hub. Use the same pool ID, units and budget on each
+              device. Turn off Share and save to stop syncing. The Hub keeps past totals.
+            </Info>
+          ) : (
+            <small>Connect in Hub sync ↓</small>
+          )}
+          <label className="row">
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            Auto-stop
+          </label>
+        </div>
       </div>
+      {sharing && (
+        <div className="flow close">
+          <label>
+            Hub pool ID
+            <input
+              type="text"
+              required
+              value={poolId}
+              onChange={(e) => {
+                setPoolId(e.target.value);
+                approvePool("");
+              }}
+              pattern={"[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}"}
+              maxLength={64}
+              placeholder="Required"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+          {poolId && !validPool && <small className="warn">Invalid pool ID</small>}
+          {mac && validPool && (
+            <>
+              <div className="row">
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={consent}
+                    onChange={(e) => {
+                      approvePool(e.target.checked ? pool : "");
+                      if (!e.target.checked && w.policy.shareDesktop && pool === w.policy.pool)
+                        setSharing(false);
+                    }}
+                  />
+                  Share combined BB and Codex Desktop usage with the Hub
+                </label>
+                {alreadyShared && <Info label="Shared data">{disclosure}</Info>}
+              </div>
+              {!alreadyShared && <small>{disclosure}</small>}
+              {!consent && (
+                <small className="warn" role="status">
+                  Confirm sharing or turn off Share. Desktop tracking stays on.
+                </small>
+              )}
+            </>
+          )}
+          {w.shared && pool === w.policy.pool && (
+            <small>
+              Hub · Me {percent(w.cap)} · Device {percent(w.deviceShare)}
+            </small>
+          )}
+        </div>
+      )}
       <div className="columns">
         <label>
           My share (%)
@@ -324,7 +402,7 @@ export function PolicyForm({
               toward your quota. Auto-stop only affects BB. Manual calibration is unavailable in this
               mode.
               {w.policy.pool &&
-                " To change sources, clear the pool ID first and save. The Hub keeps past totals."}
+                " To change sources, turn off Share and save first. The Hub keeps past totals."}
             </Info>
           </div>
         )}
@@ -647,71 +725,12 @@ export function PolicyForm({
           Saving these changes resets calibration for all periods on this subscription.
         </small>
       )}
-      {(hub || pool) && (
-        <div className="flow close divide">
-          <div className="row">
-            <strong>Sharing</strong>
-            <Info label="Pool details">
-              Use the same pool ID, units and budget on each device. The Hub sets member and device
-              shares. Rebalancing applies only to the remaining quota. To stop sharing, clear the
-              pool ID and save.
-            </Info>
-          </div>
-          <label>
-            Hub pool ID
-            <input
-              type="text"
-              value={pool}
-              onChange={(e) => {
-                setPool(e.target.value);
-                approvePool("");
-              }}
-              pattern={"[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}"}
-              maxLength={64}
-              placeholder="Leave blank for local use"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-          {mac && sharing && (
-            <>
-              <div className="row">
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={consent}
-                    onChange={(e) => {
-                      approvePool(e.target.checked ? pool.trim() : "");
-                      if (!e.target.checked && w.policy.shareDesktop && pool.trim() === w.policy.pool)
-                        setPool("");
-                    }}
-                  />
-                  Share combined BB and Codex Desktop usage with the Hub
-                </label>
-                {alreadyShared && <Info label="Shared data">{disclosure}</Info>}
-              </div>
-              {!alreadyShared && <small>{disclosure}</small>}
-              {!consent && (
-                <small className="warn" role="status">
-                  Confirm sharing or clear the pool ID to save. Desktop tracking stays on.
-                </small>
-              )}
-            </>
-          )}
-          {w.shared && (
-            <small>
-              Hub · Me {percent(w.cap)} · Device {percent(w.deviceShare)}
-            </small>
-          )}
-        </div>
-      )}
       <div className="row">
-        <button type="submit" disabled={busy || !changed || !desktop} className="primary">
+        <button type="submit" disabled={!canSave} className="primary">
           Save
         </button>
         {changed && <small>Unsaved changes</small>}
-        {sharing && pool.trim() !== w.policy.pool && !mac && (
+        {sharing && validPool && pool !== w.policy.pool && !mac && (
           <small>Saving shares BB totals for the current period with the Hub.</small>
         )}
         {!sharing && w.policy.pool && (

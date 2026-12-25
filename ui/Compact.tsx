@@ -73,7 +73,10 @@ export function grouped(windows: readonly Row[]) {
   return result;
 }
 function clock(ms: number) {
-  return new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 export function remaining(end: number | null, now: number) {
   if (!end) return "—";
@@ -176,6 +179,76 @@ export function badge(data: CompactSnapshot) {
   };
 }
 
+// The two scales have different denominators. A provider bar may show
+// an allocation on the same scale. A local token budget never belongs on it.
+const bounded = (n: number) => Math.max(0, Math.min(100, n));
+export function QuotaTrack({
+  value,
+  mine,
+  cap,
+  tone,
+  strip = false,
+  stale = false,
+  label,
+}: {
+  value: number | null;
+  mine: boolean;
+  cap: number | null;
+  tone: string;
+  strip?: boolean;
+  stale?: boolean;
+  label?: string;
+}) {
+  const known = value != null && Number.isFinite(value) && !stale;
+  const end = known ? bounded(value) : 0;
+  const marker = !known ? null : mine ? end : cap != null && cap > 0 ? bounded(cap) : null;
+  return (
+    <span
+      className={["aq-track", strip ? "aq-status-track" : "", known ? tone : "aq-missing"]
+        .filter(Boolean)
+        .join(" ")}
+      role={label && known ? "meter" : undefined}
+      aria-hidden={label && known ? undefined : true}
+      aria-label={label && known ? label + (mine ? " · My quota" : " · Plan") : undefined}
+      aria-valuemin={label && known ? 0 : undefined}
+      aria-valuemax={label && known ? 100 : undefined}
+      aria-valuenow={label && known ? end : undefined}
+      aria-valuetext={label && known ? percent(value) : undefined}
+    >
+      {known && <span style={{ width: end + "%" }} />}
+      {marker !== null && (
+        <i
+          aria-hidden="true"
+          className={"aq-mark " + (mine ? "aq-used" : "aq-cap")}
+          style={{ left: marker + "%" }}
+        />
+      )}
+    </span>
+  );
+}
+
+export function useBarScale() {
+  const key = "quota-share:mine";
+  const [mine, setMine] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  return [
+    mine,
+    (next: boolean) => {
+      setMine(next);
+      try {
+        localStorage.setItem(key, next ? "1" : "0");
+      } catch {
+        /* Session-only in a restricted view. */
+      }
+    },
+  ] as const;
+}
+
 type GridProps = {
   windows: readonly Row[];
   now: number;
@@ -214,7 +287,7 @@ export function UsageGrid({
         <div className="aq-line aq-heading" aria-hidden="true">
           <span className="aq-name">Provider</span>
           <span>Period</span>
-          <span className="aq-barhead">Plan</span>
+          <span className="aq-barhead">{mine ? "Mine" : "Plan"}</span>
           <span className="aq-personal">Me / cap</span>
           <span className="aq-tokens">Tokens</span>
           <span className="aq-time">Reset</span>
@@ -235,7 +308,7 @@ export function UsageGrid({
               const label = family || g.name;
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
               const stale = old(w, now);
-              const value = expired(w, now) ? null : mine ? ownRatio(w) : w.total;
+              const value = expired(w, now) || stale ? null : mine ? ownRatio(w) : w.total;
               const tone =
                 w.blocked || (value != null && value >= 100)
                   ? "danger"
@@ -294,11 +367,13 @@ export function UsageGrid({
                     )}
                   </span>
                   <span className="aq-period clip">{period}</span>
-                  <span className={"aq-track " + (value == null ? "aq-missing" : tone)}>
-                    {value !== null && (
-                      <span style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />
-                    )}
-                  </span>
+                  <QuotaTrack
+                    value={value}
+                    mine={mine}
+                    cap={w.source === "budget" ? null : w.cap}
+                    tone={tone}
+                    stale={stale}
+                  />
                   <span className={"aq-value " + (tone === "good" ? "" : tone)}>{readout}</span>
                   {wide && (
                     <>
@@ -333,9 +408,9 @@ export function UsageGrid({
           <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
         )}
         <Info label="Reading the meters">
-          {wide
-            ? "Plan = total usage. Me / cap = your usage / your limit."
-            : "Total = plan usage. Mine = share of your quota used."}
+          {mine
+            ? "The tick shows how much of your own quota you’ve used. The right edge is 100%."
+            : "The fill shows plan usage. The tick marks your personal cap. Select Mine for your own 0–100% scale."}
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
           {windows.some((w) => w.source === "budget") && <small>B Local budget</small>}
         </Info>
@@ -400,7 +475,7 @@ type MiniProps = {
 };
 export function Mini({ data, open, refresh, busy, failed, initialFold = false, saveFold }: MiniProps) {
   const [folded, fold] = useState(initialFold);
-  const [mine, setMine] = useState(false);
+  const [mine, setMine] = useBarScale();
   const focus = priority(data.windows, data.now);
   return (
     <div className="aq-mini">
@@ -435,7 +510,13 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
           Refresh needed
         </div>
       )}
-      <UsageGrid windows={data.windows} now={data.now} onSelect={open} mine={mine} folded={folded} />
+      {!data.windows.length && data.hasHidden ? (
+        <button type="button" className="link" onClick={() => open()}>
+          Manage subscriptions
+        </button>
+      ) : (
+        <UsageGrid windows={data.windows} now={data.now} onSelect={open} mine={mine} folded={folded} />
+      )}
       {!folded && focus && amount(focus) != null && (
         <button
           type="button"

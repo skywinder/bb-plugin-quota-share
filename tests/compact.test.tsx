@@ -62,7 +62,10 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 
 it("compacts window names and groups only by subscription, never adding overlapping periods", () => {
   expect(periodName(codex)).toEqual({ family: "", period: "7d" });
-  expect(periodName({ ...codex, label: "Codex 5 часов" })).toEqual({ family: "", period: "5h" });
+  expect(periodName({ ...codex, label: "Codex 5 часов" })).toEqual({
+    family: "",
+    period: "5h",
+  });
   expect(periodName({ ...codex, label: "Claude/GPT 7d" })).toEqual({
     family: "Claude/GPT",
     period: "7d",
@@ -119,7 +122,14 @@ it("does not turn an old or local calendar reading into a live provider reset", 
   expect(priority([expired, other], now)).toBe(other);
   expect(text(render([expired]))).not.toContain("97%");
   expect(badge(data([expired]))).toBeNull();
-  const local = { ...other, label: "UTC month", asOf: null, stale: true, total: null, end: now + 60000 };
+  const local = {
+    ...other,
+    label: "UTC month",
+    asOf: null,
+    stale: true,
+    total: null,
+    end: now + 60000,
+  };
   expect(text(render([local]))).toContain("Reset —");
   expect(text(render([local, codex]))).toContain("Reset · Codex");
 });
@@ -152,10 +162,48 @@ it("keeps missing, stale, duplicate-account and budget hovers distinct", () => {
   const plan = { ...other, label: "Gemini 5h", total: 34 };
   expect(badge(data([plan]))?.label).toBe("Gemini 5h · Plan 34%");
   expect(badge(data([{ ...plan, stale: true }]))?.label).toBe("Gemini 5h · Stale");
-  const fixed = { ...codex, partial: false, blocked: false, source: "budget" as const, total: null };
+  const fixed = {
+    ...codex,
+    partial: false,
+    blocked: false,
+    source: "budget" as const,
+    total: null,
+  };
   expect(badge(data([fixed]))?.label).toBe("Codex 7d · Budget 71.9%/50%");
   const pair = data([fixed, { ...fixed, id: "other", subscription: "two" }]);
   expect(badge(pair)?.label).toContain("Codex #1 7d");
   expect(render(pair.windows)).toContain('title="Codex #2 7d');
   expect(badge(data([{ ...plan, label: "Very long ".repeat(30) }]))!.label.length).toBeLessThan(48);
+});
+
+it("marks the cap on the plan and the fraction spent on my 100% scale", () => {
+  const window = {
+    ...codex,
+    personalUsed: 42.5,
+    cap: 85,
+    total: 73,
+    blocked: false,
+  };
+  expect(render([window])).toContain('class="aq-mark aq-cap" style="left:85%"');
+  expect(render([window])).toContain('style="width:73%"');
+  const mine = render([window], false, true);
+  expect(mine).toContain('class="aq-mark aq-used" style="left:50%"');
+  expect(mine).toContain('style="width:50%"');
+  expect(text(mine)).toContain("≈50%");
+  expect(render([codex], false, true)).toContain('class="aq-mark aq-used" style="left:100%"');
+  expect(render([{ ...window, personalUsed: 0 }], false, true)).toContain(
+    'class="aq-mark aq-used" style="left:0%"',
+  );
+});
+
+it("never mixes token budgets with plan ticks or assigns usage to missing data", () => {
+  expect(render([{ ...codex, source: "budget" }])).not.toContain('class="aq-mark');
+  expect(render([other], false, true)).not.toContain('class="aq-mark');
+  expect(render([{ ...codex, stale: true }])).not.toContain('class="aq-mark');
+  expect(render([{ ...codex, total: null }])).not.toContain('class="aq-mark');
+  expect(
+    renderToStaticMarkup(
+      <Mini data={{ ...data([]), hasHidden: true }} open={() => {}} refresh={() => {}} busy={false} />,
+    ),
+  ).toContain("Manage subscriptions");
 });

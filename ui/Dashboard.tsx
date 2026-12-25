@@ -1,4 +1,4 @@
-import { waitingForUsage } from "../types.js";
+import { isVisible, waitingForUsage } from "../types.js";
 import { Info } from "./Info.js";
 import { useState, useEffect } from "react";
 import { filterHistory, HistoryPanel } from "./History.js";
@@ -7,7 +7,15 @@ type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import type { Dashboard, QuotaWindow, EarlierUsage } from "../types.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
-import { UsageGrid, priority, periodName, providerName, IconButton } from "./Compact.js";
+import {
+  UsageGrid,
+  useBarScale,
+  grouped,
+  priority,
+  periodName,
+  providerName,
+  IconButton,
+} from "./Compact.js";
 import { Distribution, clippedEstimate } from "./Distribution.js";
 import { Styles } from "./Styles.js";
 import { Calibration, Connection, PolicyForm } from "./Settings.js";
@@ -412,11 +420,16 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
           <div>
             <span className="num">{percent(personal, approximate)}</span> of {percent(w.cap)}
           </div>
-          <Meter value={ratio(personal, w.cap)} estimate={approximate} label="My quota" />
+          <Meter value={ratio(personal, w.cap)} estimate={approximate} label="My quota" marker />
           <small>
             {left === null
               ? "Insufficient data"
-              : "Left · " + percent(left, approximate) + " " + denominator}
+              : percent(ratio(personal, w.cap), approximate) +
+                " of quota · " +
+                percent(left, approximate) +
+                " " +
+                denominator +
+                " left"}
           </small>
         </div>
         {(!w.mac || w.deviceShare !== 100) && (
@@ -635,6 +648,84 @@ function Overview({ w, now, member }: { w: QuotaWindow; now: number; member?: st
   );
 }
 
+function Subscriptions({
+  data,
+  selected,
+  select,
+  act,
+  busy,
+}: {
+  data: Dashboard;
+  selected: QuotaWindow;
+  select: (id: string) => void;
+  act: Act;
+  busy: boolean;
+}) {
+  const sharedOnly = !!data.display?.sharedOnly;
+  return (
+    <section className="aq-picker" aria-label="Subscriptions">
+      <div className="line">
+        <div className="row">
+          <strong>Subscriptions</strong>
+          <Info label="Display and sharing">
+            Show controls the usage bars on this computer. It never changes tracking, auto-stop or Hub
+            sync. Shared only keeps subscriptions with a saved pool, including those waiting for a
+            reading. Select a subscription to change Share, then save.
+          </Info>
+        </div>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={sharedOnly}
+            disabled={busy}
+            onChange={(e) => void act({ type: "sharedOnly", enabled: e.currentTarget.checked })}
+          />
+          Shared only
+        </label>
+      </div>
+      {grouped(data.windows).map((group) => {
+        const sub = data.windows.find((row) => row.subscription === group.id)!;
+        const name = [group.name, group.hint].filter(Boolean).join(" · ");
+        const chosen = group.id === selected.subscription;
+        const pooled = !!sub.policy.pool;
+        const filtered = sharedOnly && !pooled;
+        const synced = group.rows.some((row) => row.shared);
+        return (
+          <div key={group.id} className={"aq-option" + (chosen ? " selected" : "")}>
+            <button
+              type="button"
+              aria-pressed={chosen}
+              title={name}
+              onClick={() => select(chosen ? selected.id : sub.id)}
+            >
+              <span className="clip">{name}</span>
+              <small className={pooled ? (synced ? "good" : "warn") : ""}>
+                {pooled ? (synced ? "Shared" : "Pending") : "Local"}
+              </small>
+            </button>
+            <label className="row" title={filtered ? "Shared only" : undefined}>
+              <input
+                type="checkbox"
+                aria-label={"Show " + name}
+                checked={isVisible(sub, data.display)}
+                disabled={busy || filtered}
+                onChange={(e) =>
+                  void act({
+                    type: "visibility",
+                    subscription: group.id,
+                    visible: e.currentTarget.checked,
+                  })
+                }
+              />
+              Show
+            </label>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function DashboardView({
   data,
   act,
@@ -655,8 +746,11 @@ export function DashboardView({
   const [period, setPeriod] = useState<Period>("7d");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const w =
-    data.windows.find((it) => it.id === chosen) ?? priority(data.windows, data.now) ?? data.windows[0];
+  const [mine, setMine] = useBarScale();
+  const rows =
+    view === "current" ? data.windows.filter((row) => isVisible(row, data.display)) : data.windows;
+  const w = rows.find((it) => it.id === chosen) ?? priority(rows, data.now) ?? rows[0];
+  const periods = w ? data.windows.filter((item) => item.subscription === w.subscription) : [];
   const hub = data.hub;
   const execute: Act = async (action) => {
     if (busy) return;
@@ -698,6 +792,31 @@ export function DashboardView({
               Quotas &amp; Hub
             </button>
           </div>
+          {view === "current" && data.windows.length > 0 && (
+            <div className="row aq-scale">
+              <div className="aq-mode" role="group" aria-label="Bar scale">
+                <button type="button" aria-pressed={!mine} onClick={() => setMine(false)}>
+                  Plan
+                </button>
+                <button type="button" aria-pressed={mine} onClick={() => setMine(true)}>
+                  Mine
+                </button>
+              </div>
+              {(hub || data.display?.sharedOnly) && (
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={!!data.display?.sharedOnly}
+                    disabled={busy}
+                    onChange={(e) =>
+                      void execute({ type: "sharedOnly", enabled: e.currentTarget.checked })
+                    }
+                  />
+                  Shared only
+                </label>
+              )}
+            </div>
+          )}
           <div className="row">
             {hub && (
               <span className={"tag " + (hub.error ? "warn" : "good")}>
@@ -795,17 +914,24 @@ export function DashboardView({
           </>
         ) : w ? (
           <>
-            <UsageGrid
-              wide
-              now={data.now}
-              windows={data.windows}
-              chosen={w.id}
-              expanded={settings ? undefined : expanded}
-              onSelect={(id) => {
-                setChosen(id);
-                if (!settings) expand(w.id !== id || !expanded);
-              }}
-            />
+            {settings ? (
+              <Subscriptions data={data} selected={w} select={setChosen} act={execute} busy={busy} />
+            ) : (
+              <>
+                <UsageGrid
+                  wide
+                  mine={mine}
+                  now={data.now}
+                  windows={rows}
+                  chosen={w.id}
+                  expanded={expanded}
+                  onSelect={(id) => {
+                    setChosen(id);
+                    expand(w.id !== id || !expanded);
+                  }}
+                />
+              </>
+            )}
             {!settings && (
               <div className="aq-key">
                 <div className="aq-split">
@@ -854,11 +980,23 @@ export function DashboardView({
                 <PolicyForm
                   key={JSON.stringify([w.subscription, w.policy, hub?.url, hub?.member, hub?.device])}
                   w={w}
-                  windows={data.windows.filter((item) => item.subscription === w.subscription)}
+                  windows={periods}
                   hub={hub}
                   busy={busy}
                   act={execute}
                 />
+                {!w.policy.includeDesktop && periods.length > 1 && (
+                  <label>
+                    Calibration period
+                    <select value={w.id} onChange={(e) => setChosen(e.currentTarget.value)}>
+                      {periods.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {!w.policy.includeDesktop && <Calibration key={w.id} w={w} busy={busy} act={execute} />}
               </>
             ) : expanded ? (
@@ -883,6 +1021,13 @@ export function DashboardView({
               </div>
             ) : null}
           </>
+        ) : data.windows.length ? (
+          <div className="box line">
+            <span>No visible subscriptions</span>
+            <button type="button" className="link" onClick={() => setView("settings")}>
+              Manage subscriptions
+            </button>
+          </div>
         ) : (
           <div className="box flow close">
             <h2>No subscription data</h2>

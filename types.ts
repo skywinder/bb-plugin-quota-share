@@ -191,6 +191,7 @@ export type EarlierUsage = {
   models: Stat[];
 };
 export type Dashboard = {
+  display?: { sharedOnly: boolean; hidden: string[] };
   since?: number;
   windows: QuotaWindow[];
   paused: Pause[];
@@ -205,6 +206,13 @@ export type Dashboard = {
   now: number;
   error: string | null;
 };
+// Match the subscription's configured pool even while a period awaits its first Hub sync.
+export function isVisible(
+  w: Pick<QuotaWindow, "policy" | "subscription">,
+  display?: Dashboard["display"],
+) {
+  return !(display?.sharedOnly && !w.policy.pool) && !display?.hidden.includes(w.subscription);
+}
 // Only fields shown in the local sidebar or needed to open a specific window.
 export type CompactWindow = Pick<
   QuotaWindow,
@@ -235,12 +243,15 @@ export type CompactWindow = Pick<
   estimated: boolean;
 };
 export type CompactSnapshot = {
+  hasHidden?: boolean;
   now: number;
   attention: boolean;
   paused: number;
   windows: CompactWindow[];
 };
 export type Action =
+  | { type: "visibility"; subscription: string; visible: boolean }
+  | { type: "sharedOnly"; enabled: boolean }
   | { type: "save"; subscription: string; policy: Policy }
   | { type: "join"; url: string; invite: string }
   | { type: "disconnect" | "refresh" }

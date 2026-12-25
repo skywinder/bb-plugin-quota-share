@@ -9,11 +9,13 @@ export function Meter({
   value,
   label,
   blocked = false,
+  marker = false,
   estimate = false,
 }: {
   value: number | null;
   label: string;
   blocked?: boolean;
+  marker?: boolean;
   estimate?: boolean;
 }) {
   if (value === null)
@@ -28,8 +30,13 @@ export function Meter({
   const n = Math.min(100, Math.max(value, 0));
   const color = blocked || n === 100 ? "var(--stop)" : n >= 80 ? "var(--alert)" : "var(--brand)";
   return (
-    <div className="track" role="img" aria-label={label + " · " + percent(value, estimate)}>
+    <div
+      className={marker ? "track aq-ticked" : "track"}
+      role="img"
+      aria-label={label + " · " + percent(value, estimate)}
+    >
       <span style={{ width: n + "%", background: color }} />
+      {marker && <i aria-hidden="true" className="aq-mark" style={{ left: n + "%" }} />}
     </div>
   );
 }

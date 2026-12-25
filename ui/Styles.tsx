@@ -104,8 +104,12 @@ export function Styles() {
 .aqs .aq-name b {font-size:10px; font-weight:680}
 .aqs .aq-sub {font-weight:450}
 .aqs .aq-category {padding:4px 3px 2px; font-weight:580; font-size:inherit}
-.aqs .aq-track {position:relative; height:4px; border-radius:3px; overflow:hidden; background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.aqs .aq-track {position:relative; height:4px; border-radius:3px; overflow:visible; background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .aqs .aq-track > span {display:block; height:100%; background:currentColor; border-radius:inherit}
+.aqs .aq-ticked {position:relative; overflow:visible}
+.aqs .aq-ticked > span {border-radius:inherit}
+.aqs .aq-mark {position:absolute; pointer-events:none; top:-3px; bottom:-3px; width:2px; border-radius:2px; transform:translateX(-50%); background:var(--ink); box-shadow:0 0 0 1px var(--panel)}
+.aqs .aq-track .aq-used {background:currentColor; width:3px; top:-2px; bottom:-2px}
 .aqs .aq-missing {background:repeating-linear-gradient(120deg,var(--line) 0 2px,transparent 2px 4px)}
 .aqs .aq-period,.aqs .aq-time,.aqs .aq-reset {font-size:11px; color:var(--soft)}
 .aqs :is(.aq-time,.aq-value,.aq-tokens,.aq-personal) {text-align:right}
@@ -126,6 +130,15 @@ export function Styles() {
 .aqs button.aq-icon {width:22px;height:22px; display:inline-grid;place-items:center; padding:0;flex-shrink:0}
 .aqs button.aq-brief {width:100%; padding:2px 3px; margin-top:2px}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
+.aqs .aq-scale {padding:0 4px}
+.aqs .aq-picker {border-radius:10px; padding:5px; border:1px solid var(--line); background:var(--panel)}
+.aqs .aq-picker > .line {padding:3px 8px 6px}
+.aqs .aq-option {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:14px; padding-right:8px; border-radius:6px}
+.aqs .aq-option > button {display:flex; justify-content:space-between; align-items:center; gap:8px; border:0; padding:6px 8px; background:transparent}
+.aqs .aq-option.selected {background:color-mix(in srgb,var(--brand) 9%,transparent)}
+.aqs .aq-option.selected button {font-weight:650}
+.aqs .aq-option label {gap:5px}
+.aqs .aq-option label:has(input:disabled) {opacity:.55}
 .aqs .aq-wide {padding:4px; border:1px solid var(--line); border-radius:10px; background:var(--panel)}
 .aqs .aq-wide .aq-line {grid-template-columns:minmax(96px,1fr) minmax(40px,.48fr) minmax(40px,2fr) 48px 118px 82px 73px; padding:5px 9px; min-height:31px;gap:10px}
 .aqs .aq-wide .aq-track {height:5px}

@@ -105,7 +105,7 @@ function Panel({ subPath }: PluginNavPanelProps) {
 // can mount icons outside this plugin's RPC scope, so they only subscribe
 // to three anonymous meter values. No additional network calls per icon.
 const bars = new Set<() => void>();
-type Level = { value: number | null; blocked: boolean };
+type Level = { value: number | null; blocked: boolean; cap: number | null };
 let levels: Level[] = [];
 function subscribe(fn: () => void) {
   bars.add(fn);
@@ -123,7 +123,11 @@ function useNavBadge() {
             .slice(0, 3)
             .map((g) => {
               const w = priority(g.rows, data.now);
-              return { value: w && !w.stale ? w.total : null, blocked: !!w?.blocked };
+              return {
+                value: w && !w.stale ? w.total : null,
+                cap: w && !w.stale && w.total != null && w.source !== "budget" ? w.cap : null,
+                blocked: !!w?.blocked,
+              };
             });
     for (const fn of bars) fn();
   }, [data, failed]);
@@ -140,7 +144,7 @@ function BarsIcon({ className }: { className?: string }) {
     <svg viewBox="0 0 20 20" className={className} width="1em" height="1em" aria-hidden="true">
       {[4, 10, 16].map((y, i) => {
         const level = rows[i];
-        const value = level?.value ?? (rows.length ? 0 : [84, 51, 68][i]);
+        const value = level?.value ?? 0;
         return (
           <g key={y}>
             <rect x="1" y={y - 1.5} width="18" height="3" rx="1.5" fill="currentColor" opacity=".27" />
@@ -152,6 +156,17 @@ function BarsIcon({ className }: { className?: string }) {
                 height="3"
                 rx="1.5"
                 fill={level?.blocked ? "var(--destructive, #d44)" : "currentColor"}
+              />
+            )}
+            {level?.cap != null && level.cap > 0 && level.cap < 100 && (
+              <rect
+                x={0.5 + level.cap * 0.18}
+                y={y - 2.5}
+                width="1"
+                height="5"
+                fill="currentColor"
+                stroke="var(--background, Canvas)"
+                strokeWidth=".5"
               />
             )}
           </g>
