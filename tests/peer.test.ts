@@ -516,3 +516,93 @@ it("sends an incomplete period without confirmed steps as unknown, not zero", as
   expect(JSON.stringify(sent(true))).toMatch(unknown);
   expect(JSON.stringify(sent(false))).not.toMatch(unknown);
 });
+
+it("keeps read-only peers visible without mixing unmatched counters into local limits", async () => {
+  const { computer } = group();
+  const owner = computer("alice", "mac", 80);
+  const guest = computer("bob", "work", 100);
+  await owner.connect();
+  owner.ingest("one", 100);
+  await owner.peer.sync();
+  await guest.connect();
+  const local = guest.window();
+  guest.ledger.configure(local.subscription, { ...local.policy, pool: "" });
+  await guest.peer.sync();
+  expect(guest.packets[0].records).toEqual([]);
+  expect(guest.peer.connection()).toMatchObject({
+    error: null,
+    receipt: { accepted: 0 },
+    remote: [
+      {
+        pool,
+        members: [
+          { member: "alice", tokens: 100, used: 10 },
+          { member: "bob", lastSeen: null },
+        ],
+      },
+    ],
+  });
+  expect(guest.peer.people([]).map((m) => m.member)).toEqual(["alice"]);
+  expect(guest.window()).toMatchObject({ shared: false, members: [], tokens: 0, blocked: false });
+  await owner.peer.sync();
+  expect(owner.peer.connection()?.roster?.[0].members).toContainEqual({
+    member: "bob",
+    lastSeen: start,
+    cap: 50,
+  });
+  expect(owner.window().members.find((m) => m.member === "bob")?.lastSeen).toBeNull();
+  guest.configure(1000);
+  guest.ingest("guest", 80);
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.remote).toEqual([]);
+  await owner.peer.sync();
+  expect(owner.window().members.find((m) => m.member === "bob")).toMatchObject({ tokens: 80, used: 8 });
+  guest.limits(start + week + 3600000);
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.remote?.[0].end).toBe(start + week);
+  expect(guest.window().members.find((m) => m.member === "alice")?.lastSeen).toBeNull();
+  await guest.peer.disconnect();
+  expect(guest.peer.connection()).toBeNull();
+});
+
+it("keeps automatic Hub reports aligned with a fresh provider poll during continuous use", async () => {
+  const client = group().computer("bob", "work", 100);
+  client.configure(null);
+  await client.connect();
+  client.ingest("first", 1e6, "gpt-6.3-astra");
+  await client.peer.sync();
+  vi.setSystemTime(start + 5000);
+  client.ingest("newer", 1e6, "gpt-6.3-astra");
+  client.peer.stage([client.window()]);
+  await client.peer.sync();
+  expect(client.window().tokens).toBe(2e6);
+  expect(client.packets.at(-1)?.records).toMatchObject([{ used: 20, tokens: 1e6 }]);
+  client.limits(start + week);
+  await client.peer.sync();
+  expect(client.packets.at(-1)?.records).toMatchObject([{ used: 40, tokens: 2e6 }]);
+});
+
+it("classifies transport failures safely and tests health independently of authentication", async () => {
+  const client = group().computer("bob", "work", 100);
+  await client.connect();
+  for (const [err, reason] of [
+    [new Error("HTTP 401"), /rejected/],
+    [new Error("HTTP 502"), /502/],
+    [new Error("private", { cause: { code: "ERR_TLS_CERT_ALTNAME_INVALID" } }), /TLS/],
+    [new Error("private", { cause: { code: "ENOTFOUND" } }), /DNS/],
+    [new DOMException("private", "TimeoutError"), /timed out/],
+  ] as const) {
+    client.request.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(err);
+    await client.peer.checkHub();
+    expect(client.request.mock.calls.at(-2)).toEqual([endpoint, "/health", undefined]);
+    expect(client.peer.connection()?.probe?.error).toBeNull();
+    expect(client.peer.connection()?.error).toMatch(reason);
+    expect(JSON.stringify(client.peer.connection())).not.toContain("private");
+    expect(client.pending()).toBe(1);
+  }
+  client.request.mockResolvedValueOnce({ ok: false });
+  await client.peer.checkHub();
+  expect(client.peer.connection()?.probe?.error).toMatch(/Invalid Hub/);
+  expect(client.peer.connection()?.error).toBeNull();
+  expect(client.pending()).toBe(0);
+});

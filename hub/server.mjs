@@ -37,7 +37,10 @@ export function createHubServer(hub) {
       res.end(JSON.stringify(body))
     }
     try {
-      if (req.method === 'GET' && req.url === '/health') return send(200, {ok: true})
+      if (req.method === 'GET' && req.url === '/health') {
+        hub.db.prepare('SELECT 1 FROM plans LIMIT 1').get()
+        return send(200, {ok: true})
+      }
       if (req.method === 'GET' && req.url === '/') {
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',

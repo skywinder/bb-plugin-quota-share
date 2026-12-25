@@ -4,7 +4,16 @@ import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } fro
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
-import { Peer, displayName, inviteTarget, issuedInvite, quotaPlan } from "./sync.js";
+import {
+  Peer,
+  displayName,
+  inviteTarget,
+  issuedInvite,
+  quotaPlan,
+  remote,
+  roster,
+  receipt,
+} from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
 import { distribution } from "./distribution.js";
@@ -115,6 +124,7 @@ const action = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("disconnect") }),
   z.strictObject({ type: z.literal("refresh") }),
+  z.strictObject({ type: z.literal("checkHub") }),
 ]);
 const amount = z.number().nonnegative();
 const nullable = amount.nullable();
@@ -179,6 +189,7 @@ const compact = z.strictObject({
   hasHidden: z.boolean().optional(),
   now: amount,
   attention: z.boolean(),
+  hubIssue: z.enum(["offline", "sync", "view"]).optional(),
   paused: amount.int(),
   windows: z.array(
     windowSummary
@@ -189,7 +200,12 @@ const compact = z.strictObject({
         estimated: z.boolean(),
         me: nullable,
         peers: z
-          .array(person.pick({ name: true, color: true }).extend({ used: nullable }).strict())
+          .array(
+            person
+              .pick({ name: true, color: true })
+              .extend({ used: nullable, tokens: amount.optional(), cap: amount.optional() })
+              .strict(),
+          )
           .optional(),
         others: nullable,
       })
@@ -254,6 +270,12 @@ const dashboard = z.object({
       member: z.string(),
       device: z.string(),
       lastSync: nullable,
+      checkedAt: amount.optional(),
+      reachable: z.boolean().optional(),
+      probe: z.object({ at: amount, error: z.string().nullable() }).optional(),
+      roster: roster.optional(),
+      remote: remote.optional(),
+      receipt: receipt.optional(),
       inviteTargets: z.array(inviteTarget).optional(),
       quotas: z.array(quotaPlan).optional(),
       pools: z.record(z.string(), z.string()).optional(),
@@ -388,6 +410,11 @@ export default async function plugin(bb: BbPluginApi) {
       now,
       ...(visible.length < windows.length && { hasHidden: true }),
       attention: !!error || !!hub?.error,
+      ...(hub?.error
+        ? { hubIssue: hub.reachable === false ? ("offline" as const) : ("sync" as const) }
+        : hub && !windows.some((w) => w.policy.pool)
+          ? { hubIssue: "view" as const }
+          : {}),
       paused: guard.paused.length,
       windows: visible.map((w) => {
         const { me, peers, others } = distribution({ w, now, hub });
@@ -399,7 +426,15 @@ export default async function plugin(bb: BbPluginApi) {
           partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
           estimated: w.estimate?.reliable === false,
-          ...(peers.length && { peers: peers.map(({ name, color, used }) => ({ name, color, used })) }),
+          ...(peers.length && {
+            peers: peers.map(({ name, color, used, tokens, cap }) => ({
+              name,
+              color,
+              used,
+              tokens,
+              cap,
+            })),
+          }),
           me,
           others,
         };
@@ -635,6 +670,10 @@ export default async function plugin(bb: BbPluginApi) {
             case "disconnect":
               await peer.disconnect();
               break;
+            case "checkHub":
+              await peer.checkHub();
+              recompute();
+              return snapshot();
             case "refresh":
               await refresh();
               break;

@@ -411,3 +411,24 @@ describe("invitations", () => {
     expect(shareable({ ...base, windows: [sample] }, { gemini: "gemini" })).toEqual([]);
   });
 });
+
+it("shows remote usage, a visible endpoint and a sharing remedy even with no local provider", () => {
+  const view = {
+    ...hub,
+    people: [{ member: "friend", name: "Sky", color: 0 }],
+    roster: [{ pool: "codex", members: [member, friend] }],
+    remote: [{ pool: "codex", window: "7d", end: now + 1000, members: [friend] }],
+  };
+  const page = plain(render({ hub: view, windows: [] }));
+  expect(page).toContain("https://example.org Online");
+  expect(page).toContain("Check Hub");
+  expect(page).toContain("View only");
+  expect(page).toContain("Sky · quota 15%");
+  expect(page).toContain("≈12% · 20,000 tokens");
+  expect(page).not.toContain("No subscription data");
+  expect(plain(render({ hub: view, windows: [] }, true))).toContain("Sky Online");
+  const offline = { ...view, reachable: false, checkedAt: now, error: "DNS lookup failed" };
+  expect(plain(render({ hub: offline }, true))).toContain("Unavailable");
+  expect(plain(render({ hub: offline }, true))).not.toContain("Sky Online");
+  expect(plain(render({ hub: view, now: now + 125000, windows: [] }))).not.toContain("20,000 tokens");
+});

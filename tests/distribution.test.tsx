@@ -143,9 +143,10 @@ describe("provider usage distribution", () => {
       { used: 24 },
     ]) {
       const d = distribution(props(override));
-      expect(d).toMatchObject({ me: null, others: null, peers: [{ used: null }] });
+      const validPeer = !("end" in override || "approximateStart" in override);
+      expect(d).toMatchObject({ me: null, others: null, peers: [{ used: validPeer ? 11 : null }] });
       expect(render(override)).toContain(
-        "Me 4,000 tok · quota 50% guest 8,000 tok · quota 50% Others —",
+        validPeer ? "guest ≈11% of 50% Others —" : "guest 8,000 tok · quota 50% Others —",
       );
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
@@ -167,7 +168,7 @@ describe("provider usage distribution", () => {
   it("keeps a peer's measured share when this device has recorded nothing", () => {
     const idle = { source: "unknown" as const, tokens: 0, used: 0, personalUsed: 0 };
     expect(distribution(props(idle))).toMatchObject({ me: null, others: null, peers: [{ used: 11 }] });
-    expect(distribution(props({ ...idle, incomplete: true })).peers[0].used).toBeNull();
+    expect(distribution(props({ ...idle, incomplete: true })).peers[0].used).toBe(11);
   });
   it("renders the selected period once both before and after opening details", async () => {
     const { DashboardView } = await import("../ui/Dashboard.js");

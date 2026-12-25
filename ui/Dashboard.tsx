@@ -19,7 +19,7 @@ import {
 import { Distribution } from "./Distribution.js";
 import { distribution, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
-import { Settings } from "./Settings.js";
+import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
 
 type Props = {
@@ -66,7 +66,7 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
             }
           }}
         >
-          {busy ? "Reading…" : "Check BB history"}
+          {busy ? "Reading…" : "Preview earlier steps"}
         </button>
       </div>
 
@@ -182,67 +182,6 @@ function MacUsage({ w }: { w: QuotaWindow }) {
   );
 }
 
-function PastUsage({
-  w,
-  now,
-  load,
-  preview,
-  openThread,
-}: {
-  w: QuotaWindow;
-  now: number;
-  load: ReadHistory;
-  preview?: Props["preview"];
-  openThread: Props["openThread"];
-}) {
-  const [period, setPeriod] = useState<Period>();
-  const [last, setLast] = useState<Period>("7d");
-  return (
-    <div className="flow divide">
-      <div className="line">
-        <button
-          type="button"
-          className="link"
-          aria-expanded={!!period}
-          onClick={() => setPeriod(period ? undefined : last)}
-        >
-          {period ? "Hide history" : "History"}
-        </button>
-        {period && (
-          <div className="switch">
-            {(["7d", "30d"] as const).map((value) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={period === value}
-                onClick={() => {
-                  setPeriod(value);
-                  setLast(value);
-                }}
-              >
-                {value === "7d" ? "7 days" : "30 days"}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      {period && (
-        <>
-          <HistoryView
-            key={period}
-            subscription={w.subscription}
-            period={period}
-            openThread={openThread}
-            load={load}
-            now={now}
-          />
-          {preview && <Earlier key={w.id} w={w} read={preview} />}
-        </>
-      )}
-    </div>
-  );
-}
-
 function periodLabel(w: QuotaWindow) {
   const { family, period } = periodName(w);
   return [family, period].filter(Boolean).join(" ");
@@ -255,8 +194,9 @@ function Details({
   preview,
   openThread,
 }: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "preview" | "openThread">) {
+  const [period, setPeriod] = useState<Period>();
   const pace = !w.stale && w.end && w.end > data.now ? w.forecast : undefined;
-  const peers = w.members.filter((m) => m.member !== data.hub?.member && m.lastSeen !== null);
+  const reports = w.shared && data.hub ? w.members : [];
   return (
     <div className="qs-detail flow">
       {w.incomplete && <small className="warn">Incomplete data · actual usage may be higher</small>}
@@ -272,29 +212,86 @@ function Details({
           </span>
         )}
       </div>
-      {peers.map((m) => (
-        <div className="line note" key={m.member}>
-          <span>
-            {person(data.hub, m.member).name} · {count(m.tokens)} tokens
-          </span>
-          <span>Synced {dateTime(m.lastSeen)}</span>
+      {!!reports.length && (
+        <div className="flow close" aria-label="Last reports for this period">
+          <h2>Last reports · {w.policy.pool}</h2>
+          {reports.map((m) => (
+            <div className="line note" key={m.member}>
+              <span>
+                {m.member === data.hub?.member ? "Me" : person(data.hub, m.member).name} · quota{" "}
+                {percent(m.cap)}
+              </span>
+              {m.lastSeen === null ? (
+                <small className="warn">No report this period</small>
+              ) : (
+                <span>
+                  {m.used !== null && (
+                    <strong>
+                      {percent(m.used, w.source !== "budget")}
+                      {w.source === "budget" ? " of budget" : ""} ·{" "}
+                    </strong>
+                  )}
+                  {count(m.tokens)} tokens · {dateTime(m.lastSeen)}
+                </span>
+              )}
+            </div>
+          ))}
         </div>
-      ))}
-      <MacUsage w={w} />
-      <div className="flow divide">
-        <Breakdown
-          key={w.id}
-          portionLabel={w.source === "budget" ? "of budget" : "of plan"}
-          sessions={w.sessions}
-          models={w.models}
-          openThread={openThread}
-        />
-      </div>
-      {!w.mac && data.since != null && data.since > w.start && (
-        <small>Tracking since {dateTime(data.since)}. Earlier activity counts toward Others.</small>
       )}
       {loadHistory && (
-        <PastUsage w={w} now={data.now} load={loadHistory} preview={preview} openThread={openThread} />
+        <div className="line">
+          <div className="switch" role="group" aria-label="Usage range">
+            <button type="button" aria-pressed={!period} onClick={() => setPeriod(undefined)}>
+              Current period
+            </button>
+            <button type="button" aria-pressed={!!period} onClick={() => setPeriod(period ?? "7d")}>
+              History
+            </button>
+          </div>
+          {period && (
+            <div className="switch">
+              {(["7d", "30d"] as const).map((value) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={value === period}
+                  onClick={() => setPeriod(value)}
+                >
+                  {value === "7d" ? "7 days" : "30 days"}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {period && loadHistory ? (
+        <>
+          <HistoryView
+            key={w.subscription + period}
+            subscription={w.subscription}
+            period={period}
+            openThread={openThread}
+            load={loadHistory}
+            now={data.now}
+          />
+          {preview && <Earlier key={w.id} w={w} read={preview} />}
+        </>
+      ) : (
+        <>
+          <MacUsage w={w} />
+          <div className="flow divide">
+            <Breakdown
+              key={w.id}
+              portionLabel={w.source === "budget" ? "of budget" : "of plan"}
+              sessions={w.sessions}
+              models={w.models}
+              openThread={openThread}
+            />
+          </div>
+          {!w.mac && data.since != null && data.since > w.start && (
+            <small>Tracking since {dateTime(data.since)}. Earlier activity counts toward Others.</small>
+          )}
+        </>
       )}
     </div>
   );
@@ -417,6 +414,7 @@ export function DashboardView({
   const [failure, setFailure] = useState("");
   const rows = data.windows.filter((row) => isVisible(row, data.display));
   const hub = data.hub;
+  const remote = hub?.remote?.filter((r) => r.end > data.now) ?? [];
   const execute: Act = async (action) => {
     if (busy) return;
     setFailure("");
@@ -457,10 +455,15 @@ export function DashboardView({
             />
           </div>
         </div>
-        {hub?.error && (
-          <small className="warn" role="status">
-            {hub.error}
-          </small>
+        {hub && (
+          <HubStatus
+            data={data}
+            hub={hub}
+            busy={busy}
+            act={execute}
+            settings={settings}
+            openSettings={() => showSettings(true)}
+          />
         )}
         {(failure || data.error) && (
           <div className="notice" role="alert">
@@ -512,12 +515,13 @@ export function DashboardView({
               Choose what to show
             </button>
           </div>
-        ) : (
+        ) : remote.length ? null : (
           <div className="box flow close">
             <h2>No subscription data</h2>
             <small>Connect a provider in BB and send a message. Usage updates every minute.</small>
           </div>
         )}
+        {!settings && hub && remote.length > 0 && <RemoteUsage rows={remote} hub={hub} data={data} />}
       </div>
     </div>
   );

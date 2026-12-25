@@ -39,14 +39,18 @@ export function distribution({ w, now, hub }: Props) {
     p.lastSeen <= now &&
     now - p.lastSeen <= 120_000;
   // Each number stands on its own reading. Only the remainder needs them all.
-  const missing = (note: string, me: number | null = null, current = false) => ({
+  // A missing local percentage does not invalidate a fresh, independently
+  // reported peer. A local budget and an expired period are different scales.
+  const currentPeriod = !!end && end > now && !w.approximateStart;
+  const missing = (note: string, me: number | null = null, current = currentPeriod) => ({
     localTokens,
     me,
     peers: peers.map((p) => ({ ...p, used: current && known(p) ? p.used : null })),
     others: null as number | null,
     note,
   });
-  if (w.source === "budget" || (w.budget ?? w.policy.budget)) return missing("Local budget only");
+  if (w.source === "budget" || (w.budget ?? w.policy.budget))
+    return missing("Local budget only", null, false);
   if (
     w.stale ||
     !asOf ||

@@ -42,7 +42,26 @@ export const displayName = z
 const joinResponse = identity.extend({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
+const seatSummary = z.object({ member: id, cap: pct, lastSeen: counter.nullable() });
+export const roster = z.array(z.object({ pool: id, members: z.array(seatSummary) }));
+export const receipt = z.object({
+  accepted: counter,
+  expired: counter,
+  excluded: counter,
+  outdated: counter,
+});
+export const remote = z.array(
+  z.object({
+    pool: id,
+    window: z.string().min(1).max(100),
+    end: counter,
+    members: z.array(seatSummary.extend({ used: pct.nullable(), tokens: counter })),
+  }),
+);
 const response = identity.extend({
+  roster: roster.optional(),
+  receipt: receipt.optional(),
+  rejected: z.array(counter).max(2048).optional(),
   inviteTargets: z.array(inviteTarget).optional(),
   quotas: z.array(quotaPlan).optional(),
   names: z.record(id, displayName).optional(),
@@ -101,9 +120,15 @@ function wireLabel(w: LocalWindow) {
 // entry. Query the configured DNS resolver only on a lookup miss, before any
 // bytes were sent. Never retry a completed request, a TLS failure or a redirect.
 // Keep the original hostname for SNI, certificate verification and HTTP Host.
-async function send(url: URL, headers: Record<string, string>, body: string, signal: AbortSignal) {
+async function send(
+  url: URL,
+  headers: Record<string, string>,
+  body: string | undefined,
+  signal: AbortSignal,
+) {
+  const method = body === undefined ? "GET" : "POST";
   try {
-    return await fetch(url.href, { method: "POST", headers, body, redirect: "error", signal });
+    return await fetch(url.href, { method, headers, body, redirect: "error", signal });
   } catch (error) {
     const cause =
       error instanceof Error
@@ -123,7 +148,7 @@ async function send(url: URL, headers: Record<string, string>, body: string, sig
       const req = request(
         url,
         {
-          method: "POST",
+          method,
           headers,
           signal,
           agent: false,
@@ -154,11 +179,11 @@ async function post(url: string, path: string, payload: unknown, token?: string)
   const res = await send(
     new URL(originOnly(url) + path),
     {
-      "Content-Type": "application/json",
+      ...(payload !== undefined && { "Content-Type": "application/json" }),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     JSON.stringify(payload),
-    AbortSignal.timeout(9000),
+    AbortSignal.timeout(path === "/health" ? 4500 : 9000),
   );
   if (!res.ok) {
     await res.body?.cancel();
@@ -183,6 +208,34 @@ async function post(url: string, path: string, payload: unknown, token?: string)
   }
 }
 
+// Never surface raw fetch, validation or SQLite errors. They may contain
+// headers, local paths or an untrusted response body.
+function failure(error: unknown) {
+  const e = error instanceof Error ? error : new Error();
+  const code = String(
+    (e.cause as NodeJS.ErrnoException | undefined)?.code ?? (e as NodeJS.ErrnoException).code ?? "",
+  );
+  if (e.message === "secret") return "Device key missing. Reconnect to Hub.";
+  if (e.message === "identity") return "Unexpected Hub identity. Check the server and reconnect.";
+  if (e.message === "HTTP 401") return "Device key rejected (HTTP 401). Reconnect to Hub.";
+  if (/^HTTP [0-9]{3}$/.test(e.message))
+    return "Hub returned " + e.message + ". Check the service and proxy.";
+  if (/ENOTFOUND|EAI_AGAIN|ENODATA/.test(code))
+    return "DNS lookup failed. Check the Hub address and network.";
+  if (/TLS|CERT|SSL|SELF_SIGNED/.test(code))
+    return "TLS verification failed. Check the Hub certificate and clock.";
+  if (/TIMEOUT|ETIMEDOUT/.test(code) || e.name === "TimeoutError" || e.name === "AbortError")
+    return "Hub timed out. Check the network and retry.";
+  if (code === "ECONNREFUSED") return "Connection refused. Check the Hub service and port.";
+  if (
+    e instanceof SyntaxError ||
+    e instanceof z.ZodError ||
+    ["size", "empty", "receipt"].includes(e.message)
+  )
+    return "Invalid Hub response. Check the proxy and Hub version.";
+  return "Hub sync failed. Check the network and retry.";
+}
+
 // Names given on this BB and the color slots, kept per Hub across reconnects.
 type Labels = { names: Record<string, string>; slots: Record<string, number> };
 const PALETTE = 5;
@@ -190,6 +243,7 @@ const PALETTE = 5;
 export class Peer {
   private pending?: Promise<void>;
   private epoch = 0;
+  private pendingEpoch = 0;
   constructor(
     readonly ledger: Ledger,
     private secrets: TokenStore,
@@ -203,7 +257,8 @@ export class Peer {
     const origin = originOnly(url);
     const joined = await this.request(origin, "/v1/join", { invite })
       .then((v) => joinResponse.parse(v))
-      .catch(() => {
+      .catch((error) => {
+        if (!(error instanceof Error && error.message === "HTTP 401")) throw Error(failure(error));
         throw Error(
           "Couldn’t connect. A link works once for 15 minutes. If it’s older, ask for a new one.",
         );
@@ -233,9 +288,12 @@ export class Peer {
     const c = this.connection();
     if (!c) return [];
     const present = new Set(
-      [...members, ...(c.quotas ?? []).flatMap((q) => Object.keys(q.caps))].concat(
-        (c.inviteTargets ?? []).map((t) => t.member),
-      ),
+      [
+        ...members,
+        ...(c.roster ?? []).flatMap((p) => p.members.map((m) => m.member)),
+        ...(c.remote ?? []).flatMap((w) => w.members.map((m) => m.member)),
+        ...(c.quotas ?? []).flatMap((q) => Object.keys(q.caps)),
+      ].concat((c.inviteTargets ?? []).map((t) => t.member)),
     );
     present.delete(c.member);
     const { names, slots } = this.labels(c);
@@ -371,17 +429,39 @@ export class Peer {
     })();
     await this.secrets.write(null);
   }
-  // Keep the last unsent cumulative record per window and model, including periods
-  // that close while offline. A lost HTTP reply can safely be retried.
-  stage(windows: LocalWindow[]) {
-    if (!this.connection()) return;
+  // During an active turn the newest tokens often postdate the meter. Align
+  // automatic reports to the provider poll so a mid-turn heartbeat cannot
+  // replace every numeric contribution with null. Local guards still see
+  // live events. Never rewind counters already acknowledged by the Hub.
+  private align(w: LocalWindow, member: string) {
+    if (
+      !w.asOf ||
+      w.stale ||
+      w.incomplete ||
+      w.source !== "unknown" ||
+      w.policy.automatic === false ||
+      w.deviceShare !== 100 ||
+      w.calibrating ||
+      !w.sessions.some((r) => r.last > w.asOf!)
+    )
+      return w;
+    const atPoll = this.ledger.windows(w.asOf, member, w.subscription).find((x) => x.id === w.id);
+    if (!atPoll || atPoll.tokens < (this.ledger.get<number>("tokensSynced:" + w.id) ?? 0)) return w;
+    if (w.mac?.checkedAt && w.mac.checkedAt !== atPoll.mac?.checkedAt) return w;
+    const reading = withInsights(this.ledger, atPoll, false);
+    return reading.source === "automatic" ? reading : w;
+  }
+  // Retry cumulative counters, including periods that closed while offline.
+  stage(windows: LocalWindow[], aligned = false) {
+    const c = this.connection();
+    if (!c) return;
     const db = this.ledger.db;
     db.transaction(() => {
       const put = db.prepare(
         "INSERT INTO aq_pending(k,pool,body) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET body=excluded.body,pool=excluded.pool",
       );
       let seq = this.ledger.get<number>("seq") ?? 0;
-      for (const w of windows) {
+      for (let w of windows) {
         const pool = w.policy.pool;
         if (!pool || !w.end || waitingForUsage(w)) continue;
         // Reject stale views even after a change of pool or withdrawal of consent.
@@ -398,6 +478,8 @@ export class Peer {
           )
         )
           continue;
+        if (!aligned) w = this.align(w, c.member);
+        if (!w.end) continue;
         const window = wireLabel(w);
         for (const { model, tokens } of w.models.length ? w.models : [{ model: "unknown", tokens: 0 }]) {
           // Unpriced automatic reviews add tokens but do not contribute to
@@ -432,11 +514,30 @@ export class Peer {
       this.ledger.set("seq", seq);
     })();
   }
-  sync() {
-    if (!this.pending)
+  async checkHub() {
+    const c = this.connection();
+    if (!c) return;
+    const epoch = this.epoch;
+    // The public probe carries no credentials. A healthy web server may
+    // still reject this installation or have an incompatible sync API.
+    const probe = this.request(c.url, "/health", undefined)
+      .then((v) => {
+        z.object({ ok: z.literal(true) }).parse(v);
+        return null;
+      })
+      .catch(failure);
+    const [error] = await Promise.all([probe, this.sync()]);
+    if (epoch === this.epoch)
+      this.ledger.set("connection", { ...this.connection(), probe: { at: Date.now(), error } });
+  }
+  sync(): Promise<void> {
+    if (this.pending && this.pendingEpoch !== this.epoch) return this.pending.then(() => this.sync());
+    if (!this.pending) {
+      this.pendingEpoch = this.epoch;
       this.pending = this.perform().finally(() => {
         this.pending = undefined;
       });
+    }
     return this.pending;
   }
   invalidate() {
@@ -454,8 +555,8 @@ export class Peer {
       const windows = this.ledger
         .windows(Date.now(), c.member)
         .filter((w) => w.policy.pool && w.end && !waitingForUsage(w))
-        .map((w) => withInsights(this.ledger, w, false));
-      this.stage(windows);
+        .map((w) => this.align(withInsights(this.ledger, w, false), c.member));
+      this.stage(windows, true);
       const queued = db.prepare("SELECT k,body FROM aq_pending ORDER BY rowid LIMIT 512").all() as {
         k: string;
         body: string;
@@ -484,15 +585,42 @@ export class Peer {
       const result = response.parse(await this.request(c.url, "/v1/sync", packet, token));
       if (this.epoch !== epoch) return;
       if (result.member !== c.member || result.device !== c.device) throw Error("identity");
+      // A refused model in one pool must not invalidate another pool's
+      // acknowledged baseline. Reject inconsistent receipts before dequeue.
+      const rejected = new Set<string>();
+      if (result.receipt) {
+        const { accepted, expired, excluded, outdated } = result.receipt;
+        const indexes = new Set(result.rejected);
+        if (
+          accepted + expired + excluded + outdated !== queued.length ||
+          indexes.size !== excluded + outdated
+        )
+          throw Error("receipt");
+        for (const i of indexes) {
+          const r = packet.records[i];
+          if (!r) throw Error("receipt");
+          rejected.add(windowKey(r.pool, r.window, r.end));
+        }
+      }
       db.transaction(() => {
         const remove = db.prepare("DELETE FROM aq_pending WHERE k=? AND body=?");
         for (const r of queued) remove.run(r.k, r.body);
+        // Unmatched reports are read-only. Never use a peer's other reset,
+        // plan or budget for this computer's dispatch or remaining quota.
+        const unmatched: NonNullable<Connection["remote"]> = [];
         let count = 0,
           conflict = false;
         for (const sw of result.windows) {
           const key = windowKey(sw.pool, sw.window, sw.end);
           const w = local.get(key);
           if (!w || !ids.has(key)) {
+            if (sw.members.some((m) => m.member !== c.member && m.lastSeen !== null))
+              unmatched.push({
+                pool: sw.pool,
+                window: sw.window,
+                end: sw.end,
+                members: sw.members.map(({ models, ...summary }) => summary),
+              });
             if (
               windows.some(
                 (x) =>
@@ -508,32 +636,46 @@ export class Peer {
           const slot = "hubwin:" + windowKey(sw.pool, w.label, w.end!);
           if ((this.ledger.get<SharedWindow>(slot)?.version ?? 0) > sw.version) continue;
           this.ledger.set(slot, { ...sw, window: w.label });
-          this.ledger.set("synced:" + w.id, w.used);
-          this.ledger.set("tokensSynced:" + w.id, w.tokens);
+          if (!rejected.has(key)) {
+            this.ledger.set("synced:" + w.id, w.used);
+            this.ledger.set("tokensSynced:" + w.id, w.tokens);
+          }
           count++;
         }
         this.ledger.set("connection", {
           ...c,
           lastSync: Date.now(),
+          checkedAt: Date.now(),
+          reachable: true,
+          roster: result.roster,
+          receipt: result.receipt,
+          remote: unmatched.sort(
+            (a, b) =>
+              Math.max(...b.members.map((m) => m.lastSeen ?? 0)) -
+              Math.max(...a.members.map((m) => m.lastSeen ?? 0)),
+          ),
           inviteTargets: result.inviteTargets,
           quotas: result.quotas,
           names: result.names,
           admin: result.admin,
-          error: conflict
-            ? "Pool budgets or units differ."
-            : count < windows.length
-              ? "Check pool ID and device allocation. Local limits apply to unmatched periods."
-              : null,
+          error: result.receipt?.excluded
+            ? "Hub declined usage. Check the pool and this device’s allocation."
+            : result.receipt?.outdated
+              ? "Hub has newer or higher counters. Check for a reused device key or a restored ledger."
+              : conflict
+                ? "Pool budgets or units differ."
+                : count < windows.length
+                  ? "Check pool ID and device allocation. Local limits apply to unmatched periods."
+                  : null,
         });
       })();
     } catch (e) {
       if (this.epoch === epoch)
         this.ledger.set("connection", {
           ...c,
-          error:
-            e instanceof Error && e.message === "HTTP 401"
-              ? "Device key rejected. Reconnect to Hub."
-              : "Hub offline. Saved limits apply.",
+          checkedAt: Date.now(),
+          reachable: e instanceof Error && (/^HTTP 4\d\d$/.test(e.message) || e.message === "identity"),
+          error: failure(e),
         });
     }
   }

@@ -12,7 +12,7 @@ import {
 import type { Act } from "./Usage.js";
 import { grouped, personClass, providerName } from "./Compact.js";
 import { person } from "../distribution.js";
-import { dateTime, percent } from "./format.js";
+import { count, dateTime, percent } from "./format.js";
 
 type Controls = { act: Act; busy: boolean };
 type Hub = NonNullable<Dashboard["hub"]>;
@@ -100,7 +100,7 @@ function SubscriptionForm({
   const shared = windows.filter((x) => x.shared);
   const waiting =
     wasShared && windows.filter((x) => !x.shared && x.end !== null && !waitingForUsage(x)).length > 0;
-  const idle = wasShared && !windows.some((x) => x.end !== null);
+  const idle = wasShared && !windows.some((x) => x.end !== null && !waitingForUsage(x));
   const clash = sharing && pool !== policy.pool && taken.has(pool);
   // Pool names stay out of the way until the Hub can’t match one on its own.
   const askPool =
@@ -289,10 +289,11 @@ function SubscriptionForm({
             </button>
           </span>
         )}
+        {sharing && !askPool && <small>Pool · {pool}</small>}
         {(waiting || idle) && (
           <small className="warn">
             {idle
-              ? "Sharing starts with the next usage reading"
+              ? "Waiting for a reset time. Refresh provider usage in BB after a turn."
               : "Some periods haven’t synced with the Hub"}
           </small>
         )}
@@ -557,7 +558,7 @@ function Invitation({
   return (
     <div className="line">
       <span>
-        {label} <small>{target.paired ? "connected" : pending ? "invited" : "not connected"}</small>
+        {label} <small>{target.paired ? "" : pending ? "invited" : "not connected"}</small>
       </span>
       <div className="row">
         {confirm && (
@@ -605,16 +606,41 @@ function PersonRow({
   const [mode, setMode] = useState<"" | "name" | "remove">("");
   const [name, setName] = useState(p.name);
   const targets = issueInvite ? (hub.inviteTargets ?? []).filter((t) => t.member === p.member) : [];
+  const plans = hub.roster?.filter((r) => r.members.some((m) => m.member === p.member)) ?? [];
+  const reported = Math.max(
+    0,
+    ...[...data.windows, ...(hub.remote ?? [])]
+      .filter((w) => w.end && w.end > data.now)
+      .flatMap((w) => w.members.filter((m) => m.member === p.member).map((m) => m.lastSeen ?? 0)),
+  );
   const seen = Math.max(
     0,
-    ...data.windows.flatMap((w) =>
-      w.members.filter((m) => m.member === p.member).map((m) => m.lastSeen ?? 0),
-    ),
+    ...plans.map((r) => r.members.find((m) => m.member === p.member)?.lastSeen ?? 0),
   );
+  const online = seen > 0 && fresh(data.now, seen) && current(data, hub);
   const label = (
     <>
       <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
-      {p.name}
+      {p.name}{" "}
+      <small className={online ? "good" : ""}>
+        {online
+          ? "Online"
+          : seen
+            ? (current(data, hub) ? "Offline · " : "") + "Last seen " + dateTime(seen)
+            : !plans.length
+              ? "Presence unavailable"
+              : targets.length
+                ? ""
+                : "Not paired"}
+      </small>
+      <small>
+        {reported
+          ? " · Usage " + dateTime(reported)
+          : seen || !plans.length
+            ? " · No usage received"
+            : ""}
+      </small>
+      {online && !reported && <small className="warn"> · Check Share on their device</small>}
     </>
   );
   if (mode === "name")
@@ -700,9 +726,7 @@ function PersonRow({
   if (!targets.length)
     return (
       <div className="line">
-        <span>
-          {label} <small>{seen ? "synced " + dateTime(seen) : "no usage yet"}</small>
-        </span>
+        <span>{label}</span>
         <div className="row">{actions}</div>
       </div>
     );
@@ -920,6 +944,11 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
               <small>· app, terminal and VS Code</small>
             </label>
           )}
+          {!chosen.length && (
+            <small className="warn">
+              View only. No subscription selected. You can turn on Share under Quotas after connecting.
+            </small>
+          )}
           {chosen.length > 0 && <small>{disclosure(desktop)}</small>}
           <div>
             <button type="submit" className="primary" disabled={busy}>
@@ -947,6 +976,7 @@ function Connected({
   const people = hub.people ?? [];
   return (
     <>
+      {!people.length && <small>No other members in your pools yet.</small>}
       {people.map((p) => (
         <PersonRow
           key={JSON.stringify([hub.url, p.member])}
@@ -961,8 +991,8 @@ function Connected({
       {/* A successful addition closes the form. A failed one keeps the input. */}
       <AddPerson key={people.map((p) => p.member).join()} data={data} hub={hub} act={act} busy={busy} />
       <div className="line">
-        <small title={hub.url}>
-          Connected as {hub.member} · {hub.device} · synced {dateTime(hub.lastSync)}
+        <small>
+          {hub.member} · {hub.device}
         </small>
         {confirm ? (
           <span className="row">
@@ -1043,5 +1073,176 @@ export function Settings({
         </section>
       )}
     </>
+  );
+}
+
+const fresh = (now: number, at: number | null) => !!at && at <= now + 5000 && now - at <= 120000;
+const current = (data: Dashboard, hub: Hub) =>
+  !data.error && !hub.error && hub.reachable !== false && fresh(data.now, hub.lastSync);
+
+export function HubStatus({
+  data,
+  hub,
+  busy,
+  act,
+  settings,
+  openSettings,
+}: Controls & { data: Dashboard; hub: Hub; settings: boolean; openSettings: () => void }) {
+  const sharing = data.windows.filter((w) => w.policy.pool);
+  const latest = hub.checkedAt ?? hub.lastSync;
+  const stale = !fresh(data.now, latest) || !!data.error;
+  const state = stale
+    ? latest
+      ? "Stale"
+      : "Pending"
+    : hub.reachable === false
+      ? "Unavailable"
+      : hub.error
+        ? "Sync issue"
+        : "Online";
+  const probe = hub.probe;
+  const sent = hub.receipt?.accepted;
+  return (
+    <section className="flow close" aria-label="Hub connection">
+      <div className="line">
+        <div className="row">
+          <strong>{hub.url}</strong>
+          <b
+            className={state === "Online" ? "good" : state === "Unavailable" ? "danger" : "warn"}
+            role="status"
+          >
+            {state}
+          </b>
+          <small>Last sync {dateTime(hub.lastSync)} · every 30s</small>
+          {hub.error && latest && <small>Checked {dateTime(latest)}</small>}
+        </div>
+        <button
+          className="link"
+          type="button"
+          disabled={busy}
+          onClick={() => void act({ type: "checkHub" })}
+        >
+          Check Hub
+        </button>
+      </div>
+      {hub.error && (
+        <small className="warn" role="alert">
+          {hub.error} Saved limits still apply.
+        </small>
+      )}
+      {probe && fresh(data.now, probe.at) && (
+        <small className={probe.error ? "warn" : ""}>
+          Health check · {dateTime(probe.at)} · {probe.error ?? "Passed"}
+        </small>
+      )}
+      {!sharing.length ? (
+        <div className="row">
+          <small className="warn">
+            View only · No usage sent.{" "}
+            {data.windows.length
+              ? "Enable Share under Quotas and save."
+              : "Connect a provider in BB, refresh, then enable Share."}
+          </small>
+          {!settings && (
+            <button type="button" className="link" onClick={openSettings}>
+              Set up sharing
+            </button>
+          )}
+        </div>
+      ) : sent === 0 && !hub.error ? (
+        <small className="warn">
+          No usage sent · Waiting for an active period with a reset time. Refresh provider usage in BB.
+        </small>
+      ) : (
+        settings && (
+          <small>
+            {sent === undefined
+              ? "Sharing · " + [...new Set(sharing.map((w) => w.policy.pool))].join(", ")
+              : "Last upload · " + sent + " " + (sent === 1 ? "record" : "records") + " accepted"}
+          </small>
+        )
+      )}
+      {settings &&
+        hub.roster?.map((r) => (
+          <div className="line note" key={r.pool}>
+            <span>
+              {r.pool} · {sharing.some((w) => w.policy.pool === r.pool) ? "Share on" : "Share off"}
+            </span>
+            <span>
+              {r.members
+                .map(
+                  (m) =>
+                    (m.member === hub.member ? "Me" : person(hub, m.member).name) + " " + percent(m.cap),
+                )
+                .join(" · ")}
+            </span>
+          </div>
+        ))}
+    </section>
+  );
+}
+
+// Never combine a report for a different account, budget or reset with
+// local totals. A read-only participant can still see their peers here.
+export function RemoteUsage({
+  rows,
+  hub,
+  data,
+}: {
+  rows: NonNullable<Hub["remote"]>;
+  hub: Hub;
+  data: Dashboard;
+}) {
+  return (
+    <section className="box flow close" aria-label="Usage from Hub">
+      <h2>Usage from Hub</h2>
+      {rows.map((w) => {
+        const sharing = data.windows.some((x) => x.policy.pool === w.pool);
+        const budget = / · (T[0-9]+|W[0-9]+-[0-9a-f]{16})$/.test(w.window);
+        return (
+          <div className="flow close divide" key={JSON.stringify([w.pool, w.window, w.end])}>
+            <div className="line">
+              <strong>
+                {w.pool} · {w.window.replace(/^Месяц UTC(?= · |$)/, "UTC month")}
+              </strong>
+              <small>Resets {dateTime(w.end)}</small>
+            </div>
+            <small>
+              {sharing
+                ? "Different period or settings · shown separately"
+                : "View only · Share off for this pool"}
+            </small>
+            {w.members.map((m) => {
+              const mine = m.member === hub.member;
+              const old = !!m.lastSeen && (!fresh(data.now, m.lastSeen) || !current(data, hub));
+              return (
+                <div className="line" key={m.member}>
+                  <span>
+                    {mine ? "Me" : person(hub, m.member).name} · quota {percent(m.cap)}
+                  </span>
+                  {m.lastSeen === null ? (
+                    <small>No report</small>
+                  ) : (
+                    <span>
+                      {m.used !== null && (
+                        <strong>
+                          {percent(m.used, !budget)}
+                          {budget ? " of budget" : ""} ·{" "}
+                        </strong>
+                      )}
+                      {count(m.tokens)} tokens{" "}
+                      <small className={old ? "warn" : ""}>
+                        · {old ? "Last report " : ""}
+                        {dateTime(m.lastSeen)}
+                      </small>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </section>
   );
 }

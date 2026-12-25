@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.8.1'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.9.0'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.8.1'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.9.0'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.8.1/Quota-Share-0.8.1.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.0/Quota-Share-0.9.0.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -108,8 +108,22 @@ During a connection loss, the device keeps its last confirmed allowance for that
 
 Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. It does not send thread names or IDs, text, project paths, email or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
 
+## Check shared usage
+
+Open **Quota Share** to see the HTTPS address, last successful sync and server status. **Check Hub** tests the public health endpoint and runs authenticated sync. A server can pass the health check and still reject a key. Sync retries every 30 seconds. If a device goes offline, saved limits still apply.
+
+| What you see | What to check |
+| --- | --- |
+| View only | In **Settings → Quotas** choose the right subscription, enable **Share** and select **Save and share**. You can continue viewing other reports without sending yours. |
+| Online with no usage | The device contacted Hub. Check Share on that device, then refresh the provider in BB. A period needs a reset time before sharing. A missing report appears as a dash. |
+| Different period or settings | Compare pool, period label, reset and budget on both devices. **Usage from Hub** lists other reports separately. They never change your local quota or pause a message. |
+| Sync issue | Check the reason next to the address. A rejected key requires reconnection. Check the device allocation for a rejected pool. Avoid using the same device key on two installations. |
+| Unavailable or stale | Check the network, DNS, certificate and proxy. Use **Check Hub** again. Old readings show when the last sync succeeded. |
+
+In **Settings → Friends**, Online means the Hub saw a paired device in the last two minutes. Usage shows the time of the last received report for an open window. These times can differ. Hub 0.9 adds presence and upload counts. With an earlier Hub, reports still work but presence may be unavailable. During continuous use, an automatic estimate and the token count sent with it can trail live BB events until the next provider poll.
+
 ## See past activity
 
-Open **Usage → Details → History** and choose 7 or 30 days. Search by thread title or model, then select a bar for the day's usage. The **Quota Share** tab on a thread lists models and up to 200 recent turns. Counter updates and model changes within a turn do not add turns. Older events without a reliable turn link appear separately.
+Open **Usage → Details → History** and choose 7 or 30 days. Search by thread title or model, then select a bar for the day's usage. Switch back to **Current period** to see the active window instead of the historical breakdown.
 
 The optional BB history preview looks back up to eight days, bounded by the selected window and model. BB may have already removed some records. Because past account identity is uncertain, preview events do not affect limits, sync or auto-stop. Separately verified Codex steps may already be in the Mac total. Never add a history preview to current usage.

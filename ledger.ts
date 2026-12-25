@@ -435,9 +435,10 @@ export class Ledger {
     });
     this.set(key, undefined);
   }
-  windows(now = Date.now(), member?: string): LocalWindow[] {
+  windows(now = Date.now(), member?: string, onlySubscription?: string): LocalWindow[] {
     const result: LocalWindow[] = [];
     for (const s of this.subscriptions()) {
+      if (onlySubscription && s.key !== onlySubscription) continue;
       // Wait for an authoritative reset before sharing the next period. A
       // fallback calendar month here would charge previous periods again.
       const periods: Period[] = s.periods.length

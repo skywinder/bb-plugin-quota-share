@@ -59,6 +59,11 @@ export class Hub {
         token TEXT UNIQUE, revoked INTEGER DEFAULT 0, lastSeen INTEGER,
         PRIMARY KEY(member,device)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS sync_status (
+        member TEXT, device TEXT, checked INTEGER, submitted INTEGER,
+        accepted INTEGER, expired INTEGER, excluded INTEGER, outdated INTEGER,
+        PRIMARY KEY(member,device)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS names (member TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS allocations (
@@ -147,6 +152,30 @@ export class Hub {
 
   isAdmin(caller) {
     return !!this.admin && sameDevice(caller, this.admin)
+  }
+
+  // Presence is independent of usage. Only include devices in a plan shared
+  // with this installation. Peers see one timestamp per person, never keys,
+  // device names, private plans or management capabilities.
+  roster(caller) {
+    const seen = this.db.prepare(`
+      SELECT lastSeen FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0
+    `)
+    const pools = []
+    for (const {pool, config} of this.db.prepare('SELECT pool,config FROM plans ORDER BY pool').all()) {
+      const plan = JSON.parse(config)
+      if (!inPlan(plan, caller)) continue
+      const members = Object.entries(plan).map(([member, {cap, devices}]) => {
+        let lastSeen = null
+        for (const device of Object.keys(devices)) {
+          const row = seen.get(member, device)
+          if (row?.lastSeen != null) lastSeen = Math.max(lastSeen ?? 0, row.lastSeen)
+        }
+        return {member, cap, lastSeen}
+      })
+      pools.push({pool, members})
+    }
+    return pools
   }
 
   // Whoever may edit quotas sees and changes member caps, never the device split.
@@ -529,6 +558,8 @@ export class Hub {
       const now = this.now()
       const windows = new Map()
       const accepted = new Set()
+      const rejected = []
+      const receipt = {accepted: 0, expired: 0, excluded: 0, outdated: 0}
       const requested = new Map()
       const resolved = new Map()
       // Provider polling can shift a reset by a second. Pin each incoming
@@ -546,15 +577,18 @@ export class Hub {
         }
         return resolved.get(id)
       }
-      for (const r of payload.records) {
-        if (r.end <= now) continue
+      for (const [index, r] of payload.records.entries()) {
+        if (r.end <= now) { receipt.expired++; continue }
         const key = resolve(r)
         const id = JSON.stringify(key)
         if (!windows.has(id)) windows.set(id, this.open(key, member, device))
         const state = windows.get(id)
-        if (!state || !Object.hasOwn(state.devices, device)) continue
+        if (!state || !Object.hasOwn(state.devices, device)) { rejected.push(index); receipt.excluded++; continue }
         if (!requested.has(id) || r.end === key[2]) requested.set(id, r.end)
-        if (this.put.run(...key, member, device, r.model, r.seq, r.tokens, r.used, now).changes) accepted.add(id)
+        if (this.put.run(...key, member, device, r.model, r.seq, r.tokens, r.used, now).changes) {
+          accepted.add(id)
+          receipt.accepted++
+        } else { rejected.push(index); receipt.outdated++ }
       }
       for (const ack of payload.ack ?? []) {
         if (ack.end <= now) continue
@@ -563,6 +597,13 @@ export class Hub {
       }
       this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
       const result = this.snapshot(member, device, now, requested)
+      // Keep only the latest packet counts for the local operator. No request
+      // bodies, unknown pool names or other devices' diagnostics go to peers.
+      this.db.prepare('INSERT OR REPLACE INTO sync_status VALUES (?,?,?,?,?,?,?,?)')
+        .run(member, device, now, payload.records.length, receipt.accepted, receipt.expired, receipt.excluded, receipt.outdated)
+      if (rejected.length) result.rejected = rejected
+      result.receipt = receipt
+      result.roster = this.roster(owner)
       const targets = this.inviteTargets(owner, now)
       if (targets) result.inviteTargets = targets
       const quotas = this.quotas(owner)
@@ -570,6 +611,7 @@ export class Hub {
       if (this.isAdmin({member, device})) result.admin = true
       const names = this.names([
         member,
+        ...result.roster.flatMap(p => p.members.map(m => m.member)),
         ...result.windows.flatMap(w => w.members.map(m => m.member)),
         ...(quotas ?? []).flatMap(q => Object.keys(q.caps)),
         ...(targets ?? []).map(t => t.member),
@@ -584,6 +626,6 @@ export class Hub {
     const plans = this.db.prepare('SELECT * FROM plans').all().map(r => ({pool:r.pool, config: JSON.parse(r.config)}))
     const windows = this.db.prepare('SELECT pool,label,reset,member,state FROM allocations WHERE reset>?').all(this.now())
       .map(r => ({ pool:r.pool, window:r.label, end:r.reset, member:r.member, ...JSON.parse(r.state) }))
-    return {devices, plans, windows}
+    return {devices, plans, windows, sync: this.db.prepare('SELECT * FROM sync_status').all()}
   }
 }

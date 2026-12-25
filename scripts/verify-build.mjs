@@ -145,6 +145,18 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
     assert.equal(joined.hub.error, null);
     assert.equal(joined.hub.device, device);
     assert(!JSON.stringify(joined).includes(invite));
+    const checked = await action("checkHub");
+    assert.equal(checked.hub.probe.error, null);
+    assert.equal(checked.hub.reachable, true);
+    assert.equal(checked.hub.receipt.accepted, 0);
+    assert.equal(checked.hub.roster.length, 2);
+    if (member === "max") {
+      assert.equal(checked.hub.remote.length, 2);
+      assert(
+        checked.hub.remote.every((row) => row.members.some((m) => m.member === "alex" && m.tokens > 0)),
+      );
+      assert(checked.windows.every((w) => !w.shared));
+    }
     for (const w of local.windows) {
       assert.equal(w.tokens, amounts[providers.indexOf(w.provider)]);
       const result = await action("save", {
@@ -259,7 +271,8 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   );
   const private_ = await a.action("rename", { member: "person", name: "Аня" });
   assert.equal(private_.hub.people.find((p) => p.member === "person").name, "Аня");
-  assert.equal(hub.sync(replacementDevice.token, { records: [] }).names, undefined);
+  // Public roster names are shared, the admin's private label must stay local.
+  assert.deepEqual(hub.sync(replacementDevice.token, { records: [] }).names, { person: "Анна" });
   const seat = private_.hub.inviteTargets.find((t) => t.member === "person");
   const third = hub.join((await a.harness.callRpc("issueInvite", seat)).code);
   assert.deepEqual(hub.sync(third.token, { records: [] }).names, { person: "Анна" });

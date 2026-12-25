@@ -160,6 +160,19 @@ Hub first lowers the ceilings temporarily. It increases them only after every de
 docker compose exec -T hub node cli.mjs cancel codex "7d" 1924992000000 me
 ```
 
+## Diagnose a missing report
+
+Hub 0.9 keeps the latest packet counts per device in SQLite. Update in the same Compose project with the same data volume and settings. No new invitations are required. Allow public GET requests to `/health` and authenticated POST requests to `/v1/sync`.
+
+```sh
+docker compose up -d --build hub
+docker compose exec -T hub node cli.mjs status
+```
+
+In the operator-only `sync` list, `submitted: 0` means a heartbeat without usage. Check Share and the provider reset on the sending device. `excluded` counts records outside the device's allocation, `expired` counts closed periods and `outdated` counts conflicting or older counters. `accepted` includes safe retries. The public health endpoint checks that the Hub can read its plans. Only authenticated sync confirms key validity and uploads.
+
+Devices receive the member names, planned caps and latest contact time for each of their common pools. No other device names or packet diagnostics are included in the ordinary member roster. Pending invitations and editing rights remain restricted. Existing clients can ignore these response fields.
+
 ## Storage, privacy and limits
 
 The `hub-data` volume holds SQLite data, including aliases, hashed credentials, plans, windows and model counters. Data survives restarts. History has no automatic expiry. To back up, stop writes and copy the full data directory, including the WAL. Removing the volume destroys the ledger and requires pairing again.

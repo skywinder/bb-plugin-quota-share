@@ -84,10 +84,18 @@ const hub = {
   lastSync: now - 12000,
   error: null,
   admin: true,
+  checkedAt: now - 12000,
+  receipt: { accepted: 5, expired: 0, excluded: 0, outdated: 0 },
+  roster: [
+    {
+      pool: "codex",
+      members: Object.entries(caps).map(([member, cap]) => ({ member, cap, lastSeen: now - 45000 })),
+    },
+  ],
   inviteTargets: ["max", "ann", "leo"].map((member) => ({
     member,
     device: "bb",
-    paired: member !== "leo",
+    paired: true,
     pendingUntil: null,
   })),
   quotas: [{ pool: "codex", caps }],
@@ -275,6 +283,8 @@ function Preview() {
       loadHistory={loadHistory}
       openThread={(id) => window.alert("Preview thread " + id)}
       act={async (a) => {
+        if (a.type === "checkHub")
+          return setData((d) => ({ ...d, hub: { ...d.hub, probe: { at: d.now, error: null } } }));
         if (a.type === "disconnect" || a.type === "join")
           throw Error("Hub connections are disabled in the preview.");
         if (a.type === "rename" || a.type === "removePerson" || a.type === "addPerson") {

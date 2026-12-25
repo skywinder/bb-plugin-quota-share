@@ -421,7 +421,16 @@ type MiniProps = {
   saveFold?: (folded: boolean) => void;
   settings?: () => void;
 };
-export function Mini({ data, open, refresh, busy, failed, initialFold = false, saveFold, settings }: MiniProps) {
+export function Mini({
+  data,
+  open,
+  refresh,
+  busy,
+  failed,
+  initialFold = false,
+  saveFold,
+  settings,
+}: MiniProps) {
   const [folded, fold] = useState(initialFold);
   const focus = priority(data.windows, data.now);
   return (
@@ -445,10 +454,20 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
           }}
         />
       </div>
-      {(failed || data.attention) && (
-        <div role="status" className="warn">
-          Refresh needed
-        </div>
+      {!failed && data.hubIssue ? (
+        <button type="button" className="link" onClick={() => open()}>
+          {data.hubIssue === "view"
+            ? "Hub · View only"
+            : data.hubIssue === "offline"
+              ? "Hub unavailable · Check"
+              : "Hub sync issue · Check"}
+        </button>
+      ) : (
+        (failed || data.attention) && (
+          <div role="status" className="warn">
+            Refresh needed
+          </div>
+        )
       )}
       {!data.windows.length && data.hasHidden ? (
         <button type="button" className="link" onClick={() => open()}>
@@ -475,7 +494,12 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
             <span key={p.name}>
               <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
               <span className="clip">{p.name}</span>
-              <strong>{old(focus, data.now) ? "—" : percent(p.used, true)}</strong>
+              <strong>
+                {p.used === null && p.tokens !== undefined
+                  ? shortCount(p.tokens) + " tok"
+                  : percent(p.used, true)}
+                {p.cap !== undefined && (p.used === null ? " · quota " : " / ") + percent(p.cap)}
+              </strong>
             </span>
           ))}
         </div>

@@ -211,6 +211,12 @@ export type Dashboard = {
     member: string;
     device: string;
     lastSync: number | null;
+    checkedAt?: number;
+    reachable?: boolean;
+    probe?: { at: number; error: string | null };
+    receipt?: { accepted: number; expired: number; excluded: number; outdated: number };
+    roster?: { pool: string; members: Pick<Member, "member" | "cap" | "lastSeen">[] }[];
+    remote?: { pool: string; window: string; end: number; members: Omit<Member, "models">[] }[];
     inviteTargets?: InviteTarget[];
     quotas?: { pool: string; caps: Record<string, number> }[];
     pools?: Record<string, string>;
@@ -260,7 +266,7 @@ export type CompactWindow = Pick<
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   me: number | null;
-  peers?: (Pick<Person, "name" | "color"> & { used: number | null })[];
+  peers?: (Pick<Person, "name" | "color"> & { used: number | null; tokens?: number; cap?: number })[];
   // The confirmed remainder, or null when it cannot be attributed.
   others: number | null;
 };
@@ -268,6 +274,7 @@ export type CompactSnapshot = {
   hasHidden?: boolean;
   now: number;
   attention: boolean;
+  hubIssue?: "offline" | "sync" | "view";
   paused: number;
   windows: CompactWindow[];
 };
@@ -293,7 +300,7 @@ export type Action =
   | { type: "rename"; member: string; name: string }
   | { type: "addPerson"; name: string; cap: number; pools: string[] }
   | { type: "removePerson"; member: string }
-  | { type: "disconnect" | "refresh" }
+  | { type: "disconnect" | "refresh" | "checkHub" }
   | { type: "continue"; threadId: string }
   | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };
 
