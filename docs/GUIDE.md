@@ -13,7 +13,7 @@ bb quota-share-peers status --json
 
 For an existing Git install in the 0.6.x range, run `bb plugin update quota-share-peers`. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-0.6.4.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.5/Quota-Share-0.6.5.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Choose subscriptions
 
@@ -38,12 +38,16 @@ Open **Quota Share** at the bottom left of BB. Use the arrow to show one limit o
 | **History** | The selected subscription's BB ledger for 7 or 30 calendar days. |
 | **Quotas & Hub** | Shares, budgets, auto-stop behavior and optional sync. |
 
-A budget makes your personal percentage relative to that budget. An ≈ marks an estimate. A dash means there is no reliable value. **Others** is the portion of the reported total left after subtracting attributed usage. It can include untracked work on your own devices, other clients, gaps and rounding. **Friend** appears separately after another member reports for the same window. If the readings cannot be compared, available token counts remain visible.
+**Usage** shows one bar per subscription, even if the provider supplies multiple limits. The most urgent active period is selected by default. Use the selector next to the subscription name to change the period. The bar, reset time and member figures follow the same period. Overlapping periods are never added together. Switching to **Mine** only changes the scale of the bar. **Me**, **Friend** and **Others** stay relative to the full plan. Select ⓘ for token totals and notes on missing readings.
+
+Open **Details** for models and sessions. Expand **Advanced · Charts & devices** for meters, sources, members and device limits. The daily chart is under **History → Advanced · Daily chart**.
+
+A budget makes your personal percentage relative to that budget. An ≈ marks an estimate. A dash means there is no reliable value. **Others** is the portion of the reported total left after subtracting attributed usage. It can include untracked work on your own devices, other clients, gaps and rounding. **Friend** shows a dash for a reserved seat until the first report in that window. If the readings cannot be compared, available token counts remain visible.
 
 ## Set your first quota
 
 1. Open **Usage** and refresh. If no subscriptions appear, check the provider connection in BB. The plugin polls once a minute. After a normal reply, open **Details** to check the model, session and tokens. Refresh twice. With no new activity, the total should stay the same.
-2. In **Quotas & Hub**, select the subscription. For two participants with one device each, try a personal share of 50% and a device share of 100%. If you use two computers, divide your own share between them, for example 80/20.
+2. In **Quotas & Hub**, select the subscription. For two participants with one device each, try a personal share of 50% and a device share of 100%. If you use two computers, open **Advanced · Devices** and divide your own share between them, for example 80/20.
 3. Start with **Warn only** and a shared budget of 1,000,000 tokens. A personal share of 50% gives you 500,000. Select **Save**. Use the same budget, units and window across participants.
 4. When you're ready, choose how BB should respond at the limit. See [budgets and estimates](MEASUREMENT.md) for alternatives to a fixed token budget.
 
@@ -54,7 +58,7 @@ Without Hub each installation has its own ledger. It cannot verify other devices
 This requires a local BB server on the same Mac as Codex. The first connection needs at least one matching BB step in the current window. Quota Share compares BB records with the local index and logs under `~/.codex`.
 
 1. Select Codex in **Quotas & Hub**. If it already has a pool, turn off **Share** and save first.
-2. Enable **Include Codex Desktop on this Mac** and save. Open **Usage → Details** to see BB, Desktop and their combined total. Matched steps count once. Filter the breakdown by app to compare models and sessions.
+2. Enable **Include Codex Desktop on this Mac** and save. Open **Usage → Details → Advanced · Charts & devices** to see BB, Desktop and their combined total. Matched steps count once. Filter the breakdown by app to compare models and sessions.
 3. To sync the combined usage, turn on **Share**, enter the pool ID, select **Share combined BB and Codex Desktop usage with the Hub** and save. This choice applies to the selected subscription. Other members see combined model totals and available percentages from the start of the window, including earlier recorded usage. The app split stays on your Mac.
 
 To stop sharing, turn off **Share** or withdraw consent and save. Disconnecting from Hub also preserves the local Desktop snapshot. Totals already sent remain on the server. Turning off Desktop tracking itself removes the local snapshot and returns to BB-only tracking.
@@ -85,7 +89,7 @@ The operator [starts the Hub](../hub/README.md) and issues one invitation per co
 
 1. Open **Quotas & Hub → Hub sync → Connect a device**. Enter an HTTPS origin such as `https://quota.example.org` in **Hub URL**. Use no path. Paste your **One-time invite** and select **Connect Hub** within 15 minutes.
 2. Select a subscription, enable **Share** and enter the **Hub pool ID** supplied by the operator. Use a different ID for each subscription. Agree on the accounting mode, window, budget and units. If Desktop is enabled, confirm sharing the combined counters.
-3. Save and open **Usage → Details → Members**. Allow about 30 seconds for sync. If a member is missing, compare pool IDs, reset times, window labels and budgets.
+3. Save and open **Usage → Details → Advanced · Charts & devices → Members**. Allow about 30 seconds for sync. If a member is missing, compare pool IDs, reset times, window labels and budgets.
 
 During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Set local shares in advance. They apply until the first successful sync of the next window. Turn off **Share** and save to leave one pool, or select **Disconnect device** to leave all of them.
 

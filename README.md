@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. See your share, the 
 
 Quota Share starts locally. On a Mac you can include Codex Desktop. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.4) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.5) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.5/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -19,7 +19,7 @@ bb quota-share-peers status --json
 
 **Already installed?** Run `bb plugin update quota-share-peers` to update a 0.6.x Git install. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.6.4.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.4/Quota-Share-0.6.4.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.6.5.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.5/Quota-Share-0.6.5.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Choose subscriptions
 
@@ -32,10 +32,10 @@ In **Plan**, the tick marks your limit against the whole plan. In **Mine**, the 
 ## Read your usage
 
 - **Total** in the sidebar shows the provider's reported consumption. **Mine** shows how much of your allocation you have used. Expand the list or open one limit for details. Select ⓘ for additional context.
-- **Usage** groups the current window into **Me** and **Others**. **Friend** appears separately after another member syncs that window. Others is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown. An ≈ marks an estimate.
-- **Usage → Details** shows sources, sessions and model counts. The **Quota Share** thread tab lists up to 200 recent turns, with older unlinked usage separate.
-- **History** covers 7 or 30 calendar days from the BB ledger. Filter by model or thread title and select a day for details. A separate history preview can show up to eight days of earlier BB activity.
-- **Quotas & Hub** controls shares, budgets, warning thresholds, auto-stop and sync. Automatic estimates require consistent readings before they can pause work by default.
+- **Usage** shows one bar per subscription. Choose the period next to its name. **Me**, **Friend** and **Others** use that same period and the full plan as the denominator. A reserved friend shows a dash until the first sync. Others is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown. An ≈ marks an estimate.
+- **Usage → Details** shows sources, sessions and model counts. Expand **Advanced · Charts & devices** for meters, member details and device limits. The **Quota Share** thread tab lists up to 200 recent turns, with older unlinked usage separate.
+- **History** covers 7 or 30 calendar days from the BB ledger. Filter by model or thread title. Expand **Advanced · Daily chart** for the daily view. A separate history preview can show up to eight days of earlier BB activity.
+- **Quotas & Hub** controls shares, budgets, warning thresholds, auto-stop and sync. Use **Advanced · Devices** to split your share across computers. Automatic estimates require consistent readings before they can pause work by default.
 
 Read local totals without syncing or printing thread titles.
 
@@ -50,7 +50,7 @@ bb quota-share-peers history --days 30 --json
 2. For a reproducible test, use the same window and a shared budget of 1,000,000 tokens. Each member gets 500,000. The provider may bill usage differently.
 3. After an ordinary BB reply, open **Usage → Details**. Check the model, session and tokens. Refresh twice. Without new events, the total should stay the same.
 4. For a shared view, [set up a Hub](hub/README.md). On each computer, go to **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that device's one-time invitation. Select **Connect Hub**.
-5. Select the same subscription, turn on **Share** and enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Members** after the next sync, usually within 30 seconds.
+5. Select the same subscription, turn on **Share** and enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Advanced · Charts & devices → Members** after the next sync, usually within 30 seconds.
 
 Set the same shares locally so they apply offline before the first sync in a new window. Hub fixes the plan for each window when it receives its first report. An operator can explicitly [rebalance the remaining allowance](hub/README.md#rebalance-the-remaining-quota) between a member's devices.
 

@@ -243,11 +243,40 @@ it("filters Usage and falls back to a visible selection while keeping all settin
   const usage = render({ windows, display });
   expect(usage).toContain("Gemini CLI");
   expect(usage).not.toContain("Codex");
-  expect(usage.match(/class="aq-line"/g)).toHaveLength(2);
+  expect(usage.match(/class="qs-sub"/g)).toHaveLength(1);
+  expect(usage).toContain('aria-label="Period · Gemini CLI"');
+  expect(usage).toContain('value="s2"');
   const allHidden = { ...display, hidden: ["team"] };
   expect(render({ windows, display: allHidden })).toContain("Manage subscriptions");
   const settings = render({ windows, display: allHidden }, true);
   expect(settings.match(/aria-label="Show Gemini CLI"/g)).toHaveLength(1);
   expect(settings).toContain('aria-label="Show Codex"');
   expect(settings).toContain("Pending");
+});
+
+it("shows one meter and one breakdown per account, preferring the most urgent period", () => {
+  const second = { ...sample, id: "other", account: "y", subscription: "other-account", total: 45 };
+  const data: Dashboard = {
+    now,
+    hub: null,
+    error: null,
+    paused: [],
+    unassigned: 0,
+    windows: [sample, { ...sample, id: "urgent", label: "Fast 5h", total: 91, warning: true }, second],
+  };
+  const page = renderToStaticMarkup(
+    <DashboardView data={data} act={async () => {}} openThread={() => {}} />,
+  );
+  expect(page.match(/class="qs-sub"/g)).toHaveLength(2);
+  expect(page.match(/class="aq-track /g)).toHaveLength(2);
+  expect(page.match(/aria-label="Subscription usage by member"/g)).toHaveLength(2);
+  expect(page).toContain('aria-label="Codex · x · Fast 5h · Plan"');
+  expect(page).toContain('aria-label="Codex · y · 7d · Plan"');
+  expect(page).toContain('aria-valuenow="91"');
+  expect(page).not.toContain('aria-valuenow="60"');
+  expect(page).not.toContain('class="track"');
+  expect(page).not.toContain("Advanced · Charts");
+  expect(render(data)).toContain(
+    '<details class="qs-advanced"><summary>Advanced · Charts &amp; devices</summary>',
+  );
 });

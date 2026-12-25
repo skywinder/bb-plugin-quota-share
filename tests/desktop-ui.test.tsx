@@ -177,6 +177,28 @@ describe("Mac usage dashboard", () => {
     expect(render({ provider: "gemini" }, true)).not.toContain("Include Codex Desktop on this Mac");
     expect(render()).not.toContain("Sharing totals");
   });
+  it("keeps device allocations in a closed section without resetting custom splits", () => {
+    const local = renderHTML({}, true);
+    expect(local).toMatch(/<details><summary[^>]*>Advanced · Devices<\/summary>/);
+    const custom = renderHTML({ policy: { ...active.policy, device: 80 } }, true);
+    const devices = custom.match(/<details><summary[^>]*>Advanced · Devices.*?<\/details>/)?.[0];
+    expect(devices).toContain("Custom");
+    expect(devices).toMatch(/Device share \(%\)<input[^>]*value="80"/);
+    expect(devices).toContain("Local cap · 40%");
+    expect(devices).not.toMatch(/My share|Auto-stop|Include Codex Desktop/);
+    expect(custom).not.toContain("Unsaved changes");
+    const shared = renderHTML({
+      shared: true,
+      deviceShare: 65,
+      policy: { ...active.policy, pool: "team", shareDesktop: true },
+    }, true);
+    const hub = shared.match(/<details><summary[^>]*>Advanced · Devices.*?<\/details>/)?.[0];
+    expect(hub).toContain("Custom");
+    expect(hub).toContain("Hub device share · 65%");
+    expect(hub).toContain("Local cap · 50%");
+    expect(hub).not.toContain("Hub pool ID");
+    expect(shared).not.toContain("Unsaved changes");
+  });
   it("requires pool-specific consent and preserves Desktop when unsharing", () => {
     const saved = { ...active.policy, pool: "team", shareDesktop: true };
     expect(desktopPolicy(active.policy, true, "team", "")).toBeNull();

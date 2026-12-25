@@ -106,73 +106,50 @@ export function Distribution(props: Props) {
   const { w } = props;
   const d = distribution(props);
   const partial = w.mac?.status === "partial";
-  const parts = [
-    { name: "Me", value: d.me, color: "var(--brand)", tokens: d.localTokens, hint: "" },
-    ...(d.peers.length
-      ? [
-          {
-            name: d.peers.length > 1 ? "Friends" : "Friend",
-            value: d.friend,
-            color: "color-mix(in oklch,#7784ef 78%,var(--ink))",
-            tokens: d.tokens,
-            hint: d.peers.map((m) => m.member).join(", "),
-          },
-        ]
-      : []),
-    { name: "Others", value: d.others, color: "var(--soft)", tokens: null, hint: "" },
-  ];
+  const note = [partial && "Partial Mac data", d.note].filter(Boolean).join(" · ");
+  const waiting =
+    w.shared &&
+    !d.peers.length &&
+    w.members.some((m) => m.member !== props.hub?.member && m.lastSeen === null);
+  function figure(name: string, value: number | null, tokens: number | null, hint = "") {
+    return (
+      <span title={[hint, tokens === null ? "" : count(tokens) + " tokens"].filter(Boolean).join(" · ")}>
+        {name}{" "}
+        <strong>
+          {value === null && tokens !== null ? shortCount(tokens) + " tok" : percent(value, true)}
+        </strong>
+      </span>
+    );
+  }
   return (
-    <section
-      className="flow close"
-      aria-label="Subscription usage by member"
-      style={{ padding: "0 4px" }}
-    >
-      <div className="row" style={{ fontSize: 12, columnGap: 14, rowGap: 3 }}>
-        <span className="note">Subscription {percent(w.total)}</span>
-        {parts.map(({ name, value, color, tokens, hint }) => (
-          <span
-            key={name}
-            title={[hint, tokens === null ? "" : count(tokens)].filter(Boolean).join(" · ")}
-          >
-            <span
-              aria-hidden
-              style={{
-                display: "inline-block",
-                background: color,
-                width: 7,
-                height: 7,
-                borderRadius: "50%",
-                marginRight: 5,
-              }}
-            />
-            {name} <strong>{percent(value, true)}</strong>
-            {d.others === null && tokens !== null && (
-              <small>{" · " + shortCount(tokens) + " tokens"}</small>
-            )}
-          </span>
-        ))}
-        <Info label="Usage details">
-          Shares are estimates against the full plan limit.
-          {d.peers.length > 0 && " Friend usage comes from the Hub."} {unassigned}
-          {partial && " Missing Mac activity may count toward Others."}
-          {d.others === null &&
-            " A dash means the readings can’t be compared. Token counts alone don’t determine percentages."}
-        </Info>
-      </div>
-      {d.others !== null && (
-        <div className="track" aria-hidden style={{ height: 5 }}>
-          {parts.map(
-            ({ name, value, color }) =>
-              value !== null &&
-              value > 0 && <span key={name} style={{ width: value + "%", background: color }} />,
-          )}
-        </div>
+    <div className="qs-stats" role="group" aria-label="Subscription usage by member">
+      {figure("Me", d.me, d.localTokens)}
+      {d.peers.length > 0
+        ? figure(
+            d.peers.length > 1 ? "Friends" : "Friend",
+            d.friend,
+            d.tokens,
+            d.peers.map((m) => m.member).join(", "),
+          )
+        : waiting && figure("Friend", null, null, "Waiting for first sync")}
+      {figure("Others", d.others, null)}
+      {note && (
+        <b className="warn" title={note} aria-label={note}>
+          *
+        </b>
       )}
-      {(d.note || partial) && (
-        <small className="warn">
-          {[partial && "Partial Mac data", d.note].filter(Boolean).join(" · ")}
-        </small>
-      )}
-    </section>
+      <Info label="Usage details">
+        {note && <strong>{note}. </strong>}
+        Plan {percent(w.total)} · My cap {percent(w.cap)} · {count(d.localTokens)} tokens.
+        {w.mac?.checkedAt
+          ? " BB " + count(w.mac.bbTokens) + " · Desktop " + count(w.mac.desktopTokens) + "."
+          : ""}
+        {waiting && " Waiting for the first friend sync."} Shares are estimates against the full plan
+        limit.
+        {d.peers.length > 0 && " Friend usage comes from the Hub."} {unassigned}
+        {partial && " Missing Mac activity may count toward Others."}
+        {d.others === null && " Token counts alone don’t determine percentages."}
+      </Info>
+    </div>
   );
 }

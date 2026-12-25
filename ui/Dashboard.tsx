@@ -6,9 +6,10 @@ import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import type { Dashboard, QuotaWindow, EarlierUsage } from "../types.js";
-import { count, dateTime, percent, ratio, shortCount } from "./format.js";
+import { count, dateTime, percent, ratio } from "./format.js";
 import {
-  UsageGrid,
+  QuotaTrack,
+  remaining,
   useBarScale,
   grouped,
   priority,
@@ -726,6 +727,122 @@ function Subscriptions({
   );
 }
 
+function periodLabel(w: Parameters<typeof periodName>[0]) {
+  const { family, period } = periodName(w);
+  return [family, period].filter(Boolean).join(" ");
+}
+
+function SubscriptionRows({
+  rows,
+  data,
+  mine,
+  open,
+  picks,
+  select,
+}: {
+  rows: QuotaWindow[];
+  data: Dashboard;
+  mine: boolean;
+  open?: string;
+  picks: Record<string, string>;
+  select: (subscription: string, id: string, expanded: boolean) => void;
+}) {
+  const { now, hub } = data;
+  return (
+    <div className="qs-rows">
+      {grouped(rows).map(({ id, name, hint, rows: options }) => {
+        // Periods can overlap. Always use the very same window for the meter and attribution.
+        const windows = rows.filter((x) => x.subscription === id);
+        const w =
+          windows.find((x) => x.id === open) ??
+          windows.find((x) => x.id === picks[id] && (!x.end || x.end > now)) ??
+          priority(windows, now) ??
+          windows[0];
+        const expanded = open === w.id;
+        const title = hint ? name + " · " + hint : name;
+        const stale =
+          (!!w.asOf && (w.stale || now - w.asOf > 180000)) || (w.end !== null && w.end <= now);
+        const value = stale ? null : mine ? ratio(personalUsage(w), w.cap) : w.total;
+        const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
+        const tone =
+          blocked || (value ?? 0) >= 100 ? "danger" : w.warning || (value ?? 0) >= 85 ? "warn" : "good";
+        const reset = !w.asOf && w.label === "UTC month" ? "UTC month ends" : "Reset";
+        function choose(windowId: string, showDetails: boolean) {
+          select(id, windowId, showDetails);
+        }
+        return (
+          <section key={id} className="qs-sub" aria-label={title}>
+            <div className="qs-who">
+              <strong title={title}>
+                {name}
+                {hint && <small> · {hint}</small>}
+              </strong>
+              {options.length > 1 ? (
+                <select
+                  aria-label={"Period · " + title}
+                  value={w.id}
+                  onChange={(e) => choose(e.currentTarget.value, expanded)}
+                >
+                  {options.map((x) => (
+                    <option value={x.id} key={x.id}>
+                      {periodLabel(x)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <small>{periodLabel(w)}</small>
+              )}
+              {blocked && (
+                <b className="danger">
+                  {blocked.policy.action === "reject" ? "Blocked" : "Paused"}
+                  {blocked !== w && " · " + periodLabel(blocked)}
+                </b>
+              )}
+              {stale && <b className="warn">Stale</b>}
+            </div>
+            <div
+              className="qs-bar"
+              title={
+                mine
+                  ? "My quota · " + percent(w.cap)
+                  : w.source === "budget"
+                    ? "Plan"
+                    : "Plan · My cap " + percent(w.cap)
+              }
+            >
+              <QuotaTrack
+                value={value}
+                mine={mine}
+                cap={w.source === "budget" ? null : w.cap}
+                tone={tone}
+                stale={stale}
+                label={title + " · " + periodLabel(w)}
+              />
+              <strong className={tone === "good" ? "" : tone}>
+                {percent(value, mine && w.source !== "budget")}
+              </strong>
+            </div>
+            <small className="qs-time" title={reset + " · " + dateTime(w.end)}>
+              {w.end && w.end > now && "↻ "}
+              {remaining(w.end, now)}
+            </small>
+            <Distribution w={w} now={now} hub={hub} />
+            <button
+              className="link qs-more"
+              type="button"
+              aria-label={"Details · " + title}
+              aria-expanded={expanded}
+              onClick={() => choose(w.id, !expanded)}
+            >
+              {expanded ? "Collapse" : "Details"}
+            </button>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function DashboardView({
   data,
   act,
@@ -739,6 +856,7 @@ export function DashboardView({
     () => detailId ?? priority(data.windows, data.now)?.id ?? null,
   );
   const [expanded, expand] = useState(!!detailId);
+  const [picks, setPicks] = useState<Record<string, string>>({});
   const [view, setView] = useState<"current" | "history" | "settings">(
     startSettings ? "settings" : "current",
   );
@@ -917,64 +1035,19 @@ export function DashboardView({
             {settings ? (
               <Subscriptions data={data} selected={w} select={setChosen} act={execute} busy={busy} />
             ) : (
-              <>
-                <UsageGrid
-                  wide
-                  mine={mine}
-                  now={data.now}
-                  windows={rows}
-                  chosen={w.id}
-                  expanded={expanded}
-                  onSelect={(id) => {
-                    setChosen(id);
-                    expand(w.id !== id || !expanded);
-                  }}
-                />
-              </>
+              <SubscriptionRows
+                rows={rows}
+                data={data}
+                mine={mine}
+                open={expanded ? w.id : undefined}
+                picks={picks}
+                select={(subscription, id, show) => {
+                  setPicks((prev) => ({ ...prev, [subscription]: id }));
+                  setChosen(id);
+                  expand(show);
+                }}
+              />
             )}
-            {!settings && (
-              <div className="aq-key">
-                <div className="aq-split">
-                  <strong>
-                    {providerName(w.provider)} ·{" "}
-                    {[periodName(w).family, periodName(w).period].filter(Boolean).join(" ")}
-                  </strong>
-                  {!expanded && w.blocked && (
-                    <b className="danger">{w.policy.action === "reject" ? "Blocked" : "Paused"}</b>
-                  )}
-                  {!expanded && w.mac?.checkedAt ? (
-                    <>
-                      <span title={count(w.mac.bbTokens)}>
-                        BB <strong>{shortCount(w.mac.bbTokens)}</strong>
-                      </span>
-                      <span title={count(w.mac.desktopTokens)}>
-                        Desktop <strong>{shortCount(w.mac.desktopTokens)}</strong>
-                      </span>
-                      <span title={count(w.tokens)}>
-                        Mac <strong>{shortCount(w.tokens)}</strong>
-                      </span>
-                    </>
-                  ) : (
-                    !expanded && <span className="aq-token-summary">{shortCount(w.tokens)} tokens</span>
-                  )}
-                  {!expanded && personalUsage(w) !== null && (
-                    <span className={"aq-cap-summary" + (w.blocked ? " danger" : "")}>
-                      {w.source === "budget" ? "Budget " + percent(personalUsage(w)) + " of " : "Cap "}
-                      {percent(w.cap)}
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="link"
-                  aria-expanded={expanded}
-                  onClick={() => expand(!expanded)}
-                >
-                  {expanded ? "Collapse" : "Details"}
-                </button>
-              </div>
-            )}
-            {!settings && <Distribution w={w} now={data.now} hub={hub} />}
             {settings ? (
               <>
                 <PolicyForm
@@ -1001,7 +1074,16 @@ export function DashboardView({
               </>
             ) : expanded ? (
               <div className="aq-detail flow">
-                <Overview w={w} now={data.now} member={hub?.member} />
+                <div className="line">
+                  <strong>
+                    {providerName(w.provider)} · {periodLabel(w)}
+                  </strong>
+                  <small>{count(w.tokens)} tokens</small>
+                </div>
+                <details className="qs-advanced" key={w.id}>
+                  <summary>Advanced · Charts &amp; devices</summary>
+                  <Overview w={w} now={data.now} member={hub?.member} />
+                </details>
                 {!w.mac && data.since && data.since > w.start && (
                   <small>
                     Tracking since {dateTime(data.since)}{" "}

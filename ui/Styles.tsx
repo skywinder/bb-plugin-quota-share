@@ -115,7 +115,7 @@ export function Styles() {
 .aqs :is(.aq-time,.aq-value,.aq-tokens,.aq-personal) {text-align:right}
 .aqs .aq-old {color:var(--soft)}
 .aqs .aq-old .aq-track {color:var(--soft)}
-.aqs .aq-reset,.aqs .aq-brief,.aqs .aq-head,.aqs .aq-key {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
+.aqs .aq-reset,.aqs .aq-brief,.aqs .aq-head {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
 .aqs .aq-legend {flex-shrink:0}
 .aqs .aq-reset {padding:6px 3px 2px; margin-top:4px; border-top:1px solid var(--line); font-weight:400}
 .aqs .aq-mini {font-size:11.5px; line-height:1.25; padding:6px 8px 7px; display:flex; flex-direction:column; min-width:0}
@@ -150,12 +150,6 @@ export function Styles() {
 .aqs .aq-wide .aq-heading .aq-name {font-size:inherit; font-weight:inherit}
 .aqs .aq-barhead {grid-column:span 2; text-align:right}
 .aqs .aq-wide button[aria-pressed=true] {background:color-mix(in srgb,var(--brand) 8%,transparent)}
-.aqs .aq-key {padding:1px 4px; flex-wrap:wrap; font-size:12px; color:var(--soft)}
-.aqs .aq-key strong {color:var(--ink)}
-.aqs .aq-key button {margin-left:auto}
-.aqs .aq-key .aq-split {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.aqs .aq-key .aq-split span {white-space:nowrap}
-.aqs .aq-key .aq-split span+span {border-left:1px solid var(--line); padding-left:12px}
 .aqs .aq-detail > .box {border:0; padding:0; border-radius:0; background:transparent; gap:10px}
 .aqs .aq-detail .num {font-size:19px}
 .aqs .aq-detail .track {height:5px}
@@ -163,22 +157,17 @@ export function Styles() {
 .aqs .aq-detail > .box+.box {border-top:1px solid var(--line);padding-top:12px}
 .aqs.aq-main .pad {max-width:940px; padding:14px 18px;gap:10px}
 .aqs :is(.aq-line,.aq-icon,.aq-mode button,.aq-brief):focus-visible {outline-offset:-1px}
-.aqs .aq-key :is(.aq-token-summary,.aq-cap-summary) {display:none}
 @container (max-width:720px) {
- .aqs .aq-key .aq-token-summary {display:inline}
  .aqs .aq-wide .aq-line {grid-template-columns:minmax(82px,1fr) 36px minmax(44px,1.55fr) 45px 108px 56px;gap:6px;padding:4px 7px}
  .aqs .aq-wide .aq-tokens {display:none}
  .aqs .aq-wide .aq-sub {padding-left:4px}
 }
 @container (max-width:525px) {
- .aqs .aq-key .aq-cap-summary {display:inline}
  .aqs.aq-main .pad {padding:9px;gap:8px}
  .aqs .aq-wide .aq-line {grid-template-columns:minmax(70px,.86fr) 28px minmax(28px,1fr) 42px 53px;gap:5px; min-height:27px}
  .aqs .aq-wide :is(.aq-name,.aq-sub) {font-size:12px}
  .aqs .aq-wide .aq-personal {display:none}
  .aqs .aq-legend {display:none}
- .aqs .aq-key .aq-split {gap:6px}
- .aqs .aq-key .aq-split span+span {padding-left:6px}
 }
 @container (max-width:284px) {
  .aqs .aq-mini {padding:5px 4px; font-size:11px}
@@ -195,6 +184,29 @@ export function Styles() {
  .aqs .aq-line .aq-time,.aqs .aq-head .aq-refresh {display:none}
  .aqs .aq-mode button {padding-inline:3px}
  .aqs .aq-head {flex-wrap:wrap}
+}
+.aqs .qs-rows {border-block:1px solid var(--line)}
+.aqs .qs-sub {display:grid; align-items:center; grid-template-columns:minmax(168px,1.1fr) minmax(120px,1fr) 66px minmax(255px,1.55fr) 53px; grid-template-areas:"who bar time stats more"; gap:6px 12px; padding:12px 4px}
+.aqs .qs-sub+.qs-sub {border-top:1px solid var(--line)}
+.aqs .qs-who {grid-area:who; display:flex; align-items:center; gap:3px 8px; flex-wrap:wrap; min-width:0}
+.aqs .qs-who b {font-size:11px}
+.aqs .qs-who select {width:auto; margin:0; padding:1px 3px; color:var(--soft); background:var(--tint); border-color:transparent; border-radius:5px}
+.aqs .qs-bar {grid-area:bar; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center; font-size:12px}
+.aqs .qs-bar strong {min-width:39px; text-align:right}
+.aqs .qs-bar .aq-track {height:5px}
+.aqs .qs-time {grid-area:time; white-space:nowrap}
+.aqs .qs-stats {grid-area:stats; display:flex; flex-wrap:wrap; align-items:center; gap:3px 10px; font-size:12px; color:var(--soft)}
+.aqs .qs-stats > span:not(.aq-info) {white-space:nowrap}
+.aqs .qs-stats strong {color:var(--ink)}
+.aqs button.qs-more {grid-area:more; justify-self:end; min-height:24px}
+.aqs .qs-advanced > summary {font-size:12px; cursor:pointer; color:var(--brand); font-weight:550}
+.aqs .qs-advanced[open] > summary {margin-bottom:10px}
+@container (max-width:810px) {
+ .aqs .qs-sub {grid-template-columns:minmax(150px,1fr) minmax(110px,1.6fr) auto 54px; grid-template-areas:"who bar time more" "stats stats stats stats"; padding-block:9px}
+}
+@container (max-width:490px) {
+ .aqs .qs-sub {grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"who more" "bar time" "stats stats"; gap:5px 12px; padding-inline:1px}
+ .aqs .qs-stats {column-gap:8px}
 }
 `}</style>
   );

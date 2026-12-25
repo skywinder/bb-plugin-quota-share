@@ -186,6 +186,8 @@ export function PolicyForm({
   const [sharing, setSharing] = useState(!!w.policy.pool);
   const [poolId, setPoolId] = useState(w.policy.pool);
   const pool = sharing ? poolId.trim() : "";
+  const activePool = sharing && w.shared && pool === w.policy.pool;
+  const customDevice = +device !== 100 || (activePool && w.deviceShare !== 100);
   const validPool = !sharing || (!!hub && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(poolId));
   const [includeDesktop, setDesktop] = useState(w.policy.includeDesktop ?? false);
   const [approvedPool, approvePool] = useState(
@@ -274,8 +276,7 @@ export function PolicyForm({
         <div className="row">
           <h2>{providerName(w.provider)} · All periods</h2>
           <Info label="How quotas work">
-            Set your share of the full subscription, then allocate part of it to this device. A Hub plan
-            overrides these local shares while connected.
+            Set your share of the full subscription. The Hub plan takes priority while connected.
           </Info>
         </div>
         <div className="row">
@@ -348,41 +349,25 @@ export function PolicyForm({
               )}
             </>
           )}
-          {w.shared && pool === w.policy.pool && (
-            <small>
-              Hub · Me {percent(w.cap)} · Device {percent(w.deviceShare)}
-            </small>
-          )}
         </div>
       )}
-      <div className="columns">
-        <label>
-          My share (%)
-          <input
-            type="number"
-            step="0.01"
-            min="1"
-            max="100"
-            required
-            value={personal}
-            onChange={(e) => setPersonal(e.target.value)}
-          />
-        </label>
-        <label>
-          Device share (%)
-          <input
-            type="number"
-            step="0.01"
-            min="1"
-            max="100"
-            required
-            value={device}
-            onChange={(e) => setDevice(e.target.value)}
-          />
-        </label>
-      </div>
       <div className="line">
-        <small>Local cap · {percent((+personal * +device) / 100)}</small>
+        <div className="row">
+          <label className="row">
+            My share (%)
+            <input
+              type="number"
+              step="0.01"
+              min="1"
+              max="100"
+              required
+              style={{ width: 84, marginTop: 0 }}
+              value={personal}
+              onChange={(e) => setPersonal(e.target.value)}
+            />
+          </label>
+          {activePool && <small>Hub · {percent(w.cap)}</small>}
+        </div>
         {codex && (
           <div className="row">
             <label className="row">
@@ -410,6 +395,32 @@ export function PolicyForm({
       {codex && w.policy.includeDesktop && !mac && (
         <small className="warn">Saving will delete the local Desktop snapshot.</small>
       )}
+      <details>
+        <summary style={{ cursor: "pointer" }}>
+          Advanced · Devices{customDevice && <small> · Custom</small>}
+        </summary>
+        <div className="row" style={{ marginTop: 8 }}>
+          <label className="row">
+            Device share (%)
+            <input
+              type="number"
+              step="0.01"
+              min="1"
+              max="100"
+              required
+              style={{ width: 84, marginTop: 0 }}
+              value={device}
+              onChange={(e) => setDevice(e.target.value)}
+            />
+          </label>
+          <Info label="Device share">
+            Split your share across your computers. Use 100% for one computer.
+            {activePool && " The Hub sets the device split while connected."}
+          </Info>
+          <small>Local cap · {percent((+personal * +device) / 100)}</small>
+          {activePool && <small>Hub device share · {percent(w.deviceShare)}</small>}
+        </div>
+      </details>
       <div className="flow close divide">
         <div className="line">
           <div className="row">
