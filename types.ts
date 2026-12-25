@@ -41,7 +41,21 @@ export type CollectorSink = {
   limits: (event: Limits) => void;
   finished: (threadId: string, turnId?: string) => void;
 };
+export const reasons = [
+  "no-windows",
+  "share-off",
+  "no-reset",
+  "idle",
+  "consent",
+  "changed",
+  "unspecified",
+] as const;
+export type UploadIssue = (typeof reasons)[number];
+export const splits = ["waiting", "incompatible", "partial", "weighted"] as const;
+export type Split = (typeof splits)[number];
 export type Member = {
+  independent?: number;
+  previousShare?: number;
   member: string;
   cap: number;
   tokens: number;
@@ -50,6 +64,9 @@ export type Member = {
   lastSeen: number | null;
 };
 export type SharedWindow = {
+  reading?: number;
+  rate?: number;
+  split?: Split;
   pool: string;
   window: string;
   end: number;
@@ -140,6 +157,7 @@ export type QuotaWindow = {
   end: number | null;
   asOf: number | null;
   stale: boolean;
+  inactive?: boolean;
   approximateStart?: boolean;
   incomplete?: boolean;
   budgetKey?: string;
@@ -170,6 +188,7 @@ export type QuotaWindow = {
   sessions: Session[];
   calibrating: boolean;
   shared: boolean;
+  split?: Split;
 };
 // total = usage% provider; used = this device pp consumed; personalUsed = member pp;
 // cap = member pp limit; allowance = device pp ceiling; budget = tokens or weighted units for 100% of the local target.
@@ -201,6 +220,7 @@ export type InviteTarget = {
 export type Person = { member: string; name: string; color: number };
 export type IssuedInvite = { code: string; expiresAt: number };
 export type Dashboard = {
+  keyStored?: boolean;
   display?: { sharedOnly: boolean; hidden: string[] };
   since?: number;
   windows: QuotaWindow[];
@@ -215,7 +235,14 @@ export type Dashboard = {
     reachable?: boolean;
     probe?: { at: number; error: string | null };
     receipt?: { accepted: number; expired: number; excluded: number; outdated: number };
-    roster?: { pool: string; members: Pick<Member, "member" | "cap" | "lastSeen">[] }[];
+    keyStatus?: "accepted" | "missing" | "rejected" | "unverified";
+    weightedV1?: boolean;
+    reportsEnabled?: boolean;
+    issue?: UploadIssue;
+    roster?: {
+      pool: string;
+      members: (Pick<Member, "member" | "cap" | "lastSeen"> & { issue?: UploadIssue })[];
+    }[];
     remote?: { pool: string; window: string; end: number; members: Omit<Member, "models">[] }[];
     inviteTargets?: InviteTarget[];
     quotas?: { pool: string; caps: Record<string, number> }[];
@@ -229,10 +256,7 @@ export type Dashboard = {
   error: string | null;
 };
 // Match the subscription's configured pool even while a period awaits its first Hub sync.
-export function isVisible(
-  w: Pick<QuotaWindow, "policy" | "subscription">,
-  display?: Dashboard["display"],
-) {
+export function isVisible(w: Pick<QuotaWindow, "policy" | "subscription">, display?: Dashboard["display"]) {
   return !(display?.sharedOnly && !w.policy.pool) && !display?.hidden.includes(w.subscription);
 }
 // Only fields shown in the local sidebar or needed to open a specific window.
@@ -281,6 +305,7 @@ export type CompactSnapshot = {
 export type Action =
   | { type: "visibility"; subscription: string; visible: boolean }
   | { type: "sharedOnly"; enabled: boolean }
+  | { type: "reports"; enabled: boolean }
   | {
       type: "save";
       subscription: string;

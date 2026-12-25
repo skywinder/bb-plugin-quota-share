@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. Set your quota, see 
 
 Quota Share starts locally. On a Mac you can include Codex used outside BB. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.9.0) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.0/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.9.1) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.1/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -13,13 +13,13 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.9.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.9.1'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.9.0'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.9.1'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.9.0.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.0/Quota-Share-0.9.0.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.9.1.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.1/Quota-Share-0.9.1.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Read your usage
 
@@ -59,13 +59,13 @@ bb quota-share-peers history --days 30 --json
 
 1. [Set up a Hub](hub/README.md) and connect your BB.
 2. In **Settings → Friends** select **Invite**, then **Send…** or **Copy invite**. The message contains one link that works once for 15 minutes.
-3. The other person opens **Quota Share → Settings** in their BB, pastes the whole message, checks what will be shared and selects **Connect and share**. Both sides need version 0.7 or newer. In older versions, enter the Hub address and the code from the link by hand. The link already names the Hub and the subscriptions you share, so nobody types addresses, codes or pool IDs.
+3. The other person opens **Quota Share → Settings** in their BB, pastes the whole message, checks what will be shared and selects **Connect and share**. Use 0.9.1 on both devices and the Hub. Existing users can enable **Share weighted estimates and upload status** in Settings. If you only have the one-time code, paste it with the HTTPS Hub address, connect, then enable Share under Quotas.
 
 Several people can share a subscription. In **Settings → Friends** everyone can **Rename** the others. That name is a private label on this BB. On Hub 0.8, the device granted `HUB_ADMIN` also gets **Add person** and **Remove**. A new person's quota comes from the free share first and then from that device owner's own quota. The Hub shares the name entered when the person is added with the members of their pools.
 
 Usage appears after the next sync, usually within 30 seconds. **Reinvite** reconnects an existing installation. Its current connection stays active until the link is used.
 
-**Privacy.** Use accounts and seats allowed by your provider. Hub syncs usage statistics only. It receives aliases, windows, model names, cumulative token counts and available percentages, including earlier usage in the current window. Messages, thread titles, project paths and provider credentials stay local. Keep device keys and invitations private.
+**Privacy.** Use accounts and seats allowed by your provider. Hub syncs usage statistics only. It receives aliases, windows, model names, cumulative token counts, optional weighted estimates, scale identifiers, meter readings, times, partial coverage flags, upload status and available percentages, including earlier usage in the current window. Messages, thread titles, project paths and provider credentials stay local. Keep device keys and invitations private.
 
 ## Count Codex outside BB
 

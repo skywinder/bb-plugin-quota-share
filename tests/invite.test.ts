@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultPool, inviteLink, originOnly, parseInvite } from "../invite.js";
+import { invitation, defaultPool, inviteLink, originOnly, parseInvite } from "../invite.js";
 import { inviteMessage } from "../ui/Settings.js";
 
 const code = "Ab_-".repeat(10) + "xyz";
@@ -18,6 +18,13 @@ describe("invite links", () => {
     expect(parseInvite(message.replace(/\n/g, ""))).toEqual(expected);
     expect(parseInvite("<" + link + ">.")).toEqual(expected);
     expect(parseInvite(inviteLink(url, code))).toEqual({ url, invite: code, pools: {} });
+  });
+  it("redeems a bare code only with an explicit secure Hub address", () => {
+    expect(invitation(" " + code, url)).toEqual({ url, invite: code, pools: {} });
+    expect(invitation(code, "")).toBeNull();
+    expect(invitation(code, "http://example.org")).toBeNull();
+    expect(invitation(code, url + "/v1/join")).toBeNull();
+    expect(invitation(inviteLink(url, code) + "&invite=" + code, url)).toBeNull();
   });
   it("keeps the code out of the part a browser sends to the server", () => {
     const link = new URL(inviteLink(url, code, { codex: "codex" }));
@@ -38,8 +45,7 @@ describe("invite links", () => {
     expect(() => originOnly(url + "/v1")).toThrow(/origin/);
   });
   it("drops malformed pools without losing the invite", () => {
-    const link =
-      url + "/#invite=" + code + "&share=codex:codex,__proto__:x,constructor:y,a:b:c,bad,x:%20";
+    const link = url + "/#invite=" + code + "&share=codex:codex,__proto__:x,constructor:y,a:b:c,bad,x:%20";
     expect(parseInvite(link)?.pools).toEqual({ codex: "codex" });
     expect(inviteLink(url, code, { "a b": "x", ok: "y&z" })).not.toContain("share");
   });

@@ -560,16 +560,18 @@ test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
   assert.equal(page.status,200)
   assert.match(page.headers['content-security-policy'],/default-src 'none'/)
   assert.equal(page.headers['referrer-policy'],'no-referrer')
-  assert.doesNotMatch(page.html,/<script|http/)
+  assert.match(page.html,/Copy invite link/)
+  assert.match(page.headers['content-security-policy'],/script-src 'sha256-/)
+  assert.doesNotMatch(page.html,/fetch[(]|<script src|XMLHttpRequest|sendBeacon/)
   const invite = hub.invite('test','new')
   const [status, joined] = await post('/v1/join',{invite})
   assert.equal(status,200)
-  assert.deepEqual(Object.keys(joined).sort(),['device','member','token'])
+  assert.deepEqual(Object.keys(joined).sort(),['device','member','token','weightedV1'])
   assert.equal((await post('/v1/join',{invite}))[0],401)
   assert.equal((await post('/v1/plan',config,joined.token))[0],404)
   assert.equal((await post('/v1/sync',{records:[]}))[0],401)
   assert.equal((await post('/v1/sync',{records:[],member:'friend'},joined.token))[0],400)
-  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
+  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],weightedV1:true,roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
   hub.revoke('test','new')
   assert.equal((await post('/v1/sync',{records:[]},joined.token))[0],401)
 })
@@ -582,7 +584,7 @@ test('an empty heartbeat is visible only within the shared plan and is distinct 
   state.advance(12345)
   const result = hub.sync(mac,empty)
   assert.deepEqual(result.roster,[{pool:'codex',members:[
-    {member:'me',cap:50,lastSeen:start},{member:'friend',cap:50,lastSeen:start+12345}
+    {member:'me',cap:50,lastSeen:start},{member:'friend',cap:50,lastSeen:start+12345,issue:'unspecified'}
   ]}])
   assert.equal(JSON.stringify(result).includes('hidden'), false)
   assert.equal(JSON.stringify(result).includes('desktop'), false)
@@ -593,4 +595,66 @@ test('an empty heartbeat is visible only within the shared plan and is distinct 
   assert.deepEqual(reply.receipt,{accepted:1,expired:1,excluded:1,outdated:0})
   hub.revoke('friend','mac')
   assert.equal(hub.sync(desktop,empty).roster[0].members.find(x=>x.member==='friend').lastSeen,null)
+})
+
+test('report validation, incompatible scales, partial coverage and legacy replacement', t => {
+  const {hub, desktop, mac} = setup(t)
+  hub.plan('codex',{me:{cap:85,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}}})
+  const body = (seq, options={}) => ({
+    records:[record(15,100,seq)],
+    reports:[{...week, tokens:100, points:30, meter:15, at:start, scale:'a'.repeat(16), partial:false,...options}]
+  })
+  const sync = (token, payload) => find(hub.sync(token,payload))
+  assert.throws(()=>hub.sync(mac,{records:[],empty:'private string'}),/invalid_reason/)
+  assert.throws(()=>sync(mac,body(1,{points:-1})),/invalid_report/)
+  assert.throws(()=>sync(mac,body(1,{window:'another'})),/invalid_report/)
+  assert.equal(sync(mac,body(1)).split,'waiting')
+  assert.equal(sync(desktop,body(1,{scale:'b'.repeat(16)})).split,'incompatible')
+  assert.equal(sync(desktop,body(2,{tokens:101})).split,'waiting')
+  const result = sync(desktop,body(3,{partial:true}))
+  assert.equal(result.split,'partial')
+  assert.deepEqual(result.members.map(m=>m.used),[7.5,7.5])
+  assert.equal(sync(mac,{records:[record(14,100,2)]}).split,'waiting')
+  assert.equal(sync(mac,body(3)).split,'partial')
+  assert.equal(sync(mac,{records:[],empty:'share-off'}).split,'waiting')
+  assert.equal(hub.status().sync.find(s=>s.member==='friend').reason,'share-off')
+})
+
+test('unpaired seats and revoked historical usage are distinct from missing active reports', t => {
+  const state = setup(t)
+  const {hub,desktop,mac}=state
+  hub.plan('codex',{me:{cap:70,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}},extra:{cap:15,devices:{unpaired:100}}})
+  const send = (token,seq,at,points) => find(hub.sync(token,{records:[record(15,100,seq)],
+    reports:[{...week,tokens:100,points,meter:15,at,scale:'a'.repeat(16),partial:false}]}))
+  assert.equal(send(desktop,1,start,30).split,'waiting')
+  assert.equal(send(mac,1,start,20).split,'weighted')
+  hub.revoke('friend','mac')
+  state.advance(190000)
+  const result=send(desktop,2,start+190000,30)
+  assert.equal(result.split,'partial')
+  assert.deepEqual(result.members.map(m=>m.used),[null,null,9])
+})
+
+test('grant checks use the confirmed split and avoid increases on uncertain readings', t => {
+  const {hub,desktop,mac}=setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:85,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}}})
+  const send = (token,seq,meter,points)=>find(hub.sync(token,{records:[record(15,100,seq)],
+    reports:[{...week,tokens:100,points,meter,at:start,scale:'a'.repeat(16),partial:false}]}))
+  send(desktop,1,15,30)
+  const partial=send(mac,1,16,20)
+  assert.equal(partial.split,'partial')
+  assert.deepEqual(partial.members.map(m=>m.used),[6,9])
+  const key=[week.pool,week.window,week.end]
+  assert.equal(hub.spent(key,'me'),null)
+  assert.throws(()=>hub.rebalance(week,'me'),/sync_all_devices/)
+  send(mac,2,15,20)
+  assert.equal(hub.spent(key,'me'),9)
+  assert.equal(hub.spent(key,'friend'),6)
+  assert.equal(hub.balances(key,'friend',hub.state(key,'friend')).mac,6)
+  hub.setQuota(desktop,{pool:'codex',caps:{me:90,friend:10}})
+  assert.equal(hub.state(key,'friend').cap,10)
+  const mixed = find(hub.sync(mac,{records:[record(10,100,3)]}))
+  assert.equal(mixed.split,'waiting')
+  assert.equal(mixed.members[0].independent,10)
+  assert.equal(hub.spent(key,'me'),null)
 })

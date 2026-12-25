@@ -1,5 +1,5 @@
 // Pure helpers shared by the BB server and its UI. Nothing here does I/O.
-const code = /^[A-Za-z0-9_-]{43}$/;
+export const code = /^[A-Za-z0-9_-]{43}$/;
 const poolId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const reserved = new Set(["constructor", "prototype", "__proto__"]);
 
@@ -34,7 +34,7 @@ export function parseInvite(text: string): InviteLink | null {
     const at = link.indexOf("#");
     const params = new URLSearchParams(link.slice(at + 1));
     const invite = params.get("invite") ?? "";
-    if (!code.test(invite)) return null;
+    if (params.getAll("invite").length !== 1 || !code.test(invite)) return null;
     const pools: Record<string, string> = {};
     for (const pair of (params.get("share") ?? "").split(",").slice(0, 32)) {
       const [provider, pool, ...rest] = pair.split(":");
@@ -56,4 +56,13 @@ export function defaultPool(provider: string, known: Record<string, string> = {}
     .replace(/^[^A-Za-z0-9]+/, "")
     .slice(0, 64);
   return id || "shared";
+}
+
+export function invitation(text: string, address: string): InviteLink | null {
+  if (!code.test(text.trim())) return parseInvite(text);
+  try {
+    return { url: originOnly(address.trim()), invite: text.trim(), pools: {} };
+  } catch {
+    return null;
+  }
 }

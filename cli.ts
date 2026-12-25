@@ -55,8 +55,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               start: w.start,
               end: w.end,
               total: w.total,
-              personalUsed:
-                w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed,
+              personalUsed: w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed,
               cap: w.cap,
               allowance: w.allowance,
               tokens: w.tokens,
@@ -65,6 +64,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               budget: w.budget ?? w.policy.budget,
               unit: w.policy.unit ?? "tokens",
               action: w.policy.action ?? "wait",
+              split: w.split,
               weighted: w.weighted,
               personalForecast: w.stale ? undefined : w.personalForecast,
               estimate: w.estimate && {
@@ -119,13 +119,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 resetIn(w.end, data.now),
                 w.incomplete && "partial",
                 w.stale && "stale",
-                w.blocked
-                  ? w.action === "reject"
-                    ? "rejected"
-                    : "paused"
-                  : w.warning
-                    ? "near cap"
-                    : null,
+                w.blocked ? (w.action === "reject" ? "rejected" : "paused") : w.warning ? "near cap" : null,
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -157,8 +151,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 since: h.since,
                 incomplete: h.incomplete,
                 tokens: h.tokens,
-                sessionCount: new Set(h.sessions.map((r) => JSON.stringify([r.threadId, r.session])))
-                  .size,
+                sessionCount: new Set(h.sessions.map((r) => JSON.stringify([r.threadId, r.session]))).size,
                 days: h.days,
                 models: breakdown(h.models),
               };

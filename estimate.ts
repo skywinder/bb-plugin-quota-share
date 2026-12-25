@@ -213,7 +213,9 @@ export function autoEstimate(
   const rates = pairs.map((p) => p.cost / p.points);
   const consistent = samples >= 3 && points >= 3 && Math.max(...rates) <= 2 * Math.min(...rates);
   // One sustained +3 point sample can guide the display, never a default stop.
-  const observed = consistent || (samples === 1 && points >= 3 && pairs[0].elapsed >= 15 * minute);
+  // A private learned rate cannot be compared with a peer's plan rate.
+  const observed =
+    !w.policy.pool && (consistent || (samples === 1 && points >= 3 && pairs[0].elapsed >= 15 * minute));
   const covered = w.models.every((row) => pairs.some((sample) => sample.model === row.model));
   const rate = observed ? median(rates) : allowance / 100;
   // Positive local work and a still-zero provider meter give no

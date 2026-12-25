@@ -9,6 +9,7 @@ export function person(hub: Dashboard["hub"], member: string): Person {
 // A clipped local estimate does not prove everyone else spent zero.
 export function clippedEstimate(w: QuotaWindow) {
   return !!(
+    !w.split &&
     w.estimate?.unitsPerPoint &&
     w.total !== null &&
     w.weighted != null &&
@@ -49,6 +50,8 @@ export function distribution({ w, now, hub }: Props) {
     others: null as number | null,
     note,
   });
+  if (w.split === "waiting") return missing("Waiting for matching usage reports", null, false);
+  if (w.split === "incompatible") return missing("Check plan and model weights on both devices", null, false);
   if (w.source === "budget" || (w.budget ?? w.policy.budget))
     return missing("Local budget only", null, false);
   if (
@@ -118,6 +121,6 @@ export function distribution({ w, now, hub }: Props) {
     me: personalUsed,
     peers,
     others: Math.abs(rest) < 1e-9 ? 0 : rest,
-    note: "",
+    note: w.split === "partial" ? "Partial shared data" : "",
   };
 }

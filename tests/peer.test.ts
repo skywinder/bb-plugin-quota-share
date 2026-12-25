@@ -50,11 +50,11 @@ function group() {
       host: "private-host-" + device,
       account: device + "@private.invalid",
     };
-    const limits = (end: number) =>
+    const limits = (end: number, used = 60) =>
       ledger.limits({
         ...context,
         at: Date.now(),
-        windows: [{ label: "7d", end, used: 60 }],
+        windows: [{ label: "7d", end, used }],
       });
     limits(start + week);
     const key = subKey(context);
@@ -117,7 +117,10 @@ function group() {
       transport,
       request,
       secret: () => secret,
-      connect: () => peer.join(endpoint, hub.invite(member, device)),
+      connect: async () => {
+        await peer.join(endpoint, hub.invite(member, device));
+        peer.setReports(true);
+      },
       window: () => ledger.windows(Date.now(), member)[0],
       pending: () => db.prepare("SELECT k FROM aq_pending").all().length,
     };
@@ -238,9 +241,10 @@ describe("Peer, Ledger and Hub over an isolated transport", () => {
     expect(local).toMatchObject({
       tokens: 3e6,
       shared: true,
-      source: "automatic",
-      used: 30,
-      personalUsed: 30,
+      source: "unknown",
+      split: "waiting",
+      used: null,
+      personalUsed: null,
     });
     expect(friend.packets.at(-1)?.records).toEqual(
       expect.arrayContaining([
@@ -252,7 +256,7 @@ describe("Peer, Ledger and Hub over an isolated transport", () => {
     expect(split).toMatchObject({ tokens: 3e6, shared: true, source: "unknown", used: null });
     expect(split.members).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ member: "bob", tokens: 3e6, used: 30 }),
+        expect.objectContaining({ member: "bob", tokens: 3e6, used: null }),
         expect.objectContaining({ member: "alice", tokens: 3e6, used: null }),
       ]),
     );
@@ -332,10 +336,7 @@ it("ignores idle sliding Antigravity windows until the provider reports a usable
   await client.connect();
   const initial = client.window();
   const idle = { ...initial, provider: "antigravity-plus", total: 0, start: start, asOf: start };
-  client.peer.stage([
-    idle,
-    { ...idle, end: idle.end! + 60000, start: start + 60000, asOf: start + 60000 },
-  ]);
+  client.peer.stage([idle, { ...idle, end: idle.end! + 60000, start: start + 60000, asOf: start + 60000 }]);
   expect(client.pending()).toBe(0);
   client.peer.stage([{ ...idle, asOf: start + 60000 }]);
   expect(client.pending()).toBe(1);
@@ -367,9 +368,7 @@ describe("private invitation RPC transport", () => {
     });
     await expect(peer.issueInvite({ ...seat, paired: false })).rejects.toThrow(/target/);
     expect(send).not.toHaveBeenCalled();
-    await expect(peer.issueInvite(seat)).rejects.toThrow(
-      /^Invite unavailable\. Refresh and try again\.$/,
-    );
+    await expect(peer.issueInvite(seat)).rejects.toThrow(/^Invite unavailable\. Refresh and try again\.$/);
     expect(send).toHaveBeenCalledWith(endpoint, "/v1/invite", seat, token);
     expect(db.serialize().includes(token)).toBe(false);
     expect(peer.connection()?.error).toBeNull();
@@ -414,12 +413,7 @@ describe("private invitation RPC transport", () => {
     const ledger = new Ledger(db);
     ledger.set("connection", { ...peer.connection()!, quotas });
     await peer.setQuota(pool, { alice: 60, bob: 40 });
-    expect(send).toHaveBeenCalledWith(
-      endpoint,
-      "/v1/quota",
-      { pool, caps: { alice: 60, bob: 40 } },
-      token,
-    );
+    expect(send).toHaveBeenCalledWith(endpoint, "/v1/quota", { pool, caps: { alice: 60, bob: 40 } }, token);
     expect(peer.connection()?.quotas).toEqual([{ pool, caps: { alice: 60, bob: 40 } }]);
     peer.rememberPool("sub", pool);
     expect(peer.connection()?.pools).toEqual({ sub: pool });
@@ -492,10 +486,7 @@ describe("people", () => {
     expect(send).not.toHaveBeenCalled();
     connect([{ pool, caps }], { admin: true });
     await peer.addPerson("Dan", 10, [pool]);
-    expect(send.mock.lastCall!.slice(1, 3)).toEqual([
-      "/v1/member",
-      { name: "Dan", cap: 10, pools: [pool] },
-    ]);
+    expect(send.mock.lastCall!.slice(1, 3)).toEqual(["/v1/member", { name: "Dan", cap: 10, pools: [pool] }]);
     await peer.removePerson("bob");
     expect(send.mock.lastCall!.slice(1, 3)).toEqual(["/v1/member/remove", { member: "bob" }]);
     // A reply about somebody else is not a confirmation.
@@ -545,8 +536,10 @@ it("keeps read-only peers visible without mixing unmatched counters into local l
   expect(guest.peer.people([]).map((m) => m.member)).toEqual(["alice"]);
   expect(guest.window()).toMatchObject({ shared: false, members: [], tokens: 0, blocked: false });
   await owner.peer.sync();
+  expect(guest.packets[0]).toMatchObject({ empty: "share-off" });
   expect(owner.peer.connection()?.roster?.[0].members).toContainEqual({
     member: "bob",
+    issue: "share-off",
     lastSeen: start,
     cap: 50,
   });
@@ -605,4 +598,114 @@ it("classifies transport failures safely and tests health independently of authe
   expect(client.peer.connection()?.probe?.error).toMatch(/Invalid Hub/);
   expect(client.peer.connection()?.error).toBeNull();
   expect(client.pending()).toBe(0);
+});
+
+it("apportions one meter by uncapped model weights, never by quotas or clipped readings", async () => {
+  const { hub, computer } = group();
+  hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100),
+    b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    c.limits(start + week, 15);
+    await c.connect();
+  }
+  const read = (c: typeof a) => withInsights(c.ledger, c.window());
+  a.ingest("first", 6e6, "gpt-6.2-sol");
+  b.ingest("other", 1e6, "gpt-6.3-astra");
+  await a.peer.sync();
+  expect(read(a)).toMatchObject({ used: null, personalUsed: null, blocked: false, split: "waiting" });
+  await b.peer.sync();
+  for (let i = 0; i < 3; i++) {
+    await a.peer.sync();
+    await b.peer.sync();
+    expect(read(a)).toMatchObject({
+      used: 9,
+      personalUsed: 9,
+      split: "weighted",
+      models: [{ portion: 9 }],
+      blocked: false,
+    });
+    expect(read(b)).toMatchObject({
+      used: 6,
+      personalUsed: 6,
+      split: "weighted",
+      sessions: [{ portion: 6 }],
+      blocked: false,
+    });
+    expect(read(b).members).toEqual(read(a).members);
+    expect(a.packets.at(-1)).toMatchObject({ reports: [{ points: 30, meter: 15 }] });
+    expect(b.packets.at(-1)).toMatchObject({ reports: [{ points: 20, meter: 15 }] });
+  }
+  a.limits(start + week, 30);
+  expect(read(a)).toMatchObject({ split: "waiting", personalUsed: null });
+  vi.setSystemTime(start + 121000);
+  a.limits(start + week, 15);
+  await a.peer.sync();
+  expect(read(a)).toMatchObject({ used: null, split: "waiting", blocked: false });
+});
+
+it("keeps legacy and view-only diagnostics local until enabled and can withdraw consent", async () => {
+  const { computer } = group();
+  const c = computer("bob", "work", 100);
+  await c.connect();
+  const w = c.window();
+  c.ledger.configure(w.subscription, { ...w.policy, pool: "" });
+  c.peer.setReports(false);
+  await c.peer.sync();
+  expect(c.packets.at(-1)).toEqual({ records: [], ack: [] });
+  expect(c.peer.connection()).toMatchObject({ issue: "share-off", keyStatus: "accepted" });
+  c.peer.setReports(true);
+  await c.peer.sync();
+  expect(c.packets.at(-1)).toMatchObject({ empty: "share-off" });
+  c.configure(null);
+  c.ingest("active", 1e6, "gpt-6.3-astra");
+  await c.peer.sync();
+  expect(c.packets.at(-1)).toMatchObject({ reports: [{ points: 20 }] });
+  c.peer.setReports(false);
+  await c.peer.sync();
+  expect(c.packets.at(-1)).not.toHaveProperty("reports");
+  expect(c.packets.at(-1)?.records).toHaveLength(1);
+});
+
+it("explains missing provider windows and recovers after a Hub downgrade", async () => {
+  const { computer } = group();
+  const c = computer("bob", "work", 100);
+  await c.connect();
+  c.ledger.set("sub:" + c.window().subscription, undefined);
+  await c.peer.sync();
+  expect(c.packets.at(-1)).toEqual({ records: [], ack: [], empty: "no-windows" });
+  c.request
+    .mockRejectedValueOnce(Error("HTTP 400"))
+    .mockResolvedValueOnce({ member: "bob", device: "work", windows: [] });
+  await c.peer.sync();
+  expect(c.request.mock.calls.at(-1)?.[2]).toEqual({ records: [], ack: [] });
+  expect(c.peer.connection()).toMatchObject({ weightedV1: false, error: null, issue: "no-windows" });
+});
+
+it("separates an explicit dated zero from an empty upload and keeps the last split dated during a turn", async () => {
+  const { hub, computer } = group();
+  hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100),
+    b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    c.limits(start + week, 15);
+    await c.connect();
+  }
+  a.ingest("first", 6e6, "gpt-6.2-sol");
+  await b.peer.sync();
+  expect(b.packets.at(-1)).toMatchObject({ records: [{ tokens: 0 }], reports: [{ tokens: 0, points: 0 }] });
+  await a.peer.sync();
+  expect(withInsights(a.ledger, a.window())).toMatchObject({ split: "weighted", used: 15 });
+  vi.setSystemTime(start + 2000);
+  a.ingest("new", 1e6, "gpt-6.2-sol");
+  await a.peer.sync();
+  const view = withInsights(a.ledger, a.window());
+  expect(view).toMatchObject({
+    used: null,
+    split: "waiting",
+    members: [{ previousShare: 15, used: null }, { previousShare: 0 }],
+  });
+  expect(view.members[0].lastSeen).toBe(start + 2000);
 });

@@ -295,27 +295,23 @@ it("keeps confirmed spending through file loss, rejects links, then drops old ac
   });
 });
 
-it.each([
-  "codex-tui",
-  "codex_cli_rs",
-  "codex_exec",
-  "codex_vscode",
-  "codex_work_desktop",
-  "codex_sdk_ts",
-])("counts %s once per verified step, whether or not it names the trigger", async (client) => {
-  const { ledger, view, file } = setup();
-  file("plain", events(now - 9000, 1e6, null) + events(now - 8000, 1e6, "cli", { total: 2e6 }), client);
-  file("other-account", events(now - 7000, 5e6, null), client, "other");
-  file("other-plan", events(now - 6000, 5e6, null, { plan: "plus" }), client);
-  file("other-period", events(now - 5000, 5e6, null, { end: end - 10000 }), client);
-  file("unknown-client", events(now - 4000, 5e6, null), "something-else");
-  await ledger.desktop.refresh();
-  expect(view()).toMatchObject({
-    tokens: 12e6,
-    mac: { bbTokens: 10e6, desktopTokens: 2e6, skipped: 2 },
-  });
-  expect(view().sessions.filter((s) => s.origin === "desktop")[0].title).toBe("Codex outside BB");
-});
+it.each(["codex-tui", "codex_cli_rs", "codex_exec", "codex_vscode", "codex_work_desktop", "codex_sdk_ts"])(
+  "counts %s once per verified step, whether or not it names the trigger",
+  async (client) => {
+    const { ledger, view, file } = setup();
+    file("plain", events(now - 9000, 1e6, null) + events(now - 8000, 1e6, "cli", { total: 2e6 }), client);
+    file("other-account", events(now - 7000, 5e6, null), client, "other");
+    file("other-plan", events(now - 6000, 5e6, null, { plan: "plus" }), client);
+    file("other-period", events(now - 5000, 5e6, null, { end: end - 10000 }), client);
+    file("unknown-client", events(now - 4000, 5e6, null), "something-else");
+    await ledger.desktop.refresh();
+    expect(view()).toMatchObject({
+      tokens: 12e6,
+      mac: { bbTokens: 10e6, desktopTokens: 2e6, skipped: 2 },
+    });
+    expect(view().sessions.filter((s) => s.origin === "desktop")[0].title).toBe("Codex outside BB");
+  },
+);
 
 it("requires a real BB anchor and never forwards Mac usage without explicit consent", async () => {
   const { ledger, view, file, db } = setup();
@@ -407,6 +403,7 @@ it.each([
       },
     );
     await peer.join("https://example.org", hub.invite("me", "mac"));
+    peer.setReports(true);
     ledger.configure(key, { ...base, pool, shareDesktop: true, unit, budget });
     expect(ledger.list("desktop:")).toEqual(snapshot);
     expect(ledger.windows(now)[0]).toMatchObject({
@@ -457,7 +454,7 @@ it.each([
       expect.objectContaining({
         member: "me",
         tokens: 20e6,
-        used: primary + secondary,
+        used: budget === null ? null : primary + secondary,
       }),
     );
     if (budget === null) {
@@ -466,7 +463,7 @@ it.each([
       await ledger.desktop.refresh();
       await peer.sync();
       expect(hub.sync(friend.token, { records: [] }).windows[0].members).toContainEqual(
-        expect.objectContaining({ member: "me", tokens: 24e6, used: primary + secondary }),
+        expect.objectContaining({ member: "me", tokens: 24e6, used: null }),
       );
     }
     expect(ledger.list("mac-auto:")).toEqual([]);
@@ -538,7 +535,7 @@ it("starts a separate shared week on an early provider reset, preserving the pro
   ledger.configure(key, { ...base, shareDesktop: true, pool: "codex", personal: 85 });
   const read = (at: number) => withInsights(ledger, ledger.windows(at)[0]);
   const old = read(now);
-  expect(old).toMatchObject({ tokens: 36e6, blocked: true });
+  expect(old).toMatchObject({ tokens: 36e6, blocked: false, split: "waiting" });
   const first = now + 5000;
   const reset = first + week;
   file("next-desktop", events(first + 100, 150, "composer", { end: reset }));
@@ -592,6 +589,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
       },
     );
     await p.join("https://example.org", hub.invite(member, device));
+    p.setReports(true);
     return p;
   };
   const p = await peerFor(ledger, "owner", "mac");
@@ -614,14 +612,16 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
       .trim();
     return { d: distribution(props), w, text };
   };
-  expect(render().text).toBe("Me ≈30% of 85% friend — of 15% Others ≈20%");
-  expect(render().d).toMatchObject({ me: 30, others: 20, peers: [] });
+  expect(render().d).toMatchObject({ me: 30, others: 20, peers: [] }); // never paired
   const db = new Database(":memory:");
   cleanup.push(() => {
     db.close();
   });
   const guest = new Ledger(db, root);
   const q = await peerFor(guest, "friend", "bb");
+  await p.sync();
+  expect(render().text).toBe("Me 12M tok · quota 85% friend — of 15% Others — *");
+  expect(render().d).toMatchObject({ me: null, others: null, peers: [] });
   const usage = (total: number) =>
     guest.limits({
       ...meta,
@@ -653,7 +653,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   usage(70);
   await ledger.desktop.refresh();
   await p.sync();
-  expect(render().d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 5 }], others: 35 });
+  expect(render().d).toMatchObject({ me: null, others: null, note: "Waiting for matching usage reports" });
   add("second", 4e6);
   await q.sync();
   await p.sync();

@@ -125,7 +125,8 @@ it("keeps personal observations isolated across a pooled interval", () => {
   add("two", 2e6, now + 45000);
   limits(80, now + 60000);
   const inPool = withInsights(ledger, window(now + 60000), true);
-  expect(inPool.used).toBeCloseTo(15);
+  expect(inPool.used).toBeNull();
+  expect(inPool.split).toBe("waiting");
   set({ pool: "" });
   const after = withInsights(ledger, window(now + 60000), true);
   expect(after.estimate?.samples).toBe(0);

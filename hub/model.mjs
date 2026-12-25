@@ -65,9 +65,22 @@ export function windowKey(item) {
 }
 
 export function validateSync(payload) {
-  fields(payload, Object.hasOwn(payload ?? {}, 'ack') ? ['records', 'ack'] : ['records'])
+  fields(payload, ['records', ...['ack', 'reports', 'empty'].filter(k => Object.hasOwn(payload ?? {}, k))])
   const {records, ack = []} = payload
   requireThat(Array.isArray(records) && records.length <= 2048 && Array.isArray(ack) && ack.length <= 2048, 'invalid_batch')
+  if (Object.hasOwn(payload, 'empty'))
+    requireThat(!records.length && ['no-windows','share-off','no-reset','idle','consent','changed'].includes(payload.empty), 'invalid_reason')
+  if (Object.hasOwn(payload, 'reports')) {
+    requireThat(Array.isArray(payload.reports) && payload.reports.length <= records.length, 'invalid_reports')
+    for (const r of payload.reports) {
+      fields(r, ['pool','window','end','tokens','points','scale','meter','at','partial'])
+      windowKey(r)
+      requireThat(Number.isSafeInteger(r.tokens) && r.tokens >= 0 && Number.isSafeInteger(r.at) && r.at >= 0 &&
+        (r.points === null || (Number.isFinite(r.points) && r.points >= 0 && r.points <= 1e12)) &&
+        typeof r.scale === 'string' && /^[0-9a-f]{16}$/.test(r.scale) &&
+        (r.meter === null || percent(r.meter)) && typeof r.partial === 'boolean', 'invalid_report')
+    }
+  }
   for (const r of records) {
     fields(r, ['pool', 'window', 'end', 'model', 'seq', 'tokens', 'used'])
     windowKey(r)

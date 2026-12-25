@@ -7,15 +7,7 @@ type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import type { Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
 import { count, dateTime, percent } from "./format.js";
-import {
-  UsageBar,
-  remaining,
-  grouped,
-  priority,
-  periodName,
-  providerName,
-  IconButton,
-} from "./Compact.js";
+import { UsageBar, remaining, grouped, priority, periodName, providerName, IconButton } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
 import { distribution, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
@@ -162,11 +154,7 @@ function MacUsage({ w }: { w: QuotaWindow }) {
       <table className="sources" aria-label="Usage by app">
         <tbody>
           {row("BB", mac.bbTokens, mac.bbUsed)}
-          {row(
-            "Codex outside BB",
-            snapshot ? mac.desktopTokens : null,
-            snapshot ? mac.desktopUsed : null,
-          )}
+          {row("Codex outside BB", snapshot ? mac.desktopTokens : null, snapshot ? mac.desktopUsed : null)}
         </tbody>
       </table>
       {mac.status !== "ready" && (
@@ -225,6 +213,12 @@ function Details({
                 <small className="warn">No report this period</small>
               ) : (
                 <span>
+                  {m.independent != null && (
+                    <small>Separate estimate {percent(m.independent, true)} · excluded from split · </small>
+                  )}
+                  {m.previousShare != null && (
+                    <small>Previous share {percent(m.previousShare, true)} · </small>
+                  )}
                   {m.used !== null && (
                     <strong>
                       {percent(m.used, w.source !== "budget")}
@@ -327,8 +321,7 @@ function SubscriptionRow({
   const total = stale ? null : w.total;
   const d = distribution({ w, now, hub });
   const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
-  const tone =
-    blocked || (total ?? 0) >= 100 ? "danger" : w.warning || (total ?? 0) >= 85 ? "warn" : "good";
+  const tone = blocked || (total ?? 0) >= 100 ? "danger" : w.warning || (total ?? 0) >= 85 ? "warn" : "good";
   const reset = !w.asOf && w.label === "UTC month" ? "UTC month ends" : "Reset";
   return (
     <section className="qs-sub" aria-label={title}>

@@ -1,14 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DashboardView } from "../ui/Dashboard.js";
-import {
-  customRules,
-  inviteMessage,
-  poolsFor,
-  quotaAfter,
-  shareable,
-  simplePolicy,
-} from "../ui/Settings.js";
+import { customRules, inviteMessage, poolsFor, quotaAfter, shareable, simplePolicy } from "../ui/Settings.js";
 import type { Dashboard, Policy, QuotaWindow, Pause, Session } from "../types.js";
 
 const now = Date.UTC(2026, 11, 1);
@@ -304,9 +297,7 @@ describe("quota behaviour", () => {
   });
   it("asks for a pool only when the Hub cannot match one", () => {
     expect(render({ hub, windows: [pooled] }, true)).not.toContain("Hub pool");
-    expect(render({ hub, windows: [{ ...pooled, shared: false, members: [] }] }, true)).toContain(
-      "Hub pool",
-    );
+    expect(render({ hub, windows: [{ ...pooled, shared: false, members: [] }] }, true)).toContain("Hub pool");
     expect(
       render({ hub: { ...hub, lastSync: null }, windows: [{ ...pooled, shared: false }] }, true),
     ).not.toContain("Hub pool");
@@ -367,7 +358,7 @@ describe("invitations", () => {
   it("shows one masked field to someone who has a link", () => {
     const html = render({}, true);
     expect(html).toContain('type="password"');
-    expect(html).toContain("Got an invite? Paste it here");
+    expect(html).toContain("Invite link or code");
     expect(html).not.toContain("Disconnect");
     expect(render({ hub }, true)).not.toContain('type="password"');
   });
@@ -409,6 +400,21 @@ describe("invitations", () => {
       shareable({ ...base, windows: [sample, { ...sample, id: "z", subscription: "second" }] }, pools),
     ).toEqual([]);
     expect(shareable({ ...base, windows: [sample] }, { gemini: "gemini" })).toEqual([]);
+    expect(
+      shareable({ ...base, windows: [sample, { ...sample, subscription: "old", inactive: true }] }, pools),
+    ).toEqual([sample]);
+    expect(
+      shareable(
+        {
+          ...base,
+          windows: [
+            sample,
+            { ...pooled, subscription: "old", inactive: true, policy: { ...pooled.policy, pool: "codex" } },
+          ],
+        },
+        pools,
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -431,4 +437,24 @@ it("shows remote usage, a visible endpoint and a sharing remedy even with no loc
   expect(plain(render({ hub: offline }, true))).toContain("Unavailable");
   expect(plain(render({ hub: offline }, true))).not.toContain("Sky Online");
   expect(plain(render({ hub: view, now: now + 125000, windows: [] }))).not.toContain("20,000 tokens");
+});
+
+it("distinguishes a saved key, accepted credentials, view-only uploads and rejections", () => {
+  expect(render({ keyStored: true }, true)).toContain("No Hub connected");
+  const online = {
+    ...hub,
+    lastSync: now,
+    weightedV1: true,
+    keyStatus: "accepted" as const,
+    receipt: { accepted: 0, excluded: 0, expired: 0, outdated: 0 },
+  };
+  const guest = plain(render({ hub: online, keyStored: true }, true));
+  expect(guest).toContain("Device key stored · Key accepted");
+  expect(guest).toContain("View only");
+  expect(guest).toContain("Share upload status with members");
+  const refused = plain(
+    render({ keyStored: true, hub: { ...online, keyStatus: "rejected", error: "Rejected" } }, true),
+  );
+  expect(refused).toContain("Key rejected");
+  expect(refused).not.toContain("Key accepted");
 });

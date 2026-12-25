@@ -9,6 +9,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.js";
 import type { CompactSnapshot, Dashboard } from "./types.js";
+import { Join, HubStatus } from "./ui/Settings.js";
 import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
@@ -245,45 +246,89 @@ function PluginSettings() {
   const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
   const changed = placement.footer !== initial.footer || placement.navigation !== initial.navigation;
+  const snap = useSnapshot<Dashboard>("dashboard", (rpc) => rpc.call("dashboard"));
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const act: Act = async (action) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      await snap.act(action);
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : "Could not connect.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = () => nav.toPluginPanel(path, { subPath: "settings" });
+  const data = snap.data;
   return (
-    <form
-      className="aqs flow"
-      lang="en"
-      onSubmit={(event) => {
-        event.preventDefault();
-        try {
-          localStorage.setItem(placementKey, JSON.stringify(placement));
-          window.location.reload();
-        } catch {
-          setError(true);
-        }
-      }}
-    >
+    <div className="aqs flow" lang="en">
       <Styles />
-      <label className="row">
-        <input
-          type="checkbox"
-          checked={placement.footer}
-          onChange={(event) => setPlacement({ ...placement, footer: event.target.checked })}
-        />
-        Show in bottom-left footer
-      </label>
-      <label className="row">
-        <input
-          type="checkbox"
-          checked={placement.navigation}
-          onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
-        />
-        Show in left navigation
-      </label>
-      <div className="row">
-        <button type="submit" disabled={!changed}>Apply and reload</button>
-        <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
+      {failure && (
+        <small role="alert" className="warn">
+          {failure}
+        </small>
+      )}
+      {!data || snap.failed ? (
+        <Status {...snap} />
+      ) : data.hub ? (
+        <HubStatus data={data} hub={data.hub} settings openSettings={open} act={act} busy={busy} />
+      ) : (
+        <>
+          <strong>Join a Hub</strong>
+          {data.keyStored && (
+            <small className="warn">
+              Device key stored · No Hub connected. A new invitation will replace it.
+            </small>
+          )}
+          <Join data={data} act={act} busy={busy} />
+        </>
+      )}
+      <div>
+        <button type="button" onClick={open}>
           Quotas &amp; friends
         </button>
       </div>
-      {error && <small role="alert">BB couldn’t save your display settings.</small>}
-    </form>
+      <strong>Display</strong>
+      <form
+        className="aqs flow"
+        lang="en"
+        onSubmit={(event) => {
+          event.preventDefault();
+          try {
+            localStorage.setItem(placementKey, JSON.stringify(placement));
+            window.location.reload();
+          } catch {
+            setError(true);
+          }
+        }}
+      >
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={placement.footer}
+            onChange={(event) => setPlacement({ ...placement, footer: event.target.checked })}
+          />
+          Show in bottom-left footer
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={placement.navigation}
+            onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
+          />
+          Show in left navigation
+        </label>
+        <div className="row">
+          <button type="submit" disabled={!changed}>
+            Apply and reload
+          </button>
+        </div>
+        {error && <small role="alert">BB couldn’t save your display settings.</small>}
+      </form>
+    </div>
   );
 }
 

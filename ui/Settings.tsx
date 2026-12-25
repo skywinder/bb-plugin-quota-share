@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { defaultPool, inviteLink, parseInvite } from "../invite.js";
+import { defaultPool, inviteLink, invitation, code } from "../invite.js";
 import {
   waitingForUsage,
   type Dashboard,
+  type UploadIssue,
   type InviteTarget,
   type IssuedInvite,
   type Person,
@@ -22,15 +23,14 @@ const disclosure = (desktop: boolean) =>
   "Others will see " +
   (desktop ? "combined BB and other Codex" : "BB") +
   " tokens by model, your share of the plan and reset times, including this period. " +
-  "Messages and thread titles stay here.";
+  "This Hub receives the weighted estimate, compatibility ID, meter and reading time. Members can see why an upload is empty. Messages and thread titles stay here.";
 
 // The simple editor has no fields for these saved rules. They still apply, so
 // name them and offer one explicit way back instead of changing them silently.
 export function customRules(p: Policy, calibrated = false) {
   return [
     (p.budget || Object.keys(p.budgets ?? {}).length > 0) && "token budget",
-    (p.weights || Object.keys(p.modelWeights ?? {}).length > 0 || p.unit === "weighted") &&
-      "model weights",
+    (p.weights || Object.keys(p.modelWeights ?? {}).length > 0 || p.unit === "weighted") && "model weights",
     calibrated && "manual calibration",
     p.device !== 100 && "device share " + percent(p.device),
     p.action === "reject" && "rejects messages at the quota",
@@ -103,8 +103,15 @@ function SubscriptionForm({
   const idle = wasShared && !windows.some((x) => x.end !== null && !waitingForUsage(x));
   const clash = sharing && pool !== policy.pool && taken.has(pool);
   // Pool names stay out of the way until the Hub can’t match one on its own.
+  const choices = hub?.roster?.map((r) => r.pool).filter((p) => p === policy.pool || !taken.has(p));
+  const unmatched = !!choices?.length && !choices.includes(pool);
   const askPool =
-    sharing && (clash || pool !== savedPool || (waiting && !shared.length && !!hub?.lastSync));
+    sharing &&
+    (unmatched ||
+      (!!choices && !choices.includes(savedPool)) ||
+      clash ||
+      pool !== savedPool ||
+      (waiting && !shared.length && !!hub?.lastSync));
 
   const pauseChanged = paused !== pausing(policy);
   const changed =
@@ -117,7 +124,10 @@ function SubscriptionForm({
   const valid =
     !clash &&
     (sharing
-      ? validPool(pool) && members.every((m) => validQuota(quota(m), least(m))) && sum <= 100 + 1e-9
+      ? !unmatched &&
+        validPool(pool) &&
+        members.every((m) => validQuota(quota(m), least(m))) &&
+        sum <= 100 + 1e-9
       : validQuota(mine, 1));
   const rules = customRules(
     policy,
@@ -281,8 +291,7 @@ function SubscriptionForm({
         {unsure && (
           <span className="row">
             <small>
-              The estimate is still rough, so BB won’t {policy.action === "reject" ? "reject" : "pause"}{" "}
-              yet
+              The estimate is still rough, so BB won’t {policy.action === "reject" ? "reject" : "pause"} yet
             </small>
             <button type="button" className="link" onClick={() => setRough(true)}>
               {policy.action === "reject" ? "Reject anyway" : "Pause anyway"}
@@ -300,17 +309,41 @@ function SubscriptionForm({
         {askPool && (
           <label className="row">
             Hub pool
-            <input
-              className="qs-pool"
-              value={pool}
-              maxLength={64}
-              onChange={(e) => {
-                setPool(e.currentTarget.value.trim());
-                setEdits({});
-              }}
-            />
+            {choices?.length ? (
+              <select
+                className="qs-pool"
+                value={unmatched ? "" : pool}
+                onChange={(e) => {
+                  setPool(e.currentTarget.value);
+                  setEdits({});
+                }}
+              >
+                <option value="" disabled>
+                  Choose a pool
+                </option>
+                {choices.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="qs-pool"
+                value={pool}
+                maxLength={64}
+                onChange={(e) => {
+                  setPool(e.currentTarget.value.trim());
+                  setEdits({});
+                }}
+              />
+            )}
             <small className={clash ? "warn" : ""}>
-              {clash ? "Another subscription already uses this pool" : "Ask the Hub owner for its name"}
+              {clash
+                ? "Another subscription already uses this pool"
+                : choices?.length
+                  ? "Select the pool named by the sender"
+                  : "Ask the Hub owner for its name"}
             </small>
           </label>
         )}
@@ -321,9 +354,7 @@ function SubscriptionForm({
               {x.members
                 .map(
                   (m) =>
-                    (m.member === hub?.member ? "Me" : person(hub, m.member).name) +
-                    " " +
-                    percent(m.cap),
+                    (m.member === hub?.member ? "Me" : person(hub, m.member).name) + " " + percent(m.cap),
                 )
                 .join(", ")}
             </small>
@@ -362,9 +393,7 @@ function SubscriptionForm({
             )}
           </span>
         )}
-        {members.length > 1 && sum > 100 && (
-          <small className="warn">Quotas add up to {percent(sum)}</small>
-        )}
+        {members.length > 1 && sum > 100 && <small className="warn">Quotas add up to {percent(sum)}</small>}
         {sharing && !wasShared && <small>{disclosure(desktop)}</small>}
         {!sharing && !!policy.pool && <small>Sync stops. Totals already sent stay on the Hub.</small>}
         {changed && (
@@ -391,9 +420,14 @@ export function poolsFor(data: Dashboard, member: string) {
     const { pool } = w.policy;
     if (!pool) continue;
     const plan = data.hub?.quotas?.find((q) => q.pool === pool);
-    if (plan && !Object.hasOwn(plan.caps, member)) continue;
+    const roster = data.hub?.roster?.find((r) => r.pool === pool);
+    if (
+      (plan && !Object.hasOwn(plan.caps, member)) ||
+      (roster && !roster.members.some((m) => m.member === member))
+    )
+      continue;
     const pools = found.get(w.provider) ?? new Map<string, boolean>();
-    pools.set(pool, pools.get(pool) || !!plan || w.members.some((m) => m.member === member));
+    pools.set(pool, pools.get(pool) || !!plan || !!roster || w.members.some((m) => m.member === member));
     found.set(w.provider, pools);
   }
   const pools: Record<string, string> = {};
@@ -407,9 +441,8 @@ export function poolsFor(data: Dashboard, member: string) {
 }
 
 export const inviteMessage = (link: string) =>
-  "Join my Quota Share. In BB open Quota Share → Settings and paste this message. " +
-  "The link works once for 15 minutes. " +
-  "Needs plugin 0.7 or newer: https://github.com/skywinder/bb-plugin-quota-share\n\n" +
+  "In BB open Quota Share → Settings → Join a Hub. Paste this entire message and choose Connect and share. " +
+  "Private invitation · single use · expires in 15 minutes.\n\n" +
   link;
 
 function InviteLink({
@@ -428,29 +461,43 @@ function InviteLink({
   close: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [state, setState] = useState<"" | "copied" | "manual" | "failed">("");
+  const [state, setState] = useState<"" | "copied" | "code" | "manual" | "failed">("");
   const message = inviteMessage(link);
-  async function copy() {
-    if (Date.now() >= until) return close();
-    try {
-      await navigator.clipboard.writeText(message);
-      setState("copied");
-    } catch {
+  const oneTime = new URLSearchParams(new URL(link).hash.slice(1)).get("invite")!;
+  const [manual, setManual] = useState("");
+  useEffect(() => {
+    if (manual) {
       input.current?.focus();
       input.current?.select();
+    }
+  }, [manual]);
+  async function copy(onlyCode = false) {
+    if (Date.now() >= until) return close();
+    try {
+      await navigator.clipboard.writeText(onlyCode ? oneTime : message);
+      setState(onlyCode ? "code" : "copied");
+    } catch {
+      setManual(onlyCode ? oneTime : link);
       setState("manual");
     }
   }
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   return (
     <div className="flow close">
+      <strong>
+        Invite {member} · {new URL(link).host}
+      </strong>
+      <small>
+        Send the full invite privately. Your friend pastes it into Quota Share → Settings → Join a Hub.
+      </small>
       <input
+        type={state === "manual" ? "text" : "password"}
         ref={input}
         aria-label="Invite link"
         readOnly
         autoComplete="off"
         spellCheck={false}
-        value={link}
+        value={state === "manual" ? manual : link}
         onFocus={(e) => e.currentTarget.select()}
       />
       <div className="row">
@@ -468,22 +515,26 @@ function InviteLink({
             Send…
           </button>
         )}
-        <button type="button" className={canShare ? "" : "primary"} onClick={copy}>
+        <button type="button" className={canShare ? "" : "primary"} onClick={() => void copy()}>
           {state === "copied" ? "Copied" : "Copy invite"}
+        </button>
+        <button type="button" onClick={() => void copy(true)}>
+          {state === "code" ? "Code copied" : "Copy code"}
         </button>
         <button type="button" onClick={close}>
           Done
         </button>
         <small role="status">
           {state === "manual"
-            ? "Copy the selected link"
+            ? "Copy the selected text"
             : state === "failed"
               ? "Sending isn’t available here. Use Copy invite."
-              : "For " + member + " · works once, until " + dateTime(until)}
+              : "Single use · expires " + dateTime(until)}
         </small>
       </div>
+      <small>Code only? Send the Hub address too · {new URL(link).origin}</small>
       <small>
-        {includes.length ? "Shares " + includes.map(providerName).join(", ") : "Connects only"}
+        {includes.length ? "Offers sharing for " + includes.map(providerName).join(", ") : "Connects only"}
         {missing.length > 0 && " · Not in the link " + missing.map(providerName).join(", ")}
       </small>
     </div>
@@ -558,7 +609,7 @@ function Invitation({
   return (
     <div className="line">
       <span>
-        {label} <small>{target.paired ? "" : pending ? "invited" : "not connected"}</small>
+        {label} <small>{pending ? "invite pending" : target.paired ? "paired" : "not connected"}</small>
       </span>
       <div className="row">
         {confirm && (
@@ -613,10 +664,10 @@ function PersonRow({
       .filter((w) => w.end && w.end > data.now)
       .flatMap((w) => w.members.filter((m) => m.member === p.member).map((m) => m.lastSeen ?? 0)),
   );
-  const seen = Math.max(
-    0,
-    ...plans.map((r) => r.members.find((m) => m.member === p.member)?.lastSeen ?? 0),
-  );
+  const seen = Math.max(0, ...plans.map((r) => r.members.find((m) => m.member === p.member)?.lastSeen ?? 0));
+  const issue = plans
+    .flatMap((r) => r.members)
+    .find((m) => m.member === p.member && m.lastSeen === seen)?.issue;
   const online = seen > 0 && fresh(data.now, seen) && current(data, hub);
   const label = (
     <>
@@ -634,13 +685,11 @@ function PersonRow({
                 : "Not paired"}
       </small>
       <small>
-        {reported
-          ? " · Usage " + dateTime(reported)
-          : seen || !plans.length
-            ? " · No usage received"
-            : ""}
+        {reported ? " · Usage " + dateTime(reported) : seen || !plans.length ? " · No usage received" : ""}
       </small>
-      {online && !reported && <small className="warn"> · Check Share on their device</small>}
+      {online && (issue || !reported) && (
+        <small className="warn"> · {issue ? explanations[issue] : "Check Share on their device"}</small>
+      )}
     </>
   );
   if (mode === "name")
@@ -869,7 +918,7 @@ function AddPerson({ data, hub, act, busy }: Controls & { data: Dashboard; hub: 
 export function shareable(data: Dashboard, pools: Record<string, string>) {
   const found = new Map<string, Map<string, QuotaWindow>>();
   for (const w of data.windows)
-    if (Object.hasOwn(pools, w.provider)) {
+    if (!w.inactive && Object.hasOwn(pools, w.provider)) {
       const subs = found.get(w.provider) ?? new Map<string, QuotaWindow>();
       subs.set(w.subscription, w);
       found.set(w.provider, subs);
@@ -877,14 +926,25 @@ export function shareable(data: Dashboard, pools: Record<string, string>) {
   return [...found.values()]
     .filter((subs) => subs.size === 1)
     .map((subs) => [...subs.values()][0])
-    .filter((w) => !w.policy.pool);
+    .filter((w) => !w.policy.pool && !data.windows.some((x) => x.policy.pool === pools[w.provider]));
 }
 
-function Join({ data, act, busy }: Controls & { data: Dashboard }) {
+const explanations: Record<UploadIssue, string> = {
+  "share-off": "Share is off. Enable it under Quotas, then save.",
+  "no-windows": "No provider periods found. Connect a provider in BB and refresh.",
+  "no-reset": "Waiting for a reset time. Refresh provider usage in BB.",
+  idle: "Waiting for the first request.",
+  consent: "Confirm sharing of Codex outside BB under Quotas.",
+  changed: "Settings changed. Check Hub again.",
+  unspecified: "Empty upload. Check Share on their device or update the plugin for diagnostics.",
+};
+export function Join({ data, act, busy }: Controls & { data: Dashboard }) {
   const [text, setText] = useState("");
   const [skipped, setSkipped] = useState<string[]>([]);
   const [outside, setOutside] = useState<boolean>();
-  const link = parseInvite(text);
+  const [address, setAddress] = useState("");
+  const bare = code.test(text.trim());
+  const link = invitation(text, address);
   const matches = link ? shareable(data, link.pools) : [];
   const chosen = matches.filter((w) => !skipped.includes(w.subscription));
   const codex = chosen.find((w) => w.provider === "codex" && w.account);
@@ -905,19 +965,44 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
       }}
     >
       <label>
-        Got an invite? Paste it here
+        Invite link or code
         <input
           type="password"
+          placeholder="Paste the whole message, link or code"
           autoComplete="off"
-          placeholder="https://…#invite=…"
+          spellCheck={false}
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
         />
       </label>
-      {text.trim() && !link && <small className="warn">This isn’t a full invite link</small>}
+      {bare && (
+        <label>
+          Hub address
+          <input
+            type="url"
+            value={address}
+            placeholder="https://…"
+            onChange={(e) => setAddress(e.currentTarget.value)}
+          />
+        </label>
+      )}
+      {!text.trim() && (
+        <small>
+          Ask the owner to choose Invite under Friends. Paste the private link here within 15 minutes. BB
+          saves the device key automatically.
+        </small>
+      )}
+      {text.trim() && !link && (
+        <small role="status" className="warn">
+          {bare
+            ? "Enter the HTTPS address from the sender."
+            : "Paste a complete invitation or a 43-character one-time code."}
+        </small>
+      )}
       {link && (
         <>
-          <small>Hub · {new URL(link.url).host}</small>
+          <strong>Connect to {link.url}?</strong>
+          <small>Check this address with the sender before connecting.</small>
           {matches.map((w) => (
             <label className="row" key={w.subscription}>
               <input
@@ -930,7 +1015,7 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
                   );
                 }}
               />
-              Share {providerName(w.provider)}
+              Share {providerName(w.provider)} · {link.pools[w.provider]}
             </label>
           ))}
           {codex && (
@@ -946,13 +1031,20 @@ function Join({ data, act, busy }: Controls & { data: Dashboard }) {
           )}
           {!chosen.length && (
             <small className="warn">
-              View only. No subscription selected. You can turn on Share under Quotas after connecting.
+              {bare || !Object.keys(link.pools).length
+                ? "Code without subscription settings."
+                : !data.windows.length
+                  ? "BB has no provider readings yet."
+                  : !matches.length
+                    ? "No single matching subscription."
+                    : "No subscription selected."}{" "}
+              View only. After connecting, choose a subscription under Quotas and save Share.
             </small>
           )}
           {chosen.length > 0 && <small>{disclosure(desktop)}</small>}
           <div>
             <button type="submit" className="primary" disabled={busy}>
-              {chosen.length ? "Connect and share" : "Connect"}
+              {busy ? "Connecting…" : chosen.length ? "Connect and share" : "Connect in view-only mode"}
             </button>
           </div>
         </>
@@ -1033,7 +1125,12 @@ export function Settings({
   return (
     <>
       <section className="box flow" aria-label="Friends">
-        <h2>Friends</h2>
+        <h2>{hub ? "Friends" : "Join a Hub"}</h2>
+        {!hub && data.keyStored && (
+          <small className="warn">
+            Device key stored · No Hub connected. Paste a fresh invitation below to replace the saved key.
+          </small>
+        )}
         {hub ? (
           <Connected data={data} hub={hub} act={act} busy={busy} issueInvite={issueInvite} />
         ) : (
@@ -1102,6 +1199,23 @@ export function HubStatus({
         : "Online";
   const probe = hub.probe;
   const sent = hub.receipt?.accepted;
+  const candidates =
+    settings && !sharing.length
+      ? shareable(data, {
+          ...Object.fromEntries((hub.roster ?? []).map((r) => [r.pool, r.pool])),
+          ...hub.pools,
+        }).filter((w) =>
+          hub.roster?.some((r) => r.pool === defaultPool(w.provider, hub.pools, w.subscription)),
+        )
+      : [];
+  const key =
+    data.keyStored === false || hub.keyStatus === "missing"
+      ? "Key missing"
+      : hub.keyStatus === "rejected"
+        ? "Key rejected"
+        : hub.keyStatus === "accepted" && !stale
+          ? "Key accepted"
+          : "Key unverified";
   return (
     <section className="flow close" aria-label="Hub connection">
       <div className="line">
@@ -1114,14 +1228,15 @@ export function HubStatus({
             {state}
           </b>
           <small>Last sync {dateTime(hub.lastSync)} · every 30s</small>
+          {settings && (
+            <small role="status">
+              {data.keyStored && "Device key stored · "}
+              {key} · {hub.member} / {hub.device}
+            </small>
+          )}
           {hub.error && latest && <small>Checked {dateTime(latest)}</small>}
         </div>
-        <button
-          className="link"
-          type="button"
-          disabled={busy}
-          onClick={() => void act({ type: "checkHub" })}
-        >
+        <button className="link" type="button" disabled={busy} onClick={() => void act({ type: "checkHub" })}>
           Check Hub
         </button>
       </div>
@@ -1134,6 +1249,75 @@ export function HubStatus({
         <small className={probe.error ? "warn" : ""}>
           Health check · {dateTime(probe.at)} · {probe.error ?? "Passed"}
         </small>
+      )}
+      {settings && hub.weightedV1 === false && !!sharing.length && (
+        <small className="warn">Update the Hub for weighted shares and upload diagnostics.</small>
+      )}
+      {settings && hub.weightedV1 && (!!sharing.length || hub.reportsEnabled !== undefined) && (
+        <div className="flow close">
+          <label className="row">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={!!hub.reportsEnabled}
+              onChange={(e) => void act({ type: "reports", enabled: e.currentTarget.checked })}
+            />
+            Share weighted estimates and upload status
+          </label>
+          {!hub.reportsEnabled && (
+            <small>
+              For shared percentages, send weighted usage, the plan meter, reading time and upload status to
+              this Hub. Members can see why an upload is empty.
+            </small>
+          )}
+        </div>
+      )}
+      {settings && !sharing.length && !candidates.length && !!data.windows.length && !!hub.roster?.length && (
+        <small>
+          Choose Share under Quotas and match the subscription to a Hub pool ·{" "}
+          {hub.roster.map((r) => r.pool).join(", ")}
+        </small>
+      )}
+      {candidates.map((w) => {
+        const pool = defaultPool(w.provider, hub.pools, w.subscription);
+        return (
+          <div key={w.subscription} className="flow close">
+            <small>{disclosure(!!w.policy.includeDesktop)}</small>
+            <div>
+              <button
+                className="primary"
+                disabled={busy}
+                type="button"
+                onClick={() =>
+                  void act({
+                    type: "save",
+                    subscription: w.subscription,
+                    policy: { ...w.policy, pool, ...(w.policy.includeDesktop && { shareDesktop: true }) },
+                  })
+                }
+              >
+                Share {providerName(w.provider)} · {pool}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      {settings && hub.weightedV1 && !sharing.length && hub.reportsEnabled === undefined && (
+        <div>
+          <button
+            type="button"
+            className="link"
+            disabled={busy}
+            onClick={() => void act({ type: "reports", enabled: true })}
+          >
+            Share upload status with members
+          </button>
+          <small>
+            {" "}
+            · Includes the reason for empty uploads. Weighted reports start only when you share a
+            subscription.
+          </small>
+        </div>
       )}
       {!sharing.length ? (
         <div className="row">
@@ -1151,7 +1335,10 @@ export function HubStatus({
         </div>
       ) : sent === 0 && !hub.error ? (
         <small className="warn">
-          No usage sent · Waiting for an active period with a reset time. Refresh provider usage in BB.
+          No usage sent ·{" "}
+          {hub.issue
+            ? explanations[hub.issue]
+            : "Waiting for an active period with a reset time. Refresh provider usage in BB."}
         </small>
       ) : (
         settings && (
@@ -1171,8 +1358,7 @@ export function HubStatus({
             <span>
               {r.members
                 .map(
-                  (m) =>
-                    (m.member === hub.member ? "Me" : person(hub, m.member).name) + " " + percent(m.cap),
+                  (m) => (m.member === hub.member ? "Me" : person(hub, m.member).name) + " " + percent(m.cap),
                 )
                 .join(" · ")}
             </span>

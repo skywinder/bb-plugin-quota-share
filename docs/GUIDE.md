@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.9.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.9.1'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.9.0'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.9.1'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.0/Quota-Share-0.9.0.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.9.1/Quota-Share-0.9.1.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -96,7 +96,7 @@ The operator [starts the Hub](../hub/README.md) and pairs the first device. Part
 - **Add person** appears on the device the Hub operator [put in charge](../hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
 - **Remove** cuts that person's access at once and frees their quota. Their past usage stays in the open period.
 
-**Accept an invite.** Open **Quota Share → Settings**, paste the link or the whole message and check the Hub address. Each subscription named in the link gets its own checkbox if you have exactly one of that kind. For Codex, tick **Count Codex outside BB on this Mac** if you also use it there. Clear what you don’t want to share and select **Connect and share**.
+**Accept an invite.** Open **Quota Share → Settings**, select **Join a Hub**, paste the link or the whole message and check the Hub address. The same form is available in BB settings under Quota Share. In a browser choose **Copy invite link**. You can also use **Copy code** with the HTTPS Hub address. A bare code connects in view-only mode. Then select **Share** under Quotas and save. Each subscription named in the link gets its own checkbox if you have exactly one of that kind. For Codex, tick **Count Codex outside BB on this Mac** if you also use it there. Clear what you don’t want to share and select **Connect and share**.
 
 **Hub pool.** This field appears only when two of your subscriptions would use the same pool or the Hub can’t match one. Enter the name the operator gave that pool.
 
@@ -106,11 +106,11 @@ The one-time code sits after the `#` in the link, so browsers do not send it to 
 
 During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Turn off **Share** and save to leave one subscription, or select **Disconnect** to leave all of them.
 
-Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. It does not send thread names or IDs, text, project paths, email or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
+Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. With shared estimates enabled it also receives weighted estimates, a scale identifier, meter readings and timestamps, partial coverage flags and upload status. Members may see why an upload was empty. It does not send thread names or IDs, text, project paths, email or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
 
 ## Check shared usage
 
-Open **Quota Share** to see the HTTPS address, last successful sync and server status. **Check Hub** tests the public health endpoint and runs authenticated sync. A server can pass the health check and still reject a key. Sync retries every 30 seconds. If a device goes offline, saved limits still apply.
+Open **Quota Share** to see the HTTPS address, last successful sync and server status. **Check Hub** tests the public health endpoint and runs authenticated sync. BB’s **Set** badge means a device key is stored. **Key accepted** confirms an authenticated reply. A server can pass the health check and still reject a key. An accepted key with no uploaded records means the Hub has no new usage from this device. Check the reason under Friends or on that device. On existing installations select **Share weighted estimates and upload status** to enable the new calculation. A new **Connect and share** enables this option. View-only users can separately select **Share upload status with members**. Clear the checkbox to stop sending extended reports. Older clients can only show a generic warning. Sync retries every 30 seconds. If a device goes offline, saved limits still apply.
 
 | What you see | What to check |
 | --- | --- |

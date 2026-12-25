@@ -162,6 +162,8 @@ docker compose exec -T hub node cli.mjs cancel codex "7d" 1924992000000 me
 
 ## Diagnose a missing report
 
+Hub 0.9.1 adds optional weighted reports and empty-upload reasons in separate SQLite tables. Existing connections keep the original payload until the user enables **Share weighted estimates and upload status**. The Settings screen on each device also shows its local reason without transmission. The browser page can copy an invitation from the URL fragment locally. It never exchanges a device key.
+
 Hub 0.9 keeps the latest packet counts per device in SQLite. Update in the same Compose project with the same data volume and settings. No new invitations are required. Allow public GET requests to `/health` and authenticated POST requests to `/v1/sync`.
 
 ```sh

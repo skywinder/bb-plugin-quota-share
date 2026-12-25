@@ -6,6 +6,8 @@ import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
 import {
   Peer,
+  issue,
+  split,
   displayName,
   inviteTarget,
   issuedInvite,
@@ -85,6 +87,7 @@ const action = z.discriminatedUnion("type", [
     subscription: subscriptionId,
     visible: z.boolean(),
   }),
+  z.strictObject({ type: z.literal("reports"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("sharedOnly"), enabled: z.boolean() }),
   z.strictObject({
     type: z.literal("save"),
@@ -159,6 +162,8 @@ const member = z.object({
   cap: amount,
   tokens: amount,
   used: nullable,
+  independent: amount.optional(),
+  previousShare: amount.optional(),
   lastSeen: nullable,
   models: z.array(stat.pick({ model: true, tokens: true })),
 });
@@ -184,6 +189,7 @@ const windowSummary = z.object({
   blocked: z.boolean(),
   warning: z.boolean().optional(),
   shared: z.boolean(),
+  split: split.optional(),
 });
 const compact = z.strictObject({
   hasHidden: z.boolean().optional(),
@@ -213,10 +219,12 @@ const compact = z.strictObject({
   ),
 });
 const dashboard = z.object({
+  keyStored: z.boolean().optional(),
   display: displaySchema.optional(),
   since: amount.optional(),
   windows: z.array(
     windowSummary.extend({
+      inactive: z.boolean().optional(),
       host: z.string(),
       account: z.string().nullable(),
       budgetKey: z.string().optional(),
@@ -251,9 +259,7 @@ const dashboard = z.object({
           reliable: z.boolean(),
         })
         .optional(),
-      personalForecast: z
-        .object({ perHour: amount, projected: amount, exhaustion: nullable })
-        .optional(),
+      personalForecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       forecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       models: z.array(stat),
       sessions: z.array(session),
@@ -273,6 +279,10 @@ const dashboard = z.object({
       checkedAt: amount.optional(),
       reachable: z.boolean().optional(),
       probe: z.object({ at: amount, error: z.string().nullable() }).optional(),
+      issue: issue.optional(),
+      keyStatus: z.enum(["accepted", "missing", "rejected", "unverified"]).optional(),
+      weightedV1: z.boolean().optional(),
+      reportsEnabled: z.boolean().optional(),
       roster: roster.optional(),
       remote: remote.optional(),
       receipt: receipt.optional(),
@@ -351,8 +361,9 @@ export default async function plugin(bb: BbPluginApi) {
     syncKey: {
       type: "string",
       secret: true,
-      label: "Hub device key",
-      description: "Set automatically on connection.",
+      label: "Saved device key · managed by Quota Share",
+      description:
+        "Set means stored. Open Quota Share → Settings to redeem an invite or verify your connection. Do not paste a code here.",
     },
   });
   const ledger = new Ledger(bb.storage.database());
@@ -444,11 +455,13 @@ export default async function plugin(bb: BbPluginApi) {
   const snapshot = (): Dashboard => ({
     display,
     since,
-    windows: windows.map(({ group, contributions, minimum, personalMinimum, ...w }) => ({
-      ...w,
-      label: displayLabel(w.label),
-      stale: isStale(w, Date.now()),
-    })),
+    windows: windows.map(
+      ({ group, contributions, minimum, personalMinimum, reported, reportRate, ...w }) => ({
+        ...w,
+        label: displayLabel(w.label),
+        stale: isStale(w, Date.now()),
+      }),
+    ),
     paused: guard.paused,
     unassigned: ledger.unassigned(),
     hub: hubView(),
@@ -518,9 +531,8 @@ export default async function plugin(bb: BbPluginApi) {
     },
     (meta) => !!ledger.find(subKey(meta))?.policy.includeDesktop,
   );
-  since = (
-    ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number }
-  ).installed;
+  since = (ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number })
+    .installed;
   bb.experimental_hooks.on("message.dispatch", (ctx) => guard.dispatch(ctx));
   const refresh = async () => {
     try {
@@ -554,9 +566,12 @@ export default async function plugin(bb: BbPluginApi) {
           busy = false;
         }
       },
-      dashboard: (_, ctx) => {
+      dashboard: async (_, ctx) => {
         clientOnly(ctx);
-        return snapshot();
+        const key = await peer.keyState().catch(() => null);
+        const view = snapshot();
+        if (view.hub?.keyStatus === "accepted" && !key?.verified) view.hub.keyStatus = "unverified";
+        return { ...view, ...(key && { keyStored: key.stored }) };
       },
       preview: ({ subscription, windowId }, ctx) => {
         clientOnly(ctx);
@@ -593,6 +608,9 @@ export default async function plugin(bb: BbPluginApi) {
         busy = true;
         try {
           switch (input.type) {
+            case "reports":
+              peer.setReports(input.enabled);
+              break;
             case "sharedOnly":
               return saveDisplay({ ...display, sharedOnly: input.enabled });
             case "visibility": {
@@ -617,6 +635,7 @@ export default async function plugin(bb: BbPluginApi) {
               }
               peer.invalidate();
               ledger.configure(input.subscription, next, input.simple);
+              if (!sub.policy.pool && next.pool && hub?.reportsEnabled === undefined) peer.setReports(true);
               if (sub.policy.pool && !next.pool) peer.rememberPool(input.subscription, sub.policy.pool);
               if (next.includeDesktop) await refresh();
               break;
@@ -647,6 +666,7 @@ export default async function plugin(bb: BbPluginApi) {
                 throw Error("Your link still works. Refresh and check what to share.");
               await peer.join(input.url, input.invite, input.pools);
               for (const { key, policy } of share) ledger.configure(key, policy);
+              if (share.length) peer.setReports(true);
               if (share.some((s) => s.policy.includeDesktop)) await refresh();
               break;
             }
@@ -671,6 +691,7 @@ export default async function plugin(bb: BbPluginApi) {
               await peer.disconnect();
               break;
             case "checkHub":
+              await refresh();
               await peer.checkHub();
               recompute();
               return snapshot();

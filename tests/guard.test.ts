@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  createFakePluginHost,
-  makeMessageDispatchHookContext as dispatch,
-} from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost, makeMessageDispatchHookContext as dispatch } from "@get-bb/plugin-sdk/testing";
+import { withInsights } from "../insights.js";
 import { Guard } from "../guard.js";
 import { Ledger, DEFAULT_POLICY, subKey } from "../ledger.js";
 import plugin from "../server.js";
@@ -130,9 +128,7 @@ it("does not give a different plugin access to the ledger or pause controls", as
   await plugin(bb);
   const caller = { experimental_caller: { kind: "plugin" as const, pluginId: "other" } };
   await expect(harness.callRpc("dashboard", null, caller)).rejects.toThrow(/another plugin/);
-  await expect(harness.callRpc("action", { type: "disconnect" }, caller)).rejects.toThrow(
-    /another plugin/,
-  );
+  await expect(harness.callRpc("action", { type: "disconnect" }, caller)).rejects.toThrow(/another plugin/);
 });
 
 it("keeps the dispatch hold without stopping a thread when turn identity is uncertain", async () => {
@@ -259,12 +255,7 @@ it("does not let a stricter rule for another host or model win", () => {
   const { g, l } = setup();
   const [w] = l.windows();
   const strict = { ...w, policy: { ...w.policy, action: "reject" as const } };
-  g.refresh([
-    { ...strict, host: "other" },
-    { ...strict, group: "claude" },
-    { ...strict, end: now - 1 },
-    w,
-  ]);
+  g.refresh([{ ...strict, host: "other" }, { ...strict, group: "claude" }, { ...strict, end: now - 1 }, w]);
   expect(g.dispatch(request()).action).toBe("wait");
 });
 
@@ -394,4 +385,28 @@ it("resolves a missing host from cached subscriptions only when unambiguous", ()
   lookup.mockClear();
   expect(g.dispatch(q).action).toBe("proceed");
   expect(lookup).not.toHaveBeenCalled();
+});
+
+it("keeps a confirmed shared automatic hold during a reporting gap until fresh shares arrive", () => {
+  const { l, g } = setup();
+  l.configure(subKey(meta), {
+    ...DEFAULT_POLICY,
+    personal: 10,
+    pool: "codex",
+    autoPause: "always",
+    enabled: true,
+  });
+  const w = l.windows()[0];
+  const held = { ...w, source: "automatic" as const, blocked: true, personalUsed: 12, used: 12 };
+  g.refresh([held]);
+  expect(g.dispatch(request()).action).toBe("wait");
+  const gap = withInsights(l, w, false, held);
+  g.refresh([gap]);
+  expect(gap.personalUsed).toBeNull();
+  expect(g.paused).toHaveLength(1);
+  expect(g.dispatch(request()).action).toBe("wait");
+  const changed = withInsights(l, { ...w, policy: { ...w.policy, autoPause: "never" } }, false, gap);
+  g.refresh([changed]);
+  expect(g.paused).toHaveLength(0);
+  expect(g.dispatch(request()).action).toBe("proceed");
 });

@@ -34,6 +34,7 @@ export function withInsights(
   learn = false,
   previous?: LocalWindow,
   since?: number,
+  forUpload = false,
 ): LocalWindow {
   // Never replace a manual rate, even one covering only part of the traffic.
   // With exactly one device the local spend is also the member spend.
@@ -46,7 +47,7 @@ export function withInsights(
     w.source === "unknown" &&
     !w.calibrating &&
     !Object.values(w.contributions).some((x) => x != null);
-  const estimate = canEstimate
+  let estimate = canEstimate
     ? autoEstimate(
         ledger,
         w,
@@ -54,10 +55,43 @@ export function withInsights(
         learn && !inPool && (!w.mac || !!w.mac.checkedAt),
       )
     : null;
+  // Upload the raw local model contributions, never feed an allocation back
+  // into the next round. Only a matching Hub result can drive a shared hold.
+  if (!forUpload && inPool && canEstimate && (!w.shared || w.members.length > 1)) {
+    if (
+      estimate &&
+      w.reportRate === estimate.unitsPerPoint &&
+      w.reported != null &&
+      (w.split === "weighted" || w.split === "partial")
+    ) {
+      const factor = estimate.used ? w.reported / estimate.used : 0;
+      for (const model of Object.keys(estimate.byModel)) estimate.byModel[model] *= factor;
+      estimate = { ...estimate, used: w.reported, reliable: false };
+    } else {
+      estimate = null;
+      w = {
+        ...w,
+        used: null,
+        personalUsed: null,
+        split: w.split === "incompatible" ? w.split : "waiting",
+        members: w.members.map((m) => ({
+          ...m,
+          used: null,
+          ...(m.used != null &&
+            (w.split === "weighted" || w.split === "partial") && { previousShare: m.used }),
+        })),
+      };
+    }
+  }
   // Live BB rejects own properties set to undefined, even for optional fields.
   const projection = forecast(w);
   let info: LocalWindow = { ...w, ...(projection && { forecast: projection }) };
-  if (estimate && w.tokens > 0) {
+  // Only a complete, dated zero report with a known rate is comparable.
+  if (
+    estimate &&
+    (w.tokens > 0 ||
+      (inPool && !w.mac?.skipped && (!w.mac || w.mac.status === "ready") && (forUpload || w.reported === 0)))
+  ) {
     const { method, used, samples, points, reliable } = estimate;
     const pause = w.policy.autoPause ?? "observed";
     const stop = w.policy.enabled && (pause === "always" || (pause === "observed" && reliable));
@@ -77,11 +111,31 @@ export function withInsights(
       blocked: w.blocked || (stop && used + 1e-9 >= Math.min(w.allowance, w.cap)),
     };
   }
+  // A confirmed shared hold survives an in-flight poll or missing peer.
+  // Never expose the old percentage as a new measurement in this state.
+  if (
+    inPool &&
+    !forUpload &&
+    (!estimate || w.split === "partial") &&
+    canEstimate &&
+    !w.inactive &&
+    previous?.id === w.id &&
+    previous.blocked &&
+    previous.source === "automatic" &&
+    previous.cap === w.cap &&
+    previous.allowance === w.allowance &&
+    JSON.stringify(previous.policy) === JSON.stringify(w.policy)
+  ) {
+    info.source = "automatic";
+    info.blocked = true;
+    info.stale = true;
+  }
   // A token delta can precede the next provider reading. Never release an
   // already queued automatic hold in that gap or apply it after a policy edit.
   if (
     canEstimate &&
     !estimate &&
+    !inPool &&
     previous?.id === w.id &&
     previous.blocked &&
     previous.source === "automatic" &&
@@ -104,6 +158,7 @@ export function withInsights(
   // A provider poll precedes the native snapshot. A provisional view with
   // lower confidence cannot release a hold while these two reads disagree.
   if (
+    !inPool &&
     w.mac?.checkedAt &&
     w.asOf &&
     w.mac.checkedAt < w.asOf &&

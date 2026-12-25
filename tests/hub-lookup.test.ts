@@ -24,7 +24,7 @@ it("resolves a transient DNS cache miss before pairing without downgrading TLS o
     const fail = (code: string, hostname = host) => new Error("Network error", { cause: { code, hostname } });
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(fail("ENOTFOUND"));
     const write = vi.fn();
-    const peer = new Peer(new Ledger(db), { read: async () => "", write });
+    const peer = new Peer(new Ledger(db), { read: async () => write.mock.calls.at(-1)?.[0] ?? "", write });
     const code = "a".repeat(43);
     const key = "b".repeat(43);
     for (const reason of [

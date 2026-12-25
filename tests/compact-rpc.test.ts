@@ -296,7 +296,15 @@ it("counts Codex outside BB from the first shared record only when the person jo
     const subscription = subKey(meta);
     ledger.configure(subscription, DEFAULT_POLICY);
     await plugin(bb);
-    vi.spyOn(Peer.prototype, "join").mockResolvedValue(undefined);
+    vi.spyOn(Peer.prototype, "join").mockImplementation(async () => {
+      ledger.set("connection", {
+        member: "friend",
+        device: "bb",
+        url: "https://example.org",
+        lastSync: null,
+        error: null,
+      });
+    });
     vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
     await harness.callRpc("action", {
       type: "join",
@@ -362,6 +370,9 @@ it("shows named member shares without IDs and drops saved manual calibration on 
     deviceShare: 100,
     allowance: 50,
     version: 1,
+    split: "weighted",
+    reading: w.total,
+    rate: 4,
     members: [
       { ...member, member: "owner" },
       { ...member, member: "private-friend", used: 20 },
@@ -372,12 +383,7 @@ it("shows named member shares without IDs and drops saved manual calibration on 
     harness.callRpc("action", { type: "rename", member, name }) as Promise<Dashboard>;
   const renamed = await rename(" Аня ");
   expect(renamed.hub?.people).toEqual([{ member: "private-friend", name: "Аня", color: 0 }]);
-  for (const bad of [
-    rename("x".repeat(41)),
-    rename("a\nb"),
-    rename("Me", "owner"),
-    rename("X", "nobody"),
-  ])
+  for (const bad of [rename("x".repeat(41)), rename("a\nb"), rename("Me", "owner"), rename("X", "nobody")])
     await expect(bad).rejects.toThrow();
   const row = (await read()).windows.find((x) => x.id === w.id)!;
   expect(row).toMatchObject({ shared: true, peers: [{ name: "Аня", color: 0, used: 20 }] });

@@ -44,6 +44,8 @@ export type LocalWindow = QuotaWindow & {
   group?: string;
   minimum?: number;
   personalMinimum?: number;
+  reported?: number | null;
+  reportRate?: number;
   contributions: Record<string, number | null>;
 };
 const DAY = 86_400_000;
@@ -104,7 +106,7 @@ export function windowStart(label: string, end: number, seen: number, previousEn
 // This 0.6.x storage and wire key participates in window IDs and calibration.
 // Keep it stable for existing ledgers and peers. Translate at the display boundary.
 const calendarKey = "Месяц UTC";
-export const displayLabel = (label: string) => label === calendarKey ? "UTC month" : label;
+export const displayLabel = (label: string) => (label === calendarKey ? "UTC month" : label);
 function localMonth(now: number): Period {
   const d = new Date(now),
     y = d.getUTCFullYear(),
@@ -323,8 +325,7 @@ export class Ledger {
     if (!!policy.shareDesktop !== !!(policy.includeDesktop && policy.pool))
       throw Error("Confirm sharing combined Mac usage with this pool.");
     const changedSource = !!s.policy.includeDesktop !== !!policy.includeDesktop;
-    if (s.policy.pool && changedSource)
-      throw Error("Leave the pool before changing sources.");
+    if (s.policy.pool && changedSource) throw Error("Leave the pool before changing sources.");
     if (s.policy.pool !== policy.pool) {
       // Never learn a rate over an interval that includes another person's usage.
       this.db
@@ -389,8 +390,7 @@ export class Ledger {
         }
       ).n;
     if (mode === "start") {
-      if (w.sessions.some((row) => row.last > w.asOf!))
-        throw Error("Refresh usage after the last response.");
+      if (w.sessions.some((row) => row.last > w.asOf!)) throw Error("Refresh usage after the last response.");
       const since = (this.db.prepare("SELECT COALESCE(MAX(rowid),0) n FROM aq_events").get() as { n: number })
         .n;
       this.set(key, { at: now, used: w.total, end: w.end, since, otherTokens });
@@ -418,16 +418,13 @@ export class Ledger {
     }
     const relevant = events.filter((r) => matches(r.model, w.group) && r.tokens > 0);
     const models = new Set(relevant.map((r) => r.model));
-    if (models.size !== 1 || models.has("unknown"))
-      throw Error("Use one known model during calibration.");
-    if (relevant.some((r) => r.at > w.asOf!))
-      throw Error("Refresh usage after the last response.");
+    if (models.size !== 1 || models.has("unknown")) throw Error("Use one known model during calibration.");
+    if (relevant.some((r) => r.at > w.asOf!)) throw Error("Refresh usage after the last response.");
     const model = relevant[0].model,
       rate = this.rateKey(this.find(w.subscription)!, w.label, model);
     const old = this.get<Rate>(rate);
     const measured = relevant.reduce((n, r) => n + (units(r, w.policy) ?? NaN), 0);
-    if (!Number.isFinite(measured) || measured <= 0)
-      throw Error("Missing model weights or usage.");
+    if (!Number.isFinite(measured) || measured <= 0) throw Error("Missing model weights or usage.");
     this.set(rate, {
       tokens: measured + (old?.tokens ?? 0),
       pp: (old?.pp ?? 0) + w.total - sample.used,
@@ -524,6 +521,7 @@ export class Ledger {
           start,
           end: p.end,
           asOf: p.asOf,
+          ...(!s.active && { inactive: true }),
           stale: !s.active || !p.asOf || now - p.asOf > STALE_MS,
           policy,
           total: p.used,
@@ -540,6 +538,17 @@ export class Ledger {
           sessions,
           calibrating: !!this.get("sample:" + id),
           shared: !!sw,
+          ...(sw?.split && {
+            split: sw.split,
+            reportRate: sw.rate,
+            reported:
+              sw.reading === p.used &&
+              me?.tokens === tokens &&
+              sw.members.every((m) => m.used === null || (m.lastSeen && now - m.lastSeen <= 120_000)) &&
+              sw.members.reduce((n, m) => n + (m.used ?? 0), 0) <= (p.used ?? 0) + 1e-9
+                ? me.used
+                : null,
+          }),
           contributions,
         });
       }

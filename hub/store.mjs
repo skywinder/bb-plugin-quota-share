@@ -64,6 +64,14 @@ export class Hub {
         accepted INTEGER, expired INTEGER, excluded INTEGER, outdated INTEGER,
         PRIMARY KEY(member,device)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS upload_issues (
+        member TEXT, device TEXT, reason TEXT NOT NULL, PRIMARY KEY(member,device)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS estimates (
+        pool TEXT, label TEXT, reset INTEGER, member TEXT, device TEXT,
+        tokens INTEGER, points REAL, scale TEXT, meter REAL, at INTEGER, partial INTEGER, seen INTEGER,
+        PRIMARY KEY(pool,label,reset,member,device)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS names (member TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS allocations (
@@ -159,19 +167,23 @@ export class Hub {
   // device names, private plans or management capabilities.
   roster(caller) {
     const seen = this.db.prepare(`
-      SELECT lastSeen FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0
+      SELECT lastSeen,reason FROM devices LEFT JOIN upload_issues USING(member,device)
+      WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0
     `)
     const pools = []
     for (const {pool, config} of this.db.prepare('SELECT pool,config FROM plans ORDER BY pool').all()) {
       const plan = JSON.parse(config)
       if (!inPlan(plan, caller)) continue
       const members = Object.entries(plan).map(([member, {cap, devices}]) => {
-        let lastSeen = null
+        let lastSeen = null, issue
         for (const device of Object.keys(devices)) {
           const row = seen.get(member, device)
-          if (row?.lastSeen != null) lastSeen = Math.max(lastSeen ?? 0, row.lastSeen)
+          if (row?.lastSeen != null && row.lastSeen >= (lastSeen ?? 0)) {
+            lastSeen = row.lastSeen
+            issue = row.reason
+          }
         }
-        return {member, cap, lastSeen}
+        return {member, cap, lastSeen, ...(issue && Object.keys(devices).length === 1 && {issue})}
       })
       pools.push({pool, members})
     }
@@ -291,8 +303,11 @@ export class Hub {
     return [...windows.values()]
   }
 
-  // Null unless every counter is recent and known.
+  // A single-device grant must be checked against the same allocation
+  // returned to the client. Raw clipped counters can overstate consumption.
   spent(key, member) {
+    const {members, split} = this.usage(key, this.now())
+    if (split) return split === 'weighted' ? members.find(m => m.member === member)?.used ?? null : null
     const rows = this.rows(key, member)
     return rows.length && rows.every(r => r.seen >= this.now() - FRESH) ? totalUsed(rows) : null
   }
@@ -401,6 +416,11 @@ export class Hub {
     requireThat(result.changes === 1, 'unknown_device')
   }
 
+  paired(token, seat) {
+    this.db.prepare('DELETE FROM upload_issues WHERE member=? AND device=?').run(seat.member, seat.device)
+    return {token, ...seat, weightedV1: true}
+  }
+
   join(invite) {
     requireThat(typeof invite === 'string' && invite.length === 43, 'invalid_invite', 401)
     return this.atomic(() => {
@@ -411,7 +431,7 @@ export class Hub {
         WHERE invite=? AND expires>? AND revoked=0 AND (token IS NULL OR ?) RETURNING member,device
       `)
       const cli = redeem.get(digest(token), now, digest(invite), now, 0)
-      if (cli) return {token, ...cli}
+      if (cli) return this.paired(token, cli)
       for (const owner of [this.grant?.owner, this.admin]) {
         const issuer = owner && this.db.prepare('SELECT token FROM devices WHERE member=? AND device=? AND revoked=0')
           .get(owner.member, owner.device)?.token
@@ -419,7 +439,7 @@ export class Hub {
         if (!seat) continue
         // Roll back the entire exchange if the operator withdrew the right or plan.
         requireThat(this.inviteTargets(owner, now).some(t => sameDevice(t, seat)), 'invalid_invite', 401)
-        return {token, ...seat}
+        return this.paired(token, seat)
       }
       throw new HubError('invalid_invite', 401)
     })
@@ -467,7 +487,7 @@ export class Hub {
     const rows = this.rows(key, member)
     return Object.fromEntries(Object.keys(state.devices).map(device => {
       const records = rows.filter(r => r.device === device)
-      const spent = totalUsed(records)
+      const spent = Object.keys(state.devices).length === 1 ? this.spent(key, member) : totalUsed(records)
       requireThat(records.length && spent !== null && records.every(r => r.seen >= this.now() - FRESH),
         'sync_all_devices_with_known_usage_first')
       return [device, spent]
@@ -534,6 +554,61 @@ export class Hub {
     }
   }
 
+  // Only estimates on the same scale and provider reading can be combined.
+  // Never use quota allocations as evidence of activity. Keep the cumulative
+  // counters intact for retries and the independent grant protocol.
+  apportion(key, members, now) {
+    if (members.length < 2) return {}
+    const reports = this.db.prepare('SELECT * FROM estimates WHERE pool=? AND label=? AND reset=?').all(...key)
+    if (!reports.length) return {}
+    const missing = split => {
+      for (const m of members) {
+        if (m.used !== null && !reports.some(r => r.member === m.member)) m.independent = m.used
+        m.used = null
+      }
+      return {split}
+    }
+    // Unredeemed seats have never reported. A removed seat may still
+    // have historical counters, which must not be charged to active seats.
+    const plan = this.config(key[0])
+    const paired = this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0')
+    const active = members.filter(m => Object.hasOwn(plan,m.member) &&
+      Object.keys(plan[m.member].devices).some(d => paired.get(m.member,d)))
+    const byMember = new Map(reports.map(r => [r.member, r]))
+    const current = active.map(m => byMember.get(m.member))
+    if (!active.length || active.some(m => {
+      const r = byMember.get(m.member)
+      return !r || r.points == null || (r.tokens === 0 ? r.points !== 0 || r.partial : r.points <= 0) ||
+        r.meter == null || r.tokens !== m.tokens || r.seen !== m.lastSeen ||
+        r.seen < now - FRESH || r.at > now + RESET_JITTER || r.at < now - 180_000
+    })) return missing('waiting')
+    const {scale} = current[0]
+    const meter = Math.min(...current.map(r => r.meter))
+    if (current.some(r => r.scale !== scale)) return missing('incompatible')
+    if (current.some(r => r.meter - meter > 1)) return missing('waiting')
+    let partial = current.some(r => r.partial || r.meter !== meter)
+    let sum = current.reduce((n, r) => n + r.points, 0)
+    for (const m of members) if (!active.includes(m)) {
+      m.used = null
+      if (!m.tokens) continue
+      const old = byMember.get(m.member)
+      // Reserve previous work as unknown. If we cannot price it, abstain.
+      if (!old?.points || old.scale !== scale || old.tokens !== m.tokens) return missing('waiting')
+      partial = true
+      sum += old.points
+    }
+    if (sum && !meter) return missing('waiting')
+    const factor = sum ? Math.min(1, meter / sum) : 1
+    for (const m of active) m.used = byMember.get(m.member).points * factor
+    return {split: partial ? 'partial' : 'weighted'}
+  }
+
+  usage(key, now) {
+    const members = this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=? ORDER BY member')
+      .all(...key).map(r => this.summary(key, r.member, JSON.parse(r.state).cap))
+    return {members, ...this.apportion(key, members, now)}
+  }
+
   snapshot(member, device, now, requested = new Map()) {
     const active = this.db.prepare('SELECT pool,label,reset,state FROM allocations WHERE member=? AND reset>? ORDER BY reset,pool,label').all(member, now)
     const windows = []
@@ -541,11 +616,9 @@ export class Hub {
       const {cap, devices, grants, version} = JSON.parse(state)
       if (!Object.hasOwn(devices, device)) continue
       const key = [pool, window, end]
-      const members = this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=? ORDER BY member')
-        .all(...key).map(r => this.summary(key, r.member, JSON.parse(r.state).cap))
       // Peers match the response against their own exact provider timestamp.
       const localEnd = requested.get(JSON.stringify(key)) ?? end
-      windows.push({pool, window, end: localEnd, members, cap, deviceShare: devices[device], allowance: grants[device], version})
+      windows.push({pool, window, end: localEnd, ...this.usage(key, now), cap, deviceShare: devices[device], allowance: grants[device], version})
     }
     return {member, device, windows}
   }
@@ -590,6 +663,36 @@ export class Hub {
           receipt.accepted++
         } else { rejected.push(index); receipt.outdated++ }
       }
+      // A report is metadata for an accepted cumulative snapshot. Reject
+      // orphaned metadata and never reuse it for a later legacy upload.
+      const reports = new Map()
+      for (const r of payload.reports ?? []) {
+        if (r.end <= now) continue
+        const id = JSON.stringify(resolve(r))
+        requireThat(windows.has(id) && !reports.has(id), 'invalid_report')
+        reports.set(id, r)
+      }
+      const failed = new Set(rejected.map(i => JSON.stringify(resolve(payload.records[i]))))
+      for (const id of accepted) {
+        const key = JSON.parse(id)
+        const r = reports.get(id)
+        if (!r) {
+          this.db.prepare('DELETE FROM estimates WHERE pool=? AND label=? AND reset=? AND member=? AND device=?')
+            .run(...key, member, device)
+          continue
+        }
+        const rows = this.rows(key, member)
+        const usable = !failed.has(id) && windows.get(id).devices[device] === 100 &&
+          rows.every(x => x.device === device && x.seen === now && x.used !== null) &&
+          rows.reduce((n, x) => n + x.tokens, 0) === r.tokens
+        this.db.prepare('INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(...key, member, device, r.tokens, usable ? r.points : null, r.scale, r.meter, r.at, +r.partial, now)
+      }
+      this.db.prepare('DELETE FROM upload_issues WHERE member=? AND device=?').run(member, device)
+      if (!payload.records.length) {
+        this.db.prepare('INSERT INTO upload_issues VALUES (?,?,?)').run(member, device, payload.empty ?? 'unspecified')
+        this.db.prepare('UPDATE estimates SET points=NULL WHERE member=? AND device=? AND reset>?').run(member, device, now)
+      }
       for (const ack of payload.ack ?? []) {
         if (ack.end <= now) continue
         const key = resolve(ack)
@@ -602,6 +705,7 @@ export class Hub {
       this.db.prepare('INSERT OR REPLACE INTO sync_status VALUES (?,?,?,?,?,?,?,?)')
         .run(member, device, now, payload.records.length, receipt.accepted, receipt.expired, receipt.excluded, receipt.outdated)
       if (rejected.length) result.rejected = rejected
+      result.weightedV1 = true
       result.receipt = receipt
       result.roster = this.roster(owner)
       const targets = this.inviteTargets(owner, now)
@@ -626,6 +730,6 @@ export class Hub {
     const plans = this.db.prepare('SELECT * FROM plans').all().map(r => ({pool:r.pool, config: JSON.parse(r.config)}))
     const windows = this.db.prepare('SELECT pool,label,reset,member,state FROM allocations WHERE reset>?').all(this.now())
       .map(r => ({ pool:r.pool, window:r.label, end:r.reset, member:r.member, ...JSON.parse(r.state) }))
-    return {devices, plans, windows, sync: this.db.prepare('SELECT * FROM sync_status').all()}
+    return {devices, plans, windows, sync: this.db.prepare('SELECT s.*,i.reason FROM sync_status s LEFT JOIN upload_issues i USING(member,device)').all()}
   }
 }
