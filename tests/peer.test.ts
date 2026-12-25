@@ -332,8 +332,78 @@ it("ignores idle sliding Antigravity windows until the provider reports a usable
   await client.connect();
   const initial = client.window();
   const idle = { ...initial, provider: "antigravity-plus", total: 0, start: start, asOf: start };
-  client.peer.stage([idle, { ...idle, end: idle.end! + 60000, start: start + 60000, asOf: start + 60000 }]);
+  client.peer.stage([
+    idle,
+    { ...idle, end: idle.end! + 60000, start: start + 60000, asOf: start + 60000 },
+  ]);
   expect(client.pending()).toBe(0);
   client.peer.stage([{ ...idle, asOf: start + 60000 }]);
   expect(client.pending()).toBe(1);
+});
+
+describe("private invitation RPC transport", () => {
+  const seat = { member: "bob", device: "work", paired: true, pendingUntil: null };
+  const token = "a".repeat(43);
+  const code = "b".repeat(43);
+  function setup(request: () => Promise<unknown>) {
+    const db = new Database(":memory:");
+    cleanup.push(() => db.close());
+    const ledger = new Ledger(db);
+    ledger.set("connection", {
+      member: "alice",
+      device: "mac",
+      url: endpoint,
+      lastSync: Date.now(),
+      error: null,
+      inviteTargets: [seat],
+    });
+    const send = vi.fn(request);
+    const peer = new Peer(ledger, { read: async () => token, write: async () => {} }, send);
+    return { peer, send, db };
+  }
+  it("checks the cached target before any request and never exposes raw response errors", async () => {
+    const { peer, send, db } = setup(async () => {
+      throw Error("private " + token);
+    });
+    await expect(peer.issueInvite({ ...seat, paired: false })).rejects.toThrow(/target/);
+    expect(send).not.toHaveBeenCalled();
+    await expect(peer.issueInvite(seat)).rejects.toThrow(
+      /^Invite unavailable\. Refresh and try again\.$/,
+    );
+    expect(send).toHaveBeenCalledWith(endpoint, "/v1/invite", seat, token);
+    expect(db.serialize().includes(token)).toBe(false);
+    expect(peer.connection()?.error).toBeNull();
+  });
+  it("rejects malformed, expired and late replies after disconnect", async () => {
+    for (const result of [
+      { code: token, expiresAt: Date.now() + 10000 },
+      { code, expiresAt: 1 },
+      { code: "short", expiresAt: Date.now() + 10000 },
+    ]) {
+      const { peer } = setup(async () => result);
+      await expect(peer.issueInvite(seat)).rejects.toThrow(/Invite unavailable/);
+      expect(peer.connection()?.inviteTargets).toEqual([seat]);
+    }
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    const { peer, send, db } = setup(async () => {
+      await waiting;
+      return { code, expiresAt: Date.now() + 10000 };
+    });
+    const reply = peer.issueInvite(seat);
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledTimes(1);
+    await peer.disconnect();
+    release();
+    await expect(reply).rejects.toThrow(/Invite unavailable/);
+    expect(peer.connection()).toBeNull();
+    expect(db.serialize().includes(code)).toBe(false);
+  });
+  it("drops stale invitation rights on a subsequent sync to an older Hub", async () => {
+    const { peer, send } = setup(async () => ({ member: "alice", device: "mac", windows: [] }));
+    await peer.sync();
+    expect(peer.connection()?.inviteTargets).toBeUndefined();
+    await expect(peer.issueInvite(seat)).rejects.toThrow(/target/);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });

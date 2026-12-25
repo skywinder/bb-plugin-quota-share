@@ -31,7 +31,7 @@ export function createHubServer(hub) {
     }
     try {
       if (req.method === 'GET' && req.url === '/health') return send(200, {ok: true})
-      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync'].includes(req.url), 'not_found', 404)
+      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite'].includes(req.url), 'not_found', 404)
       if (req.url === '/v1/join') {
         const payload = await readJSON(req)
         fields(payload, ['invite'])
@@ -39,7 +39,9 @@ export function createHubServer(hub) {
       }
       const auth = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')
       requireThat(auth, 'unauthorized', 401)
-      return send(200, hub.sync(auth[1], await readJSON(req)))
+      const payload = await readJSON(req)
+      if (req.url === '/v1/invite') return send(200, hub.issueInvite(auth[1], payload))
+      return send(200, hub.sync(auth[1], payload))
     } catch (error) {
       // Never include request bodies, headers, secrets or SQLite internals.
       if (error instanceof HubError) return send(error.status, {error: error.message})

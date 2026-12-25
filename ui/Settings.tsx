@@ -1,6 +1,6 @@
 import { modelWeights } from "../weights.js";
-import { useState } from "react";
-import type { Dashboard, Policy, QuotaWindow } from "../types.js";
+import { useEffect, useRef, useState } from "react";
+import type { Dashboard, InviteTarget, IssuedInvite, Policy, QuotaWindow } from "../types.js";
 import type { Act } from "./Usage.js";
 import { providerName } from "./Compact.js";
 import { Info } from "./Info.js";
@@ -9,7 +9,171 @@ import { dateTime, percent } from "./format.js";
 type Controls = { act: Act; busy: boolean };
 type Hub = Dashboard["hub"];
 
-export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
+type IssueInvite = (target: InviteTarget) => Promise<IssuedInvite>;
+const seat = (target: InviteTarget) => target.member + " · " + target.device;
+
+function InviteCode({ value, close }: { value: IssuedInvite; close: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
+  async function copyCode() {
+    if (Date.now() >= value.expiresAt) return close();
+    try {
+      await navigator.clipboard.writeText(value.code);
+      setCopy("copied");
+    } catch {
+      input.current?.focus();
+      input.current?.select();
+      setCopy("manual");
+    }
+  }
+  return (
+    <div className="flow close">
+      <input
+        ref={input}
+        aria-label="Invite code"
+        readOnly
+        autoComplete="off"
+        spellCheck={false}
+        value={value.code}
+        onFocus={(e) => e.currentTarget.select()}
+        style={{ fontFamily: "monospace" }}
+      />
+      <div className="row">
+        <button type="button" className="primary" onClick={copyCode}>
+          {copy === "copied" ? "Copied" : "Copy code"}
+        </button>
+        <button type="button" onClick={close}>
+          Close
+        </button>
+        <small>One use · Expires {dateTime(value.expiresAt)}</small>
+        {copy === "manual" && <small role="status">Copy the selected code manually.</small>}
+      </div>
+    </div>
+  );
+}
+
+function Invitations({
+  targets,
+  issue,
+  busy,
+}: {
+  targets: InviteTarget[];
+  issue: IssueInvite;
+  busy: boolean;
+}) {
+  const [selected, setSelected] = useState("");
+  const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [confirm, setConfirm] = useState<InviteTarget>();
+  const [issued, setIssued] = useState<IssuedInvite>();
+  // Keep the expiry only until the next roster refresh. A cleared expiry means the code was used.
+  const [local, setLocal] = useState<{ target: InviteTarget; until: number }>();
+  const target = targets.find((t) => seat(t) === selected) ?? targets[0];
+  const name = seat(target);
+  const until = local?.target === target ? local.until : target.pendingUntil;
+  const confirmed =
+    confirm &&
+    seat(confirm) === name &&
+    confirm.paired === target.paired &&
+    confirm.pendingUntil === until;
+  useEffect(() => {
+    if (!issued) return;
+    if (issued.expiresAt !== until) {
+      setIssued(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setIssued(undefined), Math.max(0, issued.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [issued, until]);
+
+  async function create() {
+    if (busy || working) return;
+    setFailed(false);
+    const pendingUntil = until && until > Date.now() ? until : null;
+    if ((target.paired || pendingUntil) && !confirmed) {
+      setConfirm({ ...target, pendingUntil: until });
+      return;
+    }
+    setWorking(true);
+    setConfirm(undefined);
+    try {
+      const value = await issue({ ...target, pendingUntil });
+      if (value.expiresAt <= Date.now()) throw Error();
+      setLocal({ target, until: value.expiresAt });
+      setIssued(value);
+    } catch {
+      setFailed(true);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (issued && issued.expiresAt === until)
+    return (
+      <div className="flow close" style={{ flex: "1 1 100%" }}>
+        <strong>{name}</strong>
+        <InviteCode value={issued} close={() => setIssued(undefined)} />
+      </div>
+    );
+  if (confirmed)
+    return (
+      <div className="row">
+        <span>
+          {target.paired ? (
+            <>
+              Reinvite <strong>{name}</strong>? The current device stays connected until the code is
+              used.
+              {until && until > Date.now() ? " This replaces the active code." : ""}
+            </>
+          ) : (
+            <>Replace the active code for {name}?</>
+          )}
+        </span>
+        <button type="button" disabled={busy} onClick={create}>
+          {target.paired ? "Create replacement" : "Replace code"}
+        </button>
+        <button type="button" onClick={() => setConfirm(undefined)}>
+          Cancel
+        </button>
+      </div>
+    );
+  return (
+    <>
+      {targets.length > 1 && (
+        <select
+          aria-label="Invite target"
+          value={name}
+          disabled={busy || working}
+          style={{ width: "auto", marginTop: 0 }}
+          onChange={(e) => {
+            setSelected(e.currentTarget.value);
+            setFailed(false);
+          }}
+        >
+          {targets.map((t) => (
+            <option key={seat(t)}>{seat(t)}</option>
+          ))}
+        </select>
+      )}
+      <button type="button" className="primary" title={name} disabled={busy || working} onClick={create}>
+        {working ? "Creating…" : target.paired ? "Reinvite friend" : "Invite friend"}
+      </button>
+      {target.paired && targets.length === 1 && <small>{name}</small>}
+      {failed && (
+        <small className="warn" role="alert">
+          Invite unavailable. Refresh and try again.
+        </small>
+      )}
+    </>
+  );
+}
+
+export function Connection({
+  hub,
+  act,
+  busy,
+  issueInvite,
+}: Controls & { hub: Hub; issueInvite?: IssueInvite }) {
   const [confirm, setConfirm] = useState(false);
   const [url, setUrl] = useState("");
   const [invite, setInvite] = useState("");
@@ -56,7 +220,24 @@ export function Connection({ hub, act, busy }: Controls & { hub: Hub }) {
               </button>
             </div>
           ) : (
-            <div>
+            <div className="row">
+              {issueInvite &&
+                hub.inviteTargets &&
+                (hub.inviteTargets.length ? (
+                  <Invitations
+                    key={JSON.stringify([
+                      hub.url,
+                      hub.member,
+                      hub.device,
+                      hub.inviteTargets.map((t) => [seat(t), t.paired]),
+                    ])}
+                    targets={hub.inviteTargets}
+                    issue={issueInvite}
+                    busy={busy}
+                  />
+                ) : (
+                  <small>No open invite slots</small>
+                ))}
               <button type="button" disabled={busy} onClick={() => setConfirm(true)}>
                 Disconnect device
               </button>

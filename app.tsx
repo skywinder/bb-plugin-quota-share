@@ -91,6 +91,7 @@ function Panel({ subPath }: PluginNavPanelProps) {
     <DashboardView
       key={subPath}
       loadHistory={readHistory}
+      issueInvite={(target) => rpc.call("issueInvite", target)}
       preview={(subscription, windowId) => rpc.call("preview", { subscription, windowId })}
       startSettings={subPath === "settings"}
       detailId={subPath.startsWith("window/") ? subPath.slice(7) : undefined}

@@ -13,7 +13,7 @@ bb quota-share-peers status --json
 
 For an existing Git install in the 0.6.x range, run `bb plugin update quota-share-peers`. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.5/Quota-Share-0.6.5.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.6/Quota-Share-0.6.6.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Choose subscriptions
 
@@ -85,7 +85,13 @@ BB's **Send now** bypasses the queue check. In-flight work and delayed events ca
 
 ## Connect to a shared Hub
 
-The operator [starts the Hub](../hub/README.md) and issues one invitation per computer. Participants can use different networks.
+The operator [starts the Hub](../hub/README.md) and pairs the first device. Participants can use different networks.
+
+**Invite a friend.** On an authorized device, open **Quotas & Hub → Hub sync → Invite friend**. Choose a seat if several are available. Select **Copy code** and send it privately with the Hub URL. The code works once for 15 minutes. Closing the panel hides it. Replacing a pending code invalidates that code.
+
+**Already connected.** If you see **Reinvite friend**, the device is already paired. A blank usage number alone does not require pairing again. First confirm the same pool, period and reset time. To reconnect the original installation with its ledger intact, select **Reinvite friend → Create replacement**. The old device key works until redemption. For a different installation, ask the operator for a separate device ID.
+
+**Connect a device.**
 
 1. Open **Quotas & Hub → Hub sync → Connect a device**. Enter an HTTPS origin such as `https://quota.example.org` in **Hub URL**. Use no path. Paste your **One-time invite** and select **Connect Hub** within 15 minutes.
 2. Select a subscription, enable **Share** and enter the **Hub pool ID** supplied by the operator. Use a different ID for each subscription. Agree on the accounting mode, window, budget and units. If Desktop is enabled, confirm sharing the combined counters.

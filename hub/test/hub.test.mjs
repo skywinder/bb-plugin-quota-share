@@ -21,13 +21,13 @@ const other = {...week, pool:'gemini'}
 const record = (used, tokens = 100, seq = 1, key = week, model = 'm1') => ({...key, used, tokens, seq, model})
 const receipt = v => [{...week, version:v}]
 const find = (result, key = week) => result.windows.find(w => w.pool === key.pool && w.window === key.window && w.end === key.end)
-const setup = t => {
+const setup = (t, env = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'test-quota-share-'))
   let time = start
   const clock = () => time
-  const state = {dir, hub:new Hub(dir, clock), advance: ms => { time += ms }, restart: () => {
+  const state = {dir, hub:new Hub(dir, clock, env), advance: ms => { time += ms }, restart: (updated = env) => {
     state.hub.close()
-    state.hub = new Hub(dir, clock)
+    state.hub = new Hub(dir, clock, updated)
   }}
   state.hub.plan('codex', config)
   state.hub.plan('gemini', {me:{cap:100,devices:{desktop:100}}})
@@ -218,8 +218,107 @@ test('refuse accidental disclosures, over-allocated plans and token takeover', t
   assert.throws(()=>hub.rotate('me','desktop'),/revoked/)
 })
 
-test('HTTPS: join, sync, revocation, no public administration or peer identity injection', async t => {
-  const {hub, dir} = setup(t)
+const grant = {HUB_INVITE_FROM:'me/desktop', HUB_INVITE_TO:'friend/mac,guest/bb'}
+const paired = {member:'friend', device:'mac', paired:true, pendingUntil:null}
+const guest = {member:'guest', device:'bb', paired:false, pendingUntil:null}
+const guestPlan = {me:{cap:85, devices:{desktop:100}},guest:{cap:15,devices:{bb:100}}}
+const empty = {records:[]}
+
+test('only the explicitly granted device may invite eligible targets', t => {
+  const state = setup(t)
+  const {desktop, laptop, mac} = state
+  for (const env of [{}, {HUB_INVITE_FROM:'me/desktop'}, {...grant,HUB_INVITE_TO:'friend/mac,invalid'}, {...grant,HUB_INVITE_TO:'me/laptop'}]) {
+    state.restart(env)
+    assert.equal('inviteTargets' in state.hub.sync(desktop,empty),false)
+    assert.throws(()=>state.hub.issueInvite(desktop,paired), /forbidden/)
+  }
+  state.restart(grant)
+  const {hub} = state
+  for (const other of [laptop, mac]) {
+    assert.equal('inviteTargets' in hub.sync(other,empty),false)
+    assert.throws(()=>hub.issueInvite(other,paired), /forbidden/)
+  }
+  assert.deepEqual(hub.sync(desktop,empty).inviteTargets,[paired])
+  assert.throws(()=>hub.issueInvite(desktop,guest), /invite_changed/)
+  assert.throws(()=>hub.issueInvite(desktop,{...guest, member:'me'}), /forbidden/)
+  hub.plan('guest',{...guestPlan,me:{cap:85,devices:{laptop:100}}})
+  assert.throws(()=>hub.issueInvite(desktop,guest), /invite_changed/)
+  hub.plan('guest',guestPlan)
+  assert.deepEqual(hub.sync(desktop,empty).inviteTargets,[paired,guest])
+  const initial = hub.issueInvite(desktop,guest)
+  assert.equal(initial.expiresAt,start+15*60_000)
+  assert.deepEqual(Object.keys(initial).sort(),['code','expiresAt'])
+  assert.throws(()=>hub.issueInvite(desktop,guest), /invite_changed/)
+  const latest = hub.sync(desktop,empty)
+  assert.equal(JSON.stringify(latest).includes(initial.code),false)
+  assert.equal(JSON.stringify(hub.status()).includes(initial.code),false)
+  const pending = {...guest,pendingUntil:initial.expiresAt}
+  assert.deepEqual(latest.inviteTargets,[paired,pending])
+  const replacement = hub.issueInvite(desktop,pending)
+  assert.throws(()=>hub.issueInvite(desktop,pending), /invite_changed/)
+  assert.throws(()=>hub.join(initial.code), /invalid_invite/)
+  assert.equal(hub.join(replacement.code).device,'bb')
+  assert.throws(()=>hub.join(replacement.code), /invalid_invite/)
+  assert.throws(()=>hub.issueInvite(desktop,guest), /invite_changed/)
+  hub.revoke('guest','bb')
+  assert.deepEqual(hub.sync(desktop,empty).inviteTargets,[paired])
+  assert.throws(()=>hub.issueInvite(desktop,{...guest,paired:true}), /invite_changed/)
+})
+
+test('re-invitation swaps keys once, only at redemption, preserving active counters', t => {
+  const state = setup(t,grant)
+  const {desktop,mac} = state
+  const counters = state.hub.sync(mac,{records:[record(30,300)]})
+  assert.throws(()=>state.hub.issueInvite(desktop,{...paired,paired:false}), /invite_changed/)
+  const first = state.hub.issueInvite(desktop,paired)
+  assert.deepEqual(state.hub.sync(mac,empty),counters)
+  state.advance(15*60_000)
+  assert.throws(()=>state.hub.join(first.code), /invalid_invite/)
+  assert.deepEqual(state.hub.sync(mac,empty),counters)
+  const replacement = state.hub.issueInvite(desktop,paired)
+  state.restart()
+  const {hub} = state
+  assert.deepEqual(hub.sync(mac,empty),counters)
+  const joined = hub.join(replacement.code)
+  assert.equal(joined.member,'friend')
+  assert.throws(()=>hub.sync(mac,empty), /unauthorized/)
+  assert.throws(()=>hub.join(replacement.code), /invalid_invite/)
+  assert.deepEqual(hub.sync(joined.token,empty),counters)
+  assert.deepEqual(hub.sync(desktop,empty).inviteTargets,[paired])
+})
+
+test('rotation, revocation, and changes in operator policy block pending re-invites', t => {
+  const state = setup(t,grant)
+  const {desktop,mac} = state
+  const {code} = state.hub.issueInvite(desktop,paired)
+  state.restart({})
+  assert.throws(()=>state.hub.join(code), /invalid_invite/)
+  state.restart({...grant, HUB_INVITE_TO:'guest/bb'})
+  assert.throws(()=>state.hub.join(code), /invalid_invite/)
+  state.restart()
+  const {hub} = state
+  hub.plan('codex',guestPlan)
+  assert.throws(()=>hub.join(code), /invalid_invite/)
+  assert.equal(hub.sync(mac,empty).member,'friend')
+  hub.plan('codex',config)
+  const rekey = hub.rotate('me','desktop')
+  const owner = hub.join(rekey).token
+  assert.throws(()=>hub.join(code), /invalid_invite/)
+  assert.throws(()=>hub.issueInvite(desktop,paired), /unauthorized/)
+  const delayed = hub.issueInvite(owner,hub.sync(owner,empty).inviteTargets[0])
+  const cli = hub.rotate('friend','mac')
+  assert.throws(()=>hub.join(delayed.code), /invalid_invite/)
+  assert.deepEqual(hub.sync(owner,empty).inviteTargets,[])
+  assert.throws(()=>hub.issueInvite(owner,{...paired,paired:false}), /invite_changed/)
+  assert.equal(hub.join(cli).device,'mac')
+  const cancelled = hub.issueInvite(owner,paired)
+  hub.revoke('friend','mac')
+  assert.throws(()=>hub.join(cancelled.code), /invalid_invite/)
+  assert.deepEqual(hub.sync(owner,empty).inviteTargets,[])
+})
+
+test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
+  const {hub, dir, desktop, laptop} = setup(t,grant)
   const cert = join(dir,'test.crt')
   const key = join(dir,'test.key')
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
@@ -242,6 +341,20 @@ test('HTTPS: join, sync, revocation, no public administration or peer identity i
       req.end(JSON.stringify(body))
     })
   }
+  assert.equal((await post('/v1/invite',paired))[0],401)
+  assert.equal((await post('/v1/invite',paired,'0'.repeat(43)))[0],401)
+  assert.equal((await post('/v1/invite',paired,laptop))[0],403)
+  assert.equal((await post('/v1/invite',{...paired,member:'me'},desktop))[0],403)
+  for (const invalid of [null,{}, {...paired,from:'me'}, {...paired,paired:1}, {...paired,pendingUntil:'1'}]) {
+    assert.equal((await post('/v1/invite',invalid,desktop))[0],400)
+  }
+  const [ok,issued] = await post('/v1/invite',paired,desktop)
+  assert.equal(ok,200)
+  assert.deepEqual(Object.keys(issued).sort(),['code','expiresAt'])
+  assert.equal(issued.code.length,43)
+  assert.deepEqual(await post('/v1/invite',paired,desktop),[409,{error:'invite_changed'}])
+  assert.equal((await post('/v1/join',{invite:issued.code}))[0],200)
+  assert.equal((await post('/v1/join',{invite:issued.code}))[0],401)
   const invite = hub.invite('test','new')
   const [status, joined] = await post('/v1/join',{invite})
   assert.equal(status,200)

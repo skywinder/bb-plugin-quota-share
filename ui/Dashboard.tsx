@@ -5,7 +5,7 @@ import { filterHistory, HistoryPanel } from "./History.js";
 import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
-import type { Dashboard, QuotaWindow, EarlierUsage } from "../types.js";
+import type { Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
 import { count, dateTime, percent, ratio } from "./format.js";
 import {
   QuotaTrack,
@@ -23,6 +23,7 @@ import { Calibration, Connection, PolicyForm } from "./Settings.js";
 import { Breakdown, Meter, PauseCard, personalUsage, type Act } from "./Usage.js";
 
 type Props = {
+  issueInvite?: (target: InviteTarget) => Promise<IssuedInvite>;
   loadHistory?: ReadHistory;
   preview?: (subscription: string, windowId: string) => Promise<EarlierUsage>;
   startSettings?: boolean;
@@ -848,6 +849,7 @@ export function DashboardView({
   act,
   openThread,
   loadHistory,
+  issueInvite,
   preview,
   startSettings = false,
   detailId,
@@ -1119,7 +1121,7 @@ export function DashboardView({
             </small>
           </div>
         )}
-        {settings && <Connection hub={hub} busy={busy} act={execute} />}
+        {settings && <Connection hub={hub} busy={busy} act={execute} issueInvite={issueInvite} />}
       </div>
     </div>
   );

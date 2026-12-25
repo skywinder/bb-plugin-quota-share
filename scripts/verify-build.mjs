@@ -22,7 +22,10 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   const cert = join(dir, "cert.pem"),
     key = join(dir, "key.pem");
   const previous = getCACertificates();
-  const hub = new Hub(join(dir, "hub"));
+  const hub = new Hub(join(dir, "hub"), Date.now, {
+    HUB_INVITE_FROM: "alex/desktop",
+    HUB_INVITE_TO: "max/work",
+  });
   const harnesses = [];
   let server;
   t.after(async () => {
@@ -73,7 +76,7 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
     max: { cap: 50, devices: { work: 100 } },
   };
   for (const p of providers) hub.plan(p, plan);
-  async function client(member, device, amounts) {
+  async function client(member, device, amounts, invite = hub.invite(member, device)) {
     const usageLimits = Object.fromEntries(
       providers.map((p) => [
         p,
@@ -137,7 +140,6 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
     const local = await action("refresh");
     assert.equal(local.hub, null);
     assert.equal(local.windows.length, 2);
-    const invite = hub.invite(member, device);
     const joined = await action("join", { url, invite });
     assert.equal(joined.hub.error, null);
     assert.equal(joined.hub.device, device);
@@ -165,11 +167,26 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
           initiator: "user",
         }),
       );
-    return { action, dispatch };
+    return { action, dispatch, harness, database: bb.storage.database() };
   }
   const a = await client("alex", "desktop", [400, 80]);
   const b = await client("alex", "laptop", [50, 30]);
-  const friend = await client("max", "work", [100, 140]);
+  const target = { member: "max", device: "work", paired: false, pendingUntil: null };
+  const dashboard = () => a.harness.callRpc("dashboard");
+  assert.deepEqual((await dashboard()).hub.inviteTargets, [target]);
+  assert.equal((await b.harness.callRpc("dashboard")).hub.inviteTargets, undefined);
+  const otherPlugin = { experimental_caller: { kind: "plugin", pluginId: "other" } };
+  await assert.rejects(a.harness.callRpc("issueInvite", target, otherPlugin), /another plugin/);
+  await assert.rejects(b.harness.callRpc("issueInvite", target));
+  await assert.rejects(a.harness.callRpc("issueInvite", { ...target, device: "elsewhere" }));
+  const first = await a.harness.callRpc("issueInvite", target);
+  assert.equal(first.code.length, 43);
+  assert.equal((await dashboard()).hub.inviteTargets[0].pendingUntil, first.expiresAt);
+  await assert.rejects(a.harness.callRpc("issueInvite", target));
+  assert(!JSON.stringify(await dashboard()).includes(first.code));
+  assert(!a.database.serialize().includes(first.code));
+  const friend = await client("max", "work", [100, 140], first.code);
+  await assert.rejects(friend.harness.callRpc("issueInvite", target));
   for (const client of [a, b, friend]) {
     const dashboard = await client.action("refresh");
     assert.equal(dashboard.hub.error, null);
@@ -187,6 +204,24 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   assert.equal((await a.dispatch("claude-code")).action, "proceed");
   assert.equal((await b.dispatch("codex")).action, "proceed");
   assert.equal((await friend.dispatch("codex")).action, "proceed");
+  const paired = { ...target, paired: true };
+  assert.deepEqual((await dashboard()).hub.inviteTargets, [paired]);
+  await assert.rejects(a.harness.callRpc("issueInvite", target));
+  const replacement = await a.harness.callRpc("issueInvite", paired);
+  // Generating a code alone never kicks the current user off the Hub.
+  assert.equal((await friend.action("refresh")).hub.error, null);
+  assert(!a.database.serialize().includes(replacement.code));
+  assert(!JSON.stringify(await a.harness.callRpc("compact")).includes(replacement.code));
+  const replacementDevice = hub.join(replacement.code);
+  assert.equal(replacementDevice.member, "max");
+  assert.throws(() => hub.join(replacement.code), /invalid_invite/);
+  assert.match((await friend.action("refresh")).hub.error, /rejected/);
+  const refreshed = await a.action("refresh");
+  assert.deepEqual(refreshed.hub.inviteTargets, [paired]);
+  assert.equal(
+    refreshed.windows.find((w) => w.provider === "codex").members.find((m) => m.member === "max").tokens,
+    100,
+  );
   hub.revoke("alex", "desktop");
   const offline = await a.action("refresh");
   assert.match(offline.hub.error, /rejected/);

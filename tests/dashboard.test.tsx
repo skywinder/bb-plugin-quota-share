@@ -57,6 +57,9 @@ function render(overrides: Partial<Dashboard> = {}, startSettings = false) {
   return renderToStaticMarkup(
     <DashboardView
       detailId="a"
+      issueInvite={async () => {
+        throw new Error("No invites during render");
+      }}
       data={data}
       startSettings={startSettings}
       act={async () => {}}
@@ -210,6 +213,35 @@ describe("Quota Share dashboard", () => {
     for (const state of ["stopping", "pending", "unconfirmed"] as const)
       expect(pause(state)).not.toContain("Continue once");
   });
+  it("offers invites only for Hub-authorized seats in settings", () => {
+    const hub = {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync: now,
+      error: null,
+    };
+    const seat = { member: "friend", device: "bb", pendingUntil: null, paired: false };
+    const owner = { ...hub, inviteTargets: [seat] };
+    expect(render({ hub }, true)).not.toMatch(/Invite friend|No open invite slots/);
+    expect(render({ hub: owner })).not.toContain("Invite friend");
+    expect(render({ hub: { ...hub, inviteTargets: [] } }, true)).toContain("No open invite slots");
+    const active = render({ hub: owner }, true);
+    expect(active).toContain("Invite friend");
+    expect(active).toContain('title="friend · bb"');
+    expect(active).not.toMatch(/Invite code|Copy code|Invite target/);
+    const multiple = render(
+      { hub: { ...hub, inviteTargets: [seat, { ...seat, device: "other" }] } },
+      true,
+    );
+    expect(multiple).toContain('aria-label="Invite target"');
+    expect(multiple).toContain("friend · other");
+    const paired = render({ hub: { ...hub, inviteTargets: [{ ...seat, paired: true }] } }, true);
+    expect(paired).toContain("Reinvite friend");
+    expect(paired).toContain(">friend · bb</small>");
+    expect(paired).not.toMatch(/Invite code|Copy code|Create replacement|>Invite friend</);
+  });
+
   it("keeps a usable local dashboard and opt-in, masked Hub pairing", () => {
     const html = render({}, true);
     expect(html).toContain("One-time invite");

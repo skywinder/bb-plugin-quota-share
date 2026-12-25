@@ -6,17 +6,28 @@ import { withInsights } from "./insights.js";
 import { weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, windowKey, type LocalWindow } from "./ledger.js";
-import type { Dashboard, SharedRecord, SharedWindow } from "./types.js";
+import type { Dashboard, InviteTarget, IssuedInvite, SharedRecord, SharedWindow } from "./types.js";
 import { createHash } from "node:crypto";
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
 const pct = z.number().min(0).max(100);
 const counter = z.number().int().nonnegative();
 const identity = z.object({ member: id, device: id });
+export const inviteTarget = z.strictObject({
+  member: id,
+  device: id,
+  paired: z.boolean(),
+  pendingUntil: counter.nullable(),
+});
+export const issuedInvite = z.strictObject({
+  code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  expiresAt: counter,
+});
 const joinResponse = identity.extend({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 const response = identity.extend({
+  inviteTargets: z.array(inviteTarget).optional(),
   windows: z.array(
     z.object({
       pool: id,
@@ -82,7 +93,9 @@ async function send(url: URL, headers: Record<string, string>, body: string, sig
     return await fetch(url.href, { method: "POST", headers, body, redirect: "error", signal });
   } catch (error) {
     const cause =
-      error instanceof Error ? (error.cause as NodeJS.ErrnoException & { hostname?: string }) : undefined;
+      error instanceof Error
+        ? (error.cause as NodeJS.ErrnoException & { hostname?: string })
+        : undefined;
     if (
       cause?.code !== "ENOTFOUND" ||
       cause.hostname !== url.hostname ||
@@ -185,6 +198,38 @@ export class Peer {
       lastSync: null,
       error: null,
     });
+  }
+  async issueInvite(target: InviteTarget): Promise<IssuedInvite> {
+    // The RPC serializes changes to the connection. Drain any earlier heartbeat
+    // before checking the seat, so it can't overwrite the new expiry.
+    const epoch = this.epoch;
+    if (this.pending) await this.pending;
+    const c = this.connection();
+    const seat = c?.inviteTargets?.find((t) => t.member === target.member && t.device === target.device);
+    if (
+      !c ||
+      !seat ||
+      epoch !== this.epoch ||
+      seat.paired !== target.paired ||
+      ((seat.pendingUntil ?? 0) > Date.now() ? seat.pendingUntil : null) !== target.pendingUntil
+    )
+      throw Error("Refresh the Hub connection and check the invite target.");
+    try {
+      const token = await this.secrets.read();
+      if (!token || epoch !== this.epoch) throw Error();
+      const reply = await this.request(c.url, "/v1/invite", inviteTarget.parse(target), token);
+      const result = issuedInvite.parse(reply);
+      const remaining = result.expiresAt - Date.now();
+      if (epoch !== this.epoch || remaining <= 0 || remaining > 16 * 60_000 || result.code === token)
+        throw Error();
+      // Store only the generation marker, so concurrent panels must confirm
+      // the same pending invitation before it can be replaced.
+      seat.pendingUntil = result.expiresAt;
+      this.ledger.set("connection", c);
+      return result;
+    } catch {
+      throw Error("Invite unavailable. Refresh and try again.");
+    }
   }
   async disconnect() {
     this.epoch++;
@@ -294,7 +339,9 @@ export class Peer {
         const label = wireLabel(w);
         const key = windowKey(w.policy.pool, label, w.end!);
         local.set(key, w);
-        const prev = this.ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end!));
+        const prev = this.ledger.get<SharedWindow>(
+          "hubwin:" + windowKey(w.policy.pool, w.label, w.end!),
+        );
         if (prev && ids.has(key))
           packet.ack.push({
             pool: prev.pool,
@@ -320,7 +367,8 @@ export class Peer {
                 (x) =>
                   x.policy.pool === sw.pool &&
                   x.end === sw.end &&
-                  publicLabel(x.label, 100) === sw.window.replace(/ · (?:T[0-9]+|W[0-9]+-[0-9a-f]{16})$/, ""),
+                  publicLabel(x.label, 100) ===
+                    sw.window.replace(/ · (?:T[0-9]+|W[0-9]+-[0-9a-f]{16})$/, ""),
               )
             )
               conflict = true;
@@ -336,6 +384,7 @@ export class Peer {
         this.ledger.set("connection", {
           ...c,
           lastSync: Date.now(),
+          inviteTargets: result.inviteTargets,
           error: conflict
             ? "Pool budgets or units differ."
             : count < windows.length

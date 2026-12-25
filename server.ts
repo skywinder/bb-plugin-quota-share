@@ -4,7 +4,7 @@ import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } fro
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
-import { Peer } from "./sync.js";
+import { Peer, inviteTarget, issuedInvite } from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
 import { history } from "./history.js";
@@ -229,12 +229,14 @@ const dashboard = z.object({
       member: z.string(),
       device: z.string(),
       lastSync: nullable,
+      inviteTargets: z.array(inviteTarget).optional(),
       error: z.string().nullable(),
     })
     .nullable(),
 });
 export const rpcContract = defineRpcContract({
   dashboard: { input: z.null(), output: dashboard },
+  issueInvite: { input: inviteTarget, output: issuedInvite },
   compact: { input: z.null(), output: compact },
   preview: {
     input: z.strictObject({
@@ -461,6 +463,19 @@ export default async function plugin(bb: BbPluginApi) {
       compact: (_, ctx) => {
         clientOnly(ctx);
         return compactSnapshot();
+      },
+      // Never place the one-time code in a dashboard, published event or CLI result.
+      issueInvite: async (target, ctx) => {
+        clientOnly(ctx);
+        if (disposed || busy) throw Error("Operation in progress.");
+        busy = true;
+        try {
+          const invite = await peer.issueInvite(target);
+          notify();
+          return invite;
+        } finally {
+          busy = false;
+        }
       },
       dashboard: (_, ctx) => {
         clientOnly(ctx);

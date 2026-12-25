@@ -12,7 +12,7 @@ bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
 
 Confirm the repository in BB. Check the result with `bb quota-share-peers status --json`. To update an existing 0.6.x Git install, run `bb plugin update quota-share-peers`. Uninstalling deletes the local ledger and settings.
 
-Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.5/Quota-Share-0.6.5.zip) and extract it to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`.
+Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.6/Quota-Share-0.6.6.zip) and extract it to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`.
 
 ## First check
 
@@ -25,7 +25,7 @@ In **Quotas & Hub**, **Show** controls visibility independently of **Share**. **
 
 ## Compare usage
 
-Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.5/hub/README.md). On each computer, open **Hub sync → Connect a device** and enter the Hub URL and its own single-use invitation. Select **Connect Hub**. Turn on **Share** and enter the same **Hub pool ID** for the same subscription, agree on the window and budget, then save. Use a different pool for each subscription.
+Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.6/hub/README.md). Authorized devices can issue a single-use code under **Hub sync → Invite friend**. On the receiving computer, open **Hub sync → Connect a device** and enter the Hub URL and its own single-use invitation. Select **Connect Hub**. Turn on **Share** and enter the same **Hub pool ID** for the same subscription, agree on the window and budget, then save. Use a different pool for each subscription.
 
 Check **Usage → Details → Advanced · Charts & devices → Members** after the next sync, usually within 30 seconds. A reserved **Friend** shows a dash until the first sync in that window. **Others** is the estimated remainder, which can include your own untracked usage. Estimates work in a pool when one device gets the member's full share. Use a common budget for multiple devices.
 
@@ -33,4 +33,4 @@ On a Mac, enable **Include Codex Desktop on this Mac** before joining a pool. Qu
 
 Hub receives aliases, window labels, model names, cumulative tokens and available percentages for the selected pools, including usage already recorded this period. Thread names, messages and provider credentials stay local. Hub does not grant access to a subscription.
 
-[User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.5/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.5/docs/MEASUREMENT.md)
+[User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.6/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.6.6/docs/MEASUREMENT.md)

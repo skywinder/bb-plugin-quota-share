@@ -3,6 +3,9 @@ services:
     build: .
     restart: unless-stopped
     read_only: true
+    environment:
+      HUB_INVITE_FROM: "${HUB_INVITE_FROM:-}"
+      HUB_INVITE_TO: "${HUB_INVITE_TO:-}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:

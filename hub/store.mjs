@@ -2,16 +2,41 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
+import { fields, identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
 
 const digest = secret => createHash('sha256').update(secret).digest('hex')
 const secret = () => randomBytes(32).toString('base64url')
+// An in-app invitation is valid only while its issuer's credential is current.
+// CLI invitations retain their original format and can only pair an empty slot.
+const issuedDigest = (issuer, code) => digest(issuer + ':' + code)
 const FRESH = 120_000
 const RESET_JITTER = 5_000
 
+// No alias carries authority on its own. The operator grants one exact device
+// access to a finite set of member/device pairs. Invalid settings fail closed.
+function invitationGrant({HUB_INVITE_FROM: from, HUB_INVITE_TO: to}) {
+  if (!from || !to) return null
+  const parse = value => {
+    const parts = value.trim().split('/')
+    requireThat(parts.length === 2)
+    return {member: identifier(parts[0]), device: identifier(parts[1])}
+  }
+  try {
+    const owner = parse(from)
+    const targets = [...new Set(to.split(',').map(s => s.trim()))].map(parse)
+    if (targets.length > 64 || targets.some(t => t.member === owner.member)) return null
+    return {owner, targets}
+  } catch { return null }
+}
+
+const sameDevice = (a, b) => a.member === b.member && a.device === b.device
+const inPlan = (plan, {member, device}) =>
+  Object.hasOwn(plan, member) && Object.hasOwn(plan[member].devices, device)
+
 export class Hub {
-  constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now) {
+  constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now, env = process.env) {
     this.now = clock
+    this.grant = invitationGrant(env)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(dir, 'quota.sqlite'))
     this.db.exec(`
@@ -68,25 +93,74 @@ export class Hub {
     this.db.prepare('INSERT OR REPLACE INTO plans VALUES (?,?)').run(pool, JSON.stringify(config))
   }
 
+  authenticate(token) {
+    requireThat(typeof token === 'string' && token.length === 43, 'unauthorized', 401)
+    const caller = this.db.prepare('SELECT member,device FROM devices WHERE token=? AND revoked=0').get(digest(token))
+    requireThat(caller, 'unauthorized', 401)
+    return caller
+  }
+
+  inviteTargets(caller, now) {
+    if (!this.grant || !sameDevice(caller, this.grant.owner)) return undefined
+    const plans = this.db.prepare('SELECT config FROM plans').all()
+      .map(row => JSON.parse(row.config)).filter(plan => inPlan(plan, caller))
+    const lookup = this.db.prepare(`
+      SELECT token IS NOT NULL AS paired, revoked OR (token IS NULL AND lastSeen IS NOT NULL) AS unavailable,
+        CASE WHEN invite IS NOT NULL AND expires>? THEN expires END AS pendingUntil
+      FROM devices d WHERE member=? AND device=?
+    `)
+    const targets = []
+    for (const target of this.grant.targets) {
+      if (!plans.some(plan => inPlan(plan, target))) continue
+      const row = lookup.get(now, target.member, target.device)
+      if (!row?.unavailable) targets.push({...target, paired: !!row?.paired, pendingUntil: row?.pendingUntil ?? null})
+    }
+    return targets
+  }
+
+  issueInvite(token, payload) {
+    return this.atomic(() => {
+      const caller = this.authenticate(token)
+      const targets = this.inviteTargets(caller, this.now())
+      requireThat(targets, 'forbidden', 403)
+      fields(payload, ['member', 'device', 'paired', 'pendingUntil'])
+      const {member, device, paired, pendingUntil} = payload
+      identifier(member)
+      identifier(device)
+      requireThat(typeof paired === 'boolean')
+      requireThat(pendingUntil === null || (Number.isSafeInteger(pendingUntil) && pendingUntil > 0))
+      requireThat(this.grant.targets.some(t => sameDevice(t, payload)), 'forbidden', 403)
+      const current = targets.find(t => sameDevice(t, payload))
+      requireThat(current && current.paired === paired && current.pendingUntil === pendingUntil, 'invite_changed', 409)
+      return this.createInvite(member, device, digest(token))
+    })
+  }
+
   invite(member, device) {
+    return this.createInvite(member, device).code
+  }
+
+  createInvite(member, device, issuer = null) {
     identifier(member)
     identifier(device)
     const code = secret()
     const result = this.db.prepare(`
       INSERT INTO devices(member,device,invite,expires) VALUES (?,?,?,?)
-      ON CONFLICT(member,device) DO UPDATE SET invite=excluded.invite, expires=excluded.expires
-      WHERE devices.revoked=0 AND devices.token IS NULL
-    `).run(member, device, digest(code), this.now() + 15 * 60_000)
-    requireThat(result.changes === 1, 'already_paired_or_revoked')
-    return code
+      ON CONFLICT(member,device) DO UPDATE SET invite=excluded.invite,
+        expires=MAX(excluded.expires, COALESCE(devices.expires,0)+1)
+      WHERE devices.revoked=0 AND (devices.token IS NULL OR ?)
+      RETURNING expires
+    `).get(member, device, issuer ? issuedDigest(issuer, code) : digest(code), this.now() + 15 * 60_000, issuer ? 1 : 0)
+    requireThat(result, 'already_paired_or_revoked')
+    return {code, expiresAt:result.expires}
   }
 
   rotate(member, device) {
     const code = secret()
     const result = this.db.prepare(`
-      UPDATE devices SET token=NULL, invite=?, expires=?
+      UPDATE devices SET token=NULL, invite=?, expires=?, lastSeen=COALESCE(lastSeen,?)
       WHERE member=? AND device=? AND revoked=0 AND token IS NOT NULL
-    `).run(digest(code), this.now() + 15 * 60_000, identifier(member), identifier(device))
+    `).run(digest(code), this.now() + 15 * 60_000, this.now(), identifier(member), identifier(device))
     requireThat(result.changes === 1, 'not_paired_or_revoked')
     return code
   }
@@ -99,13 +173,24 @@ export class Hub {
 
   join(invite) {
     requireThat(typeof invite === 'string' && invite.length === 43, 'invalid_invite', 401)
-    const token = secret()
-    const owner = this.db.prepare(`
-      UPDATE devices SET token=?, invite=NULL, expires=NULL
-      WHERE invite=? AND expires>? AND revoked=0 AND token IS NULL RETURNING member,device
-    `).get(digest(token), digest(invite), this.now())
-    requireThat(owner, 'invalid_invite', 401)
-    return { token, ...owner }
+    return this.atomic(() => {
+      const token = secret()
+      const now = this.now()
+      const redeem = this.db.prepare(`
+        UPDATE devices SET token=?, invite=NULL, expires=NULL, lastSeen=?
+        WHERE invite=? AND expires>? AND revoked=0 AND (token IS NULL OR ?) RETURNING member,device
+      `)
+      const cli = redeem.get(digest(token), now, digest(invite), now, 0)
+      if (cli) return {token, ...cli}
+      const owner = this.grant?.owner
+      const issuer = owner && this.db.prepare('SELECT token FROM devices WHERE member=? AND device=? AND revoked=0')
+        .get(owner.member, owner.device)?.token
+      requireThat(issuer, 'invalid_invite', 401)
+      const seat = redeem.get(digest(token), now, issuedDigest(issuer, invite), now, 1)
+      // Roll back the entire exchange if the operator withdrew the grant or plan.
+      requireThat(seat && this.inviteTargets(owner, now).some(t => sameDevice(t, seat)), 'invalid_invite', 401)
+      return {token, ...seat}
+    })
   }
 
   // Freeze the complete member roster and plan on first use of this quota window.
@@ -234,10 +319,8 @@ export class Hub {
   }
 
   sync(token, payload) {
-    requireThat(typeof token === 'string' && token.length === 43, 'unauthorized', 401)
     return this.atomic(() => {
-      const owner = this.db.prepare('SELECT member,device FROM devices WHERE token=? AND revoked=0').get(digest(token))
-      requireThat(owner, 'unauthorized', 401)
+      const owner = this.authenticate(token)
       const {member, device} = owner
       validateSync(payload)
       const now = this.now()
@@ -276,7 +359,10 @@ export class Hub {
         if (accepted.has(JSON.stringify(key))) this.acknowledge(key, member, device, ack.version)
       }
       this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
-      return this.snapshot(member, device, now, requested)
+      const result = this.snapshot(member, device, now, requested)
+      const targets = this.inviteTargets(owner, now)
+      if (targets) result.inviteTargets = targets
+      return result
     })
   }
 

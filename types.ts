@@ -190,6 +190,13 @@ export type EarlierUsage = {
   truncated: boolean;
   models: Stat[];
 };
+export type InviteTarget = {
+  member: string;
+  device: string;
+  paired: boolean;
+  pendingUntil: number | null;
+};
+export type IssuedInvite = { code: string; expiresAt: number };
 export type Dashboard = {
   display?: { sharedOnly: boolean; hidden: string[] };
   since?: number;
@@ -201,6 +208,7 @@ export type Dashboard = {
     member: string;
     device: string;
     lastSync: number | null;
+    inviteTargets?: InviteTarget[];
     error: string | null;
   };
   now: number;

@@ -6,7 +6,7 @@ Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts a
 
 ## Run the service
 
-Run the commands below on the server from the same `hub/` directory each time. Compose uses the project name to select its data volume. The admin CLI works directly with the server's SQLite database. There is no remote admin endpoint.
+Run the commands below on the server from the same `hub/` directory each time. Compose uses the project name to select its data volume. The admin CLI works directly with the server's SQLite database. Plan changes, revocation and key rotation require the server CLI. In-app invitations are disabled by default.
 
 ### Existing HTTPS reverse proxy
 
@@ -54,6 +54,25 @@ Each `invite` command prints a **single-use secret valid for 15 minutes**. Send 
 For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable Desktop on the Mac before saving the pool ID. Confirm sharing the combined counters for that subscription. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
 
 Automatic estimates are available in a pool when one device has 100% of its member's share. The plugin does not learn from changes to the shared meter. For multiple devices per member, agree on a budget instead.
+
+## Optional invitations from BB
+
+The operator can let one paired device issue codes for specific seats. Pair the issuing device with the CLI first. For the example above, add these lines to the Compose project's `.env` file on the server.
+
+```env
+HUB_INVITE_FROM=me/mac
+HUB_INVITE_TO=friend/pc
+```
+
+Run `docker compose up -d --build hub` with the same project and volume. If your reverse proxy filters paths, allow HTTPS `POST /v1/invite` with the authorization header. The endpoint accepts the issuing device's existing credential.
+
+1. In **Quotas & Hub → Hub sync** on the issuing device, wait for sync or refresh. Select **Invite friend** and **Copy code**. Send the code privately. It expires in 15 minutes and works once. Replacing a pending code invalidates it.
+2. On the receiving device, use **Connect a device** with the same HTTPS origin and the code. Enable **Share** for the intended subscriptions.
+3. For an already paired seat, use **Reinvite friend** only to reconnect the original installation with its ledger intact. Its existing key keeps working until the new code is redeemed. Redemption replaces the key without clearing counters. Use a separate device ID for a fresh installation.
+
+`HUB_INVITE_TO` accepts up to 64 comma-separated `member/device` pairs belonging to other members. Both devices must appear together in a configured plan. A code grants the recipient that device's access across all pools, so list only seats the issuer is trusted to recover. Revoked seats and devices awaiting CLI rotation are unavailable. A member named `owner` gets no automatic permission.
+
+To disable in-app invitations, remove both entries and recreate the service with the same Compose command. Pending in-app codes require an active grant and the original issuer credential at redemption. Previously paired devices keep their keys. Never log codes or response bodies.
 
 ## Add subscriptions or computers
 
