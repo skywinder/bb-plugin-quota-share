@@ -19,11 +19,14 @@ type Controls = { act: Act; busy: boolean };
 type Hub = NonNullable<Dashboard["hub"]>;
 type IssueInvite = (target: InviteTarget) => Promise<IssuedInvite>;
 const seat = (target: InviteTarget) => target.member + " · " + target.device;
-const disclosure = (desktop: boolean) =>
+const disclosure = (desktop: boolean, extended = true) =>
   "Others will see " +
   (desktop ? "combined BB and other Codex" : "BB") +
   " tokens by model, your share of the plan and reset times, including this period. " +
-  "This Hub receives the weighted estimate, compatibility ID, meter and reading time. Members can see why an upload is empty. Messages and thread titles stay here.";
+  (extended
+    ? "This Hub receives the weighted estimate, compatibility ID, meter and reading time. Members can see why an upload is empty. "
+    : "Enable weighted estimates separately for shared percentages. ") +
+  "Messages and thread titles stay here.";
 
 // The simple editor has no fields for these saved rules. They still apply, so
 // name them and offer one explicit way back instead of changing them silently.
@@ -79,7 +82,11 @@ function SubscriptionForm({
   const wasShared = !!policy.pool && (!policy.includeDesktop || !!policy.shareDesktop);
   const savedPool = policy.pool || defaultPool(w.provider, hub?.pools, w.subscription);
   const [sharing, setSharing] = useState(wasShared);
-  const [pool, setPool] = useState(savedPool);
+  const [selected, setPool] = useState<string>();
+  const choices = hub?.roster?.map((r) => r.pool).filter((p) => p === policy.pool || !taken.has(p));
+  const ambiguous =
+    !policy.pool && (choices?.length ?? 0) > 1 && !hub?.pools?.[w.provider] && !hub?.pools?.[w.subscription];
+  const pool = selected ?? (ambiguous ? "" : savedPool);
   const [mine, setMine] = useState(String(policy.personal));
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [paused, setPaused] = useState(pausing(policy));
@@ -103,11 +110,11 @@ function SubscriptionForm({
   const idle = wasShared && !windows.some((x) => x.end !== null && !waitingForUsage(x));
   const clash = sharing && pool !== policy.pool && taken.has(pool);
   // Pool names stay out of the way until the Hub can’t match one on its own.
-  const choices = hub?.roster?.map((r) => r.pool).filter((p) => p === policy.pool || !taken.has(p));
-  const unmatched = !!choices?.length && !choices.includes(pool);
+  const unmatched = !!choices && !choices.includes(pool);
   const askPool =
     sharing &&
-    (unmatched ||
+    (ambiguous ||
+      unmatched ||
       (!!choices && !choices.includes(savedPool)) ||
       clash ||
       pool !== savedPool ||
@@ -148,7 +155,7 @@ function SubscriptionForm({
 
   function reset() {
     setSharing(wasShared);
-    setPool(savedPool);
+    setPool(undefined);
     setMine(String(policy.personal));
     setEdits({});
     setPaused(pausing(policy));
@@ -394,7 +401,7 @@ function SubscriptionForm({
           </span>
         )}
         {members.length > 1 && sum > 100 && <small className="warn">Quotas add up to {percent(sum)}</small>}
-        {sharing && !wasShared && <small>{disclosure(desktop)}</small>}
+        {sharing && !wasShared && <small>{disclosure(desktop, !!hub?.reportsEnabled)}</small>}
         {!sharing && !!policy.pool && <small>Sync stops. Totals already sent stay on the Hub.</small>}
         {changed && (
           <div className="row">
@@ -1204,8 +1211,10 @@ export function HubStatus({
       ? shareable(data, {
           ...Object.fromEntries((hub.roster ?? []).map((r) => [r.pool, r.pool])),
           ...hub.pools,
-        }).filter((w) =>
-          hub.roster?.some((r) => r.pool === defaultPool(w.provider, hub.pools, w.subscription)),
+        }).filter(
+          (w) =>
+            (hub.roster?.length === 1 || !!hub.pools?.[w.provider] || !!hub.pools?.[w.subscription]) &&
+            hub.roster?.some((r) => r.pool === defaultPool(w.provider, hub.pools, w.subscription)),
         )
       : [];
   const key =
@@ -1266,8 +1275,8 @@ export function HubStatus({
           </label>
           {!hub.reportsEnabled && (
             <small>
-              For shared percentages, send weighted usage, the plan meter, reading time and upload status to
-              this Hub. Members can see why an upload is empty.
+              Applies to all shared subscriptions on this Hub. Sends weighted usage, scale ID, coverage, plan
+              meter, reading time and upload status. Members can see why an upload is empty.
             </small>
           )}
         </div>
@@ -1282,7 +1291,7 @@ export function HubStatus({
         const pool = defaultPool(w.provider, hub.pools, w.subscription);
         return (
           <div key={w.subscription} className="flow close">
-            <small>{disclosure(!!w.policy.includeDesktop)}</small>
+            <small>{disclosure(!!w.policy.includeDesktop, !!hub.reportsEnabled)}</small>
             <div>
               <button
                 className="primary"
@@ -1314,8 +1323,8 @@ export function HubStatus({
           </button>
           <small>
             {" "}
-            · Includes the reason for empty uploads. Weighted reports start only when you share a
-            subscription.
+            · Includes the reason for empty uploads and enables weighted reports for all subscriptions you
+            choose to share with this Hub.
           </small>
         </div>
       )}

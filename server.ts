@@ -635,7 +635,6 @@ export default async function plugin(bb: BbPluginApi) {
               }
               peer.invalidate();
               ledger.configure(input.subscription, next, input.simple);
-              if (!sub.policy.pool && next.pool && hub?.reportsEnabled === undefined) peer.setReports(true);
               if (sub.policy.pool && !next.pool) peer.rememberPool(input.subscription, sub.policy.pool);
               if (next.includeDesktop) await refresh();
               break;

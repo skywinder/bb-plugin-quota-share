@@ -396,3 +396,31 @@ it("shows named member shares without IDs and drops saved manual calibration on 
   await harness.callRpc("action", { type: "save", subscription, policy, simple: true });
   expect(configure).toHaveBeenLastCalledWith(subscription, expect.anything(), true);
 });
+
+it("does not change Hub-wide reporting consent when sharing another subscription", async () => {
+  const { bb, harness, ledger } = fixture();
+  ledger.set("connection", {
+    member: "me",
+    device: "mac",
+    url: "https://example.org",
+    lastSync: null,
+    error: null,
+    weightedV1: true,
+  });
+  const guest = { ...meta, provider: "other" };
+  ledger.limits({ ...guest, at: Date.now(), windows: [{ label: "7d", used: 10, end: Date.now() + 60000 }] });
+  ledger.configure(subKey(guest), { ...DEFAULT_POLICY, pool: "other" });
+  await plugin(bb);
+  vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
+  const save = async () =>
+    harness.callRpc("action", {
+      type: "save",
+      subscription: subKey(meta),
+      policy: { ...DEFAULT_POLICY, pool: "team" },
+    }) as Promise<Dashboard>;
+  expect((await save()).hub?.reportsEnabled).toBeUndefined();
+  for (const enabled of [true, false]) {
+    await harness.callRpc("action", { type: "reports", enabled });
+    expect((await save()).hub?.reportsEnabled).toBe(enabled);
+  }
+});

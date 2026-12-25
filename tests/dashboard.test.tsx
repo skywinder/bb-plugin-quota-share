@@ -458,3 +458,11 @@ it("distinguishes a saved key, accepted credentials, view-only uploads and rejec
   expect(refused).toContain("Key rejected");
   expect(refused).not.toContain("Key accepted");
 });
+
+it("requires a pool choice when an invitation has no mapping and more than one pool is free", () => {
+  const roster = ["codex", "custom"].map((pool) => ({ pool, members: [member, friend] }));
+  const screen = (pools: Record<string, string>) => plain(render({ hub: { ...hub, roster, pools } }, true));
+  expect(screen({})).toContain("match the subscription to a Hub pool");
+  expect(screen({})).not.toContain("Share Codex · codex");
+  expect(screen({ codex: "custom" })).toContain("Share Codex · custom");
+});
