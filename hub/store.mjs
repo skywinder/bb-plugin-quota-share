@@ -1,0 +1,262 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
+
+const digest = secret => createHash('sha256').update(secret).digest('hex')
+const secret = () => randomBytes(32).toString('base64url')
+const FRESH = 120_000
+
+export class Hub {
+  constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now) {
+    this.now = clock
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(join(dir, 'quota.sqlite'))
+    this.db.exec(`
+      PRAGMA busy_timeout=5000;
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS devices (
+        member TEXT, device TEXT, invite TEXT UNIQUE, expires INTEGER,
+        token TEXT UNIQUE, revoked INTEGER DEFAULT 0, lastSeen INTEGER,
+        PRIMARY KEY(member,device)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS allocations (
+        pool TEXT, label TEXT, reset INTEGER, member TEXT, state TEXT NOT NULL,
+        PRIMARY KEY(pool,label,reset,member)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS counters (
+        pool TEXT, label TEXT, reset INTEGER, member TEXT, device TEXT, model TEXT,
+        seq INTEGER NOT NULL, tokens INTEGER NOT NULL, used REAL, seen INTEGER NOT NULL,
+        PRIMARY KEY(pool,label,reset,member,device,model)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS live ON allocations(member,reset);
+    `)
+    this.put = this.db.prepare(`
+      INSERT INTO counters VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(pool,label,reset,member,device,model) DO UPDATE SET
+        seq=excluded.seq,tokens=excluded.tokens,used=excluded.used,seen=excluded.seen
+      WHERE excluded.seq > counters.seq AND excluded.tokens >= counters.tokens
+         OR (excluded.seq = counters.seq AND excluded.tokens = counters.tokens AND excluded.used IS counters.used)
+    `)
+  }
+
+  close() { this.db.close() }
+
+  atomic(fn) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  plan(pool, config) {
+    identifier(pool)
+    validatePlan(config)
+    this.db.prepare('INSERT OR REPLACE INTO plans VALUES (?,?)').run(pool, JSON.stringify(config))
+  }
+
+  invite(member, device) {
+    identifier(member)
+    identifier(device)
+    const code = secret()
+    const result = this.db.prepare(`
+      INSERT INTO devices(member,device,invite,expires) VALUES (?,?,?,?)
+      ON CONFLICT(member,device) DO UPDATE SET invite=excluded.invite, expires=excluded.expires
+      WHERE devices.revoked=0 AND devices.token IS NULL
+    `).run(member, device, digest(code), this.now() + 15 * 60_000)
+    requireThat(result.changes === 1, 'already_paired_or_revoked')
+    return code
+  }
+
+  rotate(member, device) {
+    const code = secret()
+    const result = this.db.prepare(`
+      UPDATE devices SET token=NULL, invite=?, expires=?
+      WHERE member=? AND device=? AND revoked=0 AND token IS NOT NULL
+    `).run(digest(code), this.now() + 15 * 60_000, identifier(member), identifier(device))
+    requireThat(result.changes === 1, 'not_paired_or_revoked')
+    return code
+  }
+
+  revoke(member, device) {
+    const result = this.db.prepare('UPDATE devices SET revoked=1,token=NULL,invite=NULL,expires=NULL WHERE member=? AND device=?')
+      .run(identifier(member), identifier(device))
+    requireThat(result.changes === 1, 'unknown_device')
+  }
+
+  join(invite) {
+    requireThat(typeof invite === 'string' && invite.length === 43, 'invalid_invite', 401)
+    const token = secret()
+    const owner = this.db.prepare(`
+      UPDATE devices SET token=?, invite=NULL, expires=NULL
+      WHERE invite=? AND expires>? AND revoked=0 AND token IS NULL RETURNING member,device
+    `).get(digest(token), digest(invite), this.now())
+    requireThat(owner, 'invalid_invite', 401)
+    return { token, ...owner }
+  }
+
+  // Freeze the complete member roster and plan on first use of this quota window.
+  // Config edits apply at the next reset, never on an isolated laptop reconnect.
+  open(key, member, device) {
+    const rows = this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=?').all(...key)
+    const saved = rows.find(r => r.member === member)
+    if (rows.length) return saved ? JSON.parse(saved.state) : null
+    const plan = this.db.prepare('SELECT config FROM plans WHERE pool=?').get(key[0])
+    if (!plan) return null
+    const config = JSON.parse(plan.config)
+    if (!Object.hasOwn(config, member) || !Object.hasOwn(config[member].devices, device)) return null
+    for (const [name, {cap, devices}] of Object.entries(config)) {
+      const state = { cap, devices, grants: split(cap, devices), version: 1, waiting: null }
+      this.db.prepare('INSERT INTO allocations VALUES (?,?,?,?,?)').run(...key, name, JSON.stringify(state))
+    }
+    return this.state(key, member)
+  }
+
+  state(key, member) {
+    const row = this.db.prepare('SELECT state FROM allocations WHERE pool=? AND label=? AND reset=? AND member=?').get(...key, member)
+    requireThat(row, 'unknown_window')
+    return JSON.parse(row.state)
+  }
+
+  save(key, member, state) {
+    this.db.prepare('UPDATE allocations SET state=? WHERE pool=? AND label=? AND reset=? AND member=?')
+      .run(JSON.stringify(state), ...key, member)
+  }
+
+  rows(key, member) {
+    const rows = this.db.prepare('SELECT device,model,tokens,used,seen FROM counters WHERE pool=? AND label=? AND reset=? AND member=?')
+      .all(...key, member)
+    // A plugin with no usage yet reports a zero sentinel. Once a device
+    // has real counters it stops sending the sentinel, so it must not
+    // block reconciliation as stale or appear as a phantom extra model.
+    const active = new Set(rows.filter(r => r.tokens > 0).map(r => r.device))
+    return rows.filter(r => !(r.model === 'unknown' && !r.tokens && !r.used && active.has(r.device)))
+  }
+
+  balances(key, member, state) {
+    const rows = this.rows(key, member)
+    return Object.fromEntries(Object.keys(state.devices).map(device => {
+      const records = rows.filter(r => r.device === device)
+      const spent = totalUsed(records)
+      requireThat(records.length && spent !== null && records.every(r => r.seen >= this.now() - FRESH),
+        'sync_all_devices_with_known_usage_first')
+      return [device, spent]
+    }))
+  }
+
+  // Two phases. No grant can increase until *every* device has durably
+  // applied the reduced ceiling, then reported its counters with that version.
+  rebalance(window, member, cancel = false) {
+    const key = windowKey(window)
+    identifier(member)
+    return this.atomic(() => {
+      const state = this.state(key, member)
+      requireThat(window.end > this.now(), 'window_closed')
+      if (cancel) {
+        requireThat(state.waiting, 'no_rebalance_in_progress')
+        state.grants = state.waiting.old
+        state.waiting = null
+      } else {
+        requireThat(!state.waiting, 'rebalance_in_progress')
+        const spent = this.balances(key, member, state)
+        state.waiting = {old: state.grants, acks: []}
+        state.grants = Object.fromEntries(Object.entries(spent).map(([d, value]) => [d, Math.min(value, state.grants[d])]))
+      }
+      state.version++
+      this.save(key, member, state)
+      return state
+    })
+  }
+
+  acknowledge(key, member, device, version) {
+    const state = this.state(key, member)
+    const pending = state.waiting
+    if (!pending || version !== state.version || key[2] <= this.now()) return
+    if (!pending.acks.includes(device)) pending.acks.push(device)
+    if (Object.keys(state.devices).every(d => pending.acks.includes(d))) {
+      let spent
+      try { spent = this.balances(key, member, state) }
+      catch (error) {
+        if (error.message !== 'sync_all_devices_with_known_usage_first') throw error
+        return
+      }
+      state.grants = split(state.cap, state.devices, spent)
+      state.version++
+      state.waiting = null
+    }
+    this.save(key, member, state)
+  }
+
+  summary(key, member, cap) {
+    const rows = this.rows(key, member)
+    const models = new Map()
+    let tokens = 0
+    let lastSeen = null
+    for (const row of rows) {
+      tokens += row.tokens
+      requireThat(Number.isSafeInteger(tokens), 'counter_overflow')
+      if (row.tokens > 0) models.set(row.model, (models.get(row.model) ?? 0) + row.tokens)
+      lastSeen = Math.max(lastSeen ?? 0, row.seen)
+    }
+    return {
+      member, cap, tokens, used: rows.length ? totalUsed(rows) : null,
+      models: Array.from(models, ([model, tokens]) => ({model, tokens})), lastSeen,
+    }
+  }
+
+  snapshot(member, device, now) {
+    const active = this.db.prepare('SELECT pool,label,reset,state FROM allocations WHERE member=? AND reset>? ORDER BY reset,pool,label').all(member, now)
+    const windows = []
+    for (const {pool, label: window, reset: end, state} of active) {
+      const {cap, devices, grants, version} = JSON.parse(state)
+      if (!Object.hasOwn(devices, device)) continue
+      const key = [pool, window, end]
+      const members = this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=? ORDER BY member')
+        .all(...key).map(r => this.summary(key, r.member, JSON.parse(r.state).cap))
+      windows.push({pool, window, end, members, cap, deviceShare: devices[device], allowance: grants[device], version})
+    }
+    return {member, device, windows}
+  }
+
+  sync(token, payload) {
+    requireThat(typeof token === 'string' && token.length === 43, 'unauthorized', 401)
+    return this.atomic(() => {
+      const owner = this.db.prepare('SELECT member,device FROM devices WHERE token=? AND revoked=0').get(digest(token))
+      requireThat(owner, 'unauthorized', 401)
+      const {member, device} = owner
+      validateSync(payload)
+      const now = this.now()
+      const windows = new Map()
+      const accepted = new Set()
+      for (const r of payload.records) {
+        const key = windowKey(r)
+        const id = JSON.stringify(key)
+        if (!windows.has(id)) windows.set(id, this.open(key, member, device))
+        const state = windows.get(id)
+        if (!state || !Object.hasOwn(state.devices, device)) continue
+        if (this.put.run(...key, member, device, r.model, r.seq, r.tokens, r.used, now).changes) accepted.add(id)
+      }
+      for (const ack of payload.ack ?? []) {
+        const key = windowKey(ack)
+        if (accepted.has(JSON.stringify(key))) this.acknowledge(key, member, device, ack.version)
+      }
+      this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
+      return this.snapshot(member, device, now)
+    })
+  }
+
+  status() {
+    const devices = this.db.prepare('SELECT member,device,revoked,lastSeen,token IS NOT NULL AS paired FROM devices').all()
+    const plans = this.db.prepare('SELECT * FROM plans').all().map(r => ({pool:r.pool, config: JSON.parse(r.config)}))
+    const windows = this.db.prepare('SELECT pool,label,reset,member,state FROM allocations WHERE reset>?').all(this.now())
+      .map(r => ({ pool:r.pool, window:r.label, end:r.reset, member:r.member, ...JSON.parse(r.state) }))
+    return {devices, plans, windows}
+  }
+}

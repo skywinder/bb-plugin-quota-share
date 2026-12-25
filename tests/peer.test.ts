@@ -1,0 +1,283 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Ledger, subKey } from "../ledger.js";
+import { Peer } from "../sync.js";
+import type { SharedRecord, SharedWindow } from "../types.js";
+// @ts-expect-error The standalone Hub runs as native ESM without TypeScript.
+import { Hub } from "../hub/store.mjs";
+
+const week = 7 * 86_400_000;
+const start = Date.UTC(2027, 2, 8, 15);
+const endpoint = "https://quota.example.test";
+const pool = "shared-codex";
+type Packet = {
+  records: SharedRecord[];
+  ack: Pick<SharedWindow, "pool" | "window" | "end" | "version">[];
+};
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  while (cleanup.length) cleanup.pop()!();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function group() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start);
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network I/O"));
+  const dir = mkdtempSync(join(tmpdir(), "quota-peer-integration-"));
+  const hub = new Hub(join(dir, "hub"), () => Date.now());
+  cleanup.push(() => {
+    hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  hub.plan(pool, {
+    alice: { cap: 50, devices: { mac: 80, laptop: 20 } },
+    bob: { cap: 50, devices: { work: 100 } },
+  });
+
+  function computer(member: string, device: string, share: number) {
+    const db = new Database(join(dir, device + ".sqlite"));
+    cleanup.push(() => db.close());
+    const ledger = new Ledger(db);
+    const context = {
+      provider: "codex",
+      host: "private-host-" + device,
+      account: device + "@private.invalid",
+    };
+    const limits = (end: number) =>
+      ledger.limits({
+        ...context,
+        at: Date.now(),
+        windows: [{ label: "7d", end, used: 60 }],
+      });
+    limits(start + week);
+    const key = subKey(context);
+    const configure = (budget: number | null) =>
+      ledger.configure(key, {
+        pool,
+        personal: 50,
+        device: share,
+        enabled: true,
+        budget,
+      });
+    configure(1000);
+    const ingest = (id: string, tokens: number, model = "model-a") =>
+      ledger.ingest({
+        ...context,
+        at: Date.now(),
+        id,
+        tokens,
+        input: tokens,
+        model,
+        threadId: "private-thread-" + id,
+        title: "private-title-" + id,
+        output: 0,
+        reasoning: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+      });
+    const packets: Packet[] = [];
+    const transport = { offline: false, loseReply: false, wait: null as Promise<void> | null };
+    let secret: string | null = null;
+    const request = vi.fn(async (origin: string, path: string, payload: unknown, token?: string) => {
+      if (origin !== endpoint) throw new Error("Unexpected origin");
+      if (path === "/v1/join") return hub.join((payload as { invite: string }).invite);
+      if (path !== "/v1/sync") throw new Error("Unexpected route");
+      const packet = structuredClone(payload as Packet);
+      packets.push(packet);
+      if (transport.offline) throw new Error("offline");
+      const result = hub.sync(token, packet);
+      if (transport.wait) await transport.wait;
+      if (transport.loseReply) throw new Error("reply lost");
+      return result;
+    });
+    const peer = new Peer(
+      ledger,
+      {
+        read: async () => secret ?? "",
+        write: async (value) => {
+          secret = value;
+        },
+      },
+      request,
+    );
+    return {
+      peer,
+      ledger,
+      limits,
+      configure,
+      ingest,
+      packets,
+      transport,
+      request,
+      secret: () => secret,
+      connect: () => peer.join(endpoint, hub.invite(member, device)),
+      window: () => ledger.windows(Date.now(), member)[0],
+      pending: () => db.prepare("SELECT k FROM aq_pending").all().length,
+    };
+  }
+
+  return { hub, network, computer };
+}
+
+describe("Peer, Ledger and Hub over an isolated transport", () => {
+  it("shares aggregates for two people, reserves 80/20 on three machines, and reconciles retries exactly once", async () => {
+    const { hub, network, computer } = group();
+    const mac = computer("alice", "mac", 80);
+    const laptop = computer("alice", "laptop", 20);
+    const friend = computer("bob", "work", 100);
+    expect(mac.ingest("one", 400)).toBe(true);
+    expect(mac.ingest("one", 400)).toBe(false);
+    friend.ingest("two", 170, "model-b");
+    expect(mac.window()).toMatchObject({
+      shared: false,
+      tokens: 400,
+      used: 40,
+      allowance: 40,
+      blocked: true,
+    });
+    await mac.peer.sync();
+    expect(mac.request).not.toHaveBeenCalled();
+    for (const pc of [mac, laptop, friend]) {
+      await pc.connect();
+      await pc.peer.sync();
+      expect(pc.peer.connection()?.error).toBeNull();
+    }
+    expect(friend.window().members.find((m) => m.member === "alice")).toMatchObject({
+      tokens: 400,
+      used: 40,
+    });
+    const { window, end } = mac.packets[0].records[0];
+    hub.rebalance({ pool, window, end }, "alice");
+    await mac.peer.sync();
+    await mac.peer.sync(); // Only one of the devices has acknowledged the temporary hold.
+    expect(mac.window().allowance).toBe(40);
+    await laptop.peer.sync();
+    expect(laptop.window().blocked).toBe(true);
+    await laptop.peer.sync();
+    await mac.peer.sync();
+    expect(mac.window()).toMatchObject({ shared: true, allowance: 48, blocked: false });
+    expect(laptop.window()).toMatchObject({ shared: true, allowance: 2, blocked: false });
+
+    mac.transport.offline = true;
+    mac.ingest("three", 60, "model-c");
+    await mac.peer.sync();
+    expect(mac.pending()).toBe(2);
+    expect(mac.window()).toMatchObject({ tokens: 460, used: 46, allowance: 48, personalUsed: 46 });
+    expect(mac.peer.connection()?.error).toBeTruthy();
+    laptop.ingest("four", 10);
+    await laptop.peer.sync();
+    expect(laptop.window()).toMatchObject({ personalUsed: 41, used: 1, allowance: 2 });
+    mac.transport.offline = false;
+    mac.transport.loseReply = true;
+    await mac.peer.sync();
+    expect(mac.pending()).toBe(2);
+    mac.transport.loseReply = false;
+    await Promise.all([mac.peer.sync(), mac.peer.sync()]);
+    expect(mac.pending()).toBe(0);
+    await friend.peer.sync();
+    expect(mac.window().personalUsed).toBe(47);
+    expect(friend.window().personalUsed).toBe(17);
+    expect(friend.window().members.find((m) => m.member === "alice")).toMatchObject({
+      tokens: 470,
+      used: 47,
+      models: expect.arrayContaining([
+        { model: "model-a", tokens: 410 },
+        { model: "model-c", tokens: 60 },
+      ]),
+    });
+    expect(friend.window().sessions).toHaveLength(1);
+    expect(friend.window().sessions[0].title).toBe("private-title-two");
+    for (const pc of [mac, laptop, friend]) {
+      const outbound = JSON.stringify(pc.packets);
+      expect(outbound).not.toContain("private");
+      expect(outbound).not.toContain(pc.secret()!);
+      for (const { records, ack } of pc.packets) {
+        for (const record of records)
+          expect(Object.keys(record).sort()).toEqual([
+            "end",
+            "model",
+            "pool",
+            "seq",
+            "tokens",
+            "used",
+            "window",
+          ]);
+        for (const item of ack)
+          expect(Object.keys(item).sort()).toEqual(["end", "pool", "version", "window"]);
+      }
+    }
+    laptop.ingest("limit", 10);
+    expect(laptop.window().blocked).toBe(true);
+    expect(mac.window().blocked).toBe(false);
+    expect(friend.window().blocked).toBe(false);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("isolates unlike budgets and sends a closed offline period without adding it to the new period", async () => {
+    const { computer } = group();
+    const mac = computer("alice", "mac", 80);
+    const friend = computer("bob", "work", 100);
+    await mac.connect();
+    await friend.connect();
+    mac.ingest("one", 50);
+    await mac.peer.sync();
+    friend.configure(2000);
+    friend.ingest("two", 100);
+    await friend.peer.sync();
+    expect(friend.peer.connection()?.error).toBeTruthy();
+    expect(friend.window().members.find((m) => m.member === "alice")?.tokens ?? 0).toBe(0);
+    mac.transport.offline = true;
+    mac.ingest("three", 50);
+    await mac.peer.sync();
+    vi.setSystemTime(start + week + 1);
+    mac.limits(start + 2 * week);
+    mac.ingest("four", 10);
+    mac.transport.offline = false;
+    await mac.peer.sync();
+    expect(mac.packets.at(-1)?.records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ end: start + week, tokens: 100 }),
+        expect.objectContaining({ end: start + 2 * week, tokens: 10 }),
+      ]),
+    );
+    expect(mac.window()).toMatchObject({ personalUsed: 1, tokens: 10, shared: true });
+    expect(mac.pending()).toBe(0);
+  });
+
+  it("discards a late reply after disconnect, keeps local sessions and stops outbound traffic", async () => {
+    const { computer } = group();
+    const laptop = computer("alice", "laptop", 20);
+    await laptop.connect();
+    laptop.ingest("local", 30);
+    await laptop.peer.sync();
+    expect(laptop.window().shared).toBe(true);
+    let finish!: () => void;
+    laptop.transport.wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const delayed = laptop.peer.sync();
+    await Promise.resolve();
+    expect(laptop.packets.length).toBe(2);
+    await laptop.peer.disconnect();
+    finish();
+    await delayed;
+    expect(laptop.secret()).toBeNull();
+    expect(laptop.peer.connection()).toBeNull();
+    expect(laptop.pending()).toBe(0);
+    expect(laptop.window()).toMatchObject({
+      shared: false,
+      tokens: 30,
+      members: [],
+      policy: { pool: "" },
+    });
+    expect(laptop.ledger.thread("private-thread-local").tokens).toBe(30);
+    await laptop.peer.sync();
+    expect(laptop.packets.length).toBe(2);
+  });
+});

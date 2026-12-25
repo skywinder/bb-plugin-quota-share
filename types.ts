@@ -1,0 +1,237 @@
+export type UsageEvent = {
+  id: string;
+  at: number;
+  threadId: string;
+  session?: string;
+  turnId?: string;
+  title?: string;
+  provider: string;
+  host: string;
+  account: string | null;
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+  tokens: number;
+  ambiguous?: boolean;
+  incomplete?: boolean;
+  // Only for marking an affected subscription as incomplete, never for charging.
+  gapAccount?: string | null;
+};
+export type Limits = {
+  planLabel?: string | null;
+  inactive?: boolean;
+  provider: string;
+  host: string;
+  account: string | null;
+  at: number;
+  windows: { label: string; used: number; end: number | null; model?: string }[];
+};
+export type CollectorSink = {
+  prepare?: (signal: AbortSignal) => Promise<void>;
+  reconciled?: (complete: boolean) => void | Promise<void>;
+  usage: (event: UsageEvent) => void;
+  limits: (event: Limits) => void;
+  finished: (threadId: string, turnId?: string) => void;
+};
+export type Member = {
+  member: string;
+  cap: number;
+  tokens: number;
+  used: number | null;
+  models: { model: string; tokens: number }[];
+  lastSeen: number | null;
+};
+export type SharedWindow = {
+  pool: string;
+  window: string;
+  end: number;
+  members: Member[];
+  cap: number;
+  deviceShare: number;
+  allowance: number;
+  version: number;
+};
+export type SharedRecord = {
+  pool: string;
+  window: string;
+  end: number;
+  model: string;
+  seq: number;
+  tokens: number;
+  used: number | null;
+};
+// pool is empty until sharing is explicitly enabled on a subscription.
+export type Policy = {
+  pool: string;
+  personal: number;
+  device: number;
+  enabled: boolean;
+  budget: number | null;
+  budgets?: Record<string, number>;
+  unit?: "tokens" | "weighted";
+  modelWeights?: Record<string, import("./weights.js").Rates>;
+  action?: "wait" | "reject" | "notify";
+  includeDesktop?: boolean;
+  automatic?: boolean;
+  autoPause?: "observed" | "never" | "always";
+  warnAt?: number;
+  stopActive?: boolean;
+  stopGrace?: number;
+  allowCompact?: boolean;
+  weights?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+};
+export type Stat = {
+  portion?: number;
+  weighted?: number;
+  model: string;
+  tokens: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+};
+export type Session = Stat & {
+  origin?: "desktop" | "bb-history";
+  eventCount?: number;
+  threadId: string;
+  session?: string;
+  title: string;
+  last: number;
+};
+export type MacUsage = {
+  bbTokens: number;
+  desktopTokens: number;
+  bbUsed: number | null;
+  desktopUsed: number | null;
+  beforeInstall: number;
+  matchedTokens: number;
+  reviewTokens: number;
+  skipped: number;
+  skippedTokens?: number;
+  counterGaps?: number;
+  duplicates: number;
+  checkedAt: number | null;
+  status: "ready" | "pending" | "partial" | "unavailable";
+};
+export type QuotaWindow = {
+  mac?: MacUsage;
+  id: string;
+  subscription: string;
+  provider: string;
+  host: string;
+  account: string | null;
+  label: string;
+  start: number;
+  end: number | null;
+  asOf: number | null;
+  stale: boolean;
+  approximateStart?: boolean;
+  incomplete?: boolean;
+  budgetKey?: string;
+  budget?: number | null;
+  policy: Policy;
+  total: number | null;
+  used: number | null;
+  personalUsed: number | null;
+  cap: number;
+  deviceShare: number;
+  allowance: number;
+  members: Member[];
+  source: "calibrated" | "budget" | "unknown" | "automatic";
+  weighted?: number;
+  estimate?: {
+    unitsPerPoint?: number;
+    method: "plan" | "observed";
+    samples: number;
+    points: number;
+    reliable: boolean;
+  };
+  personalForecast?: QuotaWindow["forecast"];
+  forecast?: { perHour: number; projected: number; exhaustion: number | null };
+  warning?: boolean;
+  tokens: number;
+  blocked: boolean;
+  models: Stat[];
+  sessions: Session[];
+  calibrating: boolean;
+  shared: boolean;
+};
+// total = usage% provider; used = this device pp consumed; personalUsed = member pp;
+// cap = member pp limit; allowance = device pp ceiling; budget = tokens or weighted units for 100% of the local target.
+// source budget is a local token budget, NOT the percentage billed by the provider.
+export type Pause = {
+  threadId: string;
+  title: string;
+  reason: string;
+  state: "queued" | "stopping" | "stopped" | "pending" | "unconfirmed";
+  count: number;
+};
+export type EarlierUsage = {
+  start: number;
+  end: number;
+  tokens: number;
+  events: number;
+  threads: number;
+  truncated: boolean;
+  models: Stat[];
+};
+export type Dashboard = {
+  since?: number;
+  windows: QuotaWindow[];
+  paused: Pause[];
+  unassigned: number;
+  hub: null | {
+    url: string;
+    member: string;
+    device: string;
+    lastSync: number | null;
+    error: string | null;
+  };
+  now: number;
+  error: string | null;
+};
+// Only fields shown in the local sidebar or needed to open a specific window.
+export type CompactWindow = Pick<
+  QuotaWindow,
+  | "id"
+  | "subscription"
+  | "provider"
+  | "label"
+  | "start"
+  | "end"
+  | "asOf"
+  | "stale"
+  | "approximateStart"
+  | "incomplete"
+  | "total"
+  | "used"
+  | "personalUsed"
+  | "cap"
+  | "allowance"
+  | "source"
+  | "tokens"
+  | "blocked"
+  | "warning"
+  | "shared"
+> & {
+  action: NonNullable<Policy["action"]>;
+  partial: boolean;
+  budgetWeighted: boolean;
+  estimated: boolean;
+};
+export type CompactSnapshot = {
+  now: number;
+  attention: boolean;
+  paused: number;
+  windows: CompactWindow[];
+};
+export type Action =
+  | { type: "save"; subscription: string; policy: Policy }
+  | { type: "join"; url: string; invite: string }
+  | { type: "disconnect" | "refresh" }
+  | { type: "continue"; threadId: string }
+  | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };

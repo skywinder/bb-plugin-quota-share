@@ -1,0 +1,61 @@
+{
+  "name": "bb-plugin-quota-share-peers",
+  "version": "0.6.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "quota",
+    "usage"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.255"
+  },
+  "bb": {
+    "name": "Quota Share",
+    "description": "Личные квоты в BB, статистика сессий и моделей, автостоп и необязательная синхронизация с собственным сервером.",
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "branding": {
+      "icon": "Gauge"
+    }
+  },
+  "scripts": {
+    "test": "vitest run tests && node --test hub/test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "verify:local": "node --test scripts/verify-local.mjs",
+    "verify": "node --test scripts/verify-build.mjs",
+    "release:local": "npm run build && node scripts/demo.mjs && python3 scripts/release.py --local",
+    "release": "npm run build && node scripts/demo.mjs && python3 scripts/release.py"
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.255",
+    "@types/better-sqlite3": "^7.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.11.0",
+    "esbuild": "^0.28.2",
+    "hono": "^4.13.28",
+    "prettier": "^3.6.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4"
+  },
+  "bbMarketplace": {
+    "category": "token-usage-and-limits",
+    "screenshots": [
+      "./docs/preview.png"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skywinder/bb-plugin-quota-share.git"
+  }
+}

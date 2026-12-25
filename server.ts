@@ -1,0 +1,516 @@
+import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import type { CompactSnapshot, Dashboard, QuotaWindow } from "./types.js";
+import { recoverQueuedModels } from "./recovery.js";
+import { startCollector } from "./collector.js";
+import { Ledger, STALE_MS } from "./ledger.js";
+import { Peer } from "./sync.js";
+import { Guard } from "./guard.js";
+import { withInsights } from "./insights.js";
+import { history } from "./history.js";
+import { previewBeforeInstall } from "./preinstall.js";
+import { registerCli } from "./cli.js";
+
+const percent = z
+  .number()
+  .min(1)
+  .max(100)
+  .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-8);
+const threadId = z.string().min(1).max(256);
+const budget = z.number().int().positive().max(1e12);
+const weight = z.number().min(0.001).max(1000);
+const policy = z.strictObject({
+  personal: percent,
+  device: percent,
+  enabled: z.boolean(),
+  action: z.enum(["wait", "reject", "notify"]).optional(),
+  unit: z.enum(["tokens", "weighted"]).optional(),
+  modelWeights: z
+    .record(
+      z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9._:/-]{0,95}$/)
+        .refine((k) => !["constructor", "prototype", "unknown", "auto", "default"].includes(k)),
+      z.strictObject({
+        input: weight,
+        output: weight,
+        cacheRead: z.number().min(0).max(1000),
+        cacheWrite: z.number().min(0).max(1000),
+      }),
+    )
+    .refine((x) => Object.keys(x).length <= 64)
+    .optional(),
+  includeDesktop: z.boolean().optional(),
+  automatic: z.boolean().optional(),
+  autoPause: z.enum(["never", "observed", "always"]).optional(),
+  warnAt: z.number().int().min(1).max(100).optional(),
+  stopActive: z.boolean().optional(),
+  stopGrace: z.number().min(0).max(100).optional(),
+  allowCompact: z.boolean().optional(),
+  budget: budget.nullable(),
+  budgets: z.record(z.string().regex(/^[a-f0-9]{32}$/), budget).optional(),
+  weights: z
+    .strictObject({ input: weight, output: weight, cacheRead: weight, cacheWrite: weight })
+    .optional(),
+  pool: z
+    .string()
+    .trim()
+    .regex(/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/),
+});
+const action = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("save"), subscription: z.string().min(1), policy }),
+  z.strictObject({
+    type: z.literal("join"),
+    url: z.string().trim().max(400),
+    invite: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_-]{43}$/),
+  }),
+  z.strictObject({ type: z.literal("continue"), threadId }),
+  z.strictObject({
+    type: z.literal("calibrate"),
+    id: z.string().min(1),
+    mode: z.enum(["start", "finish", "cancel"]),
+  }),
+  z.strictObject({ type: z.literal("disconnect") }),
+  z.strictObject({ type: z.literal("refresh") }),
+]);
+const amount = z.number().nonnegative();
+const nullable = amount.nullable();
+const stat = z.object({
+  portion: amount.optional(),
+  weighted: amount.optional(),
+  model: z.string(),
+  tokens: amount,
+  input: amount,
+  output: amount,
+  cacheRead: amount,
+  cacheWrite: amount,
+  reasoning: amount,
+});
+const session = stat.extend({
+  origin: z.enum(["desktop", "bb-history"]).optional(),
+  eventCount: amount.optional(),
+  threadId,
+  session: z.string().optional(),
+  title: z.string(),
+  last: amount,
+});
+const paused = z.object({
+  threadId,
+  title: z.string(),
+  reason: z.string(),
+  state: z.enum(["queued", "stopping", "stopped", "pending", "unconfirmed"]),
+  count: amount,
+});
+const member = z.object({
+  member: z.string(),
+  cap: amount,
+  tokens: amount,
+  used: nullable,
+  lastSeen: nullable,
+  models: z.array(stat.pick({ model: true, tokens: true })),
+});
+const windowSummary = z.object({
+  id: z.string(),
+  subscription: z.string(),
+  provider: z.string(),
+  label: z.string(),
+  start: z.number(),
+  end: nullable,
+  asOf: nullable,
+  stale: z.boolean(),
+  approximateStart: z.boolean().optional(),
+  incomplete: z.boolean().optional(),
+  total: nullable,
+  used: nullable,
+  personalUsed: nullable,
+  cap: amount,
+  allowance: amount,
+  source: z.enum(["calibrated", "budget", "unknown", "automatic"]),
+  tokens: amount,
+  blocked: z.boolean(),
+  warning: z.boolean().optional(),
+  shared: z.boolean(),
+});
+const compact = z.strictObject({
+  now: amount,
+  attention: z.boolean(),
+  paused: amount.int(),
+  windows: z.array(
+    windowSummary
+      .extend({
+        action: z.enum(["wait", "reject", "notify"]),
+        partial: z.boolean(),
+        budgetWeighted: z.boolean(),
+        estimated: z.boolean(),
+      })
+      .strict(),
+  ),
+});
+const dashboard = z.object({
+  since: amount.optional(),
+  windows: z.array(
+    windowSummary.extend({
+      host: z.string(),
+      account: z.string().nullable(),
+      budgetKey: z.string().optional(),
+      budget: budget.nullable().optional(),
+      policy,
+      mac: z
+        .object({
+          bbTokens: amount,
+          desktopTokens: amount,
+          bbUsed: nullable,
+          desktopUsed: nullable,
+          beforeInstall: amount,
+          matchedTokens: amount,
+          reviewTokens: amount,
+          skipped: amount,
+          skippedTokens: amount.optional(),
+          counterGaps: amount.optional(),
+          duplicates: amount,
+          checkedAt: nullable,
+          status: z.enum(["ready", "partial", "pending", "unavailable"]),
+        })
+        .optional(),
+      deviceShare: amount,
+      members: z.array(member),
+      weighted: amount.optional(),
+      estimate: z
+        .object({
+          unitsPerPoint: amount.optional(),
+          method: z.enum(["plan", "observed"]),
+          samples: amount,
+          points: amount,
+          reliable: z.boolean(),
+        })
+        .optional(),
+      personalForecast: z
+        .object({ perHour: amount, projected: amount, exhaustion: nullable })
+        .optional(),
+      forecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
+      models: z.array(stat),
+      sessions: z.array(session),
+      calibrating: z.boolean(),
+    }),
+  ),
+  paused: z.array(paused),
+  unassigned: amount,
+  now: amount,
+  error: z.string().nullable(),
+  hub: z
+    .object({
+      url: z.string(),
+      member: z.string(),
+      device: z.string(),
+      lastSync: nullable,
+      error: z.string().nullable(),
+    })
+    .nullable(),
+});
+export const rpcContract = defineRpcContract({
+  dashboard: { input: z.null(), output: dashboard },
+  compact: { input: z.null(), output: compact },
+  preview: {
+    input: z.strictObject({
+      subscription: z.string().regex(/^[a-f0-9]{32}$/),
+      windowId: z
+        .string()
+        .regex(/^[a-f0-9]{32}$/)
+        .optional(),
+    }),
+    output: z.object({
+      start: amount,
+      end: amount,
+      tokens: amount,
+      events: amount,
+      threads: amount,
+      truncated: z.boolean(),
+      models: z.array(stat),
+    }),
+  },
+  history: {
+    input: z.strictObject({
+      subscription: z.string().regex(/^[a-f0-9]{32}$/),
+      period: z.enum(["7d", "30d"]),
+    }),
+    output: z.object({
+      start: amount,
+      end: amount,
+      since: amount,
+      tokens: amount,
+      incomplete: z.boolean(),
+      sessions: z.array(session),
+      models: z.array(stat),
+      days: z.array(z.object({ start: amount, tokens: amount })),
+    }),
+  },
+  thread: {
+    input: z.strictObject({ threadId, summaryOnly: z.boolean().optional() }),
+    output: z.object({
+      tokens: amount,
+      models: z.array(stat),
+      turns: z
+        .array(
+          z.object({
+            at: amount,
+            tokens: amount,
+            models: z.array(stat.pick({ model: true, tokens: true })),
+          }),
+        )
+        .max(200)
+        .optional(),
+      turnCount: amount.optional(),
+      unlinkedTokens: amount.optional(),
+      paused: paused.nullable(),
+      periods: z.array(z.object({ label: z.string(), portion: amount, budget: z.boolean() })),
+    }),
+  },
+  action: { input: action, output: dashboard },
+});
+export default async function plugin(bb: BbPluginApi) {
+  const secrets = bb.settings.define({
+    syncKey: {
+      type: "string",
+      secret: true,
+      label: "Ключ устройства Hub",
+      description: "Заполняется при подключении в Quota Share.",
+    },
+  });
+  const ledger = new Ledger(bb.storage.database());
+  const peer = new Peer(ledger, {
+    read: async () => (await secrets.get()).syncKey ?? "",
+    write: async (secret) => {
+      await secrets.experimental_set({ syncKey: secret });
+    },
+  });
+  let disposed = false,
+    busy = false,
+    notice: ReturnType<typeof setTimeout> | undefined;
+  const notify = () => {
+    if (disposed || notice) return;
+    notice = setTimeout(() => {
+      notice = undefined;
+      if (!disposed) bb.realtime.publish("quota-changed", { at: Date.now() });
+    }, 180);
+  };
+  const guard = new Guard(bb, ledger, notify);
+  let error: string | null = null;
+  let since: number | undefined;
+  const evaluate = (learn = false, prior: ReturnType<Ledger["windows"]> = []) =>
+    ledger.windows(Date.now(), peer.connection()?.member).map((w) =>
+      withInsights(
+        ledger,
+        w,
+        learn,
+        prior.find((p) => p.id === w.id),
+        since,
+      ),
+    );
+  let windows = evaluate();
+  guard.refresh(windows);
+
+  const isStale = (w: QuotaWindow, now: number) =>
+    w.stale || !w.asOf || now - w.asOf > STALE_MS || (w.end !== null && now >= w.end);
+  // The rail is always mounted. Read only cached totals and project an
+  // explicit allowlist, without copying sessions, user policy or identities.
+  const compactSnapshot = (): CompactSnapshot => {
+    const now = Date.now();
+    return {
+      now,
+      attention: !!error || !!peer.connection()?.error,
+      paused: guard.paused.length,
+      windows: windows.map((w) => ({
+        ...windowSummary.parse(w),
+        stale: isStale(w, now),
+        action: w.policy.action ?? "wait",
+        partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
+        budgetWeighted: w.policy.unit === "weighted",
+        estimated: w.estimate?.reliable === false,
+      })),
+    };
+  };
+  const snapshot = (): Dashboard => ({
+    since,
+    windows: windows.map(({ group, contributions, minimum, personalMinimum, ...w }) => ({
+      ...w,
+      stale: isStale(w, Date.now()),
+    })),
+    paused: guard.paused,
+    unassigned: ledger.unassigned(),
+    hub: peer.connection(),
+    now: Date.now(),
+    error,
+  });
+  registerCli(bb, ledger, snapshot);
+  const recompute = (stage = false, learn = false) => {
+    if (disposed) return;
+    const previous = windows.filter((w) => w.blocked);
+    windows = evaluate(learn, windows);
+    guard.refresh(windows);
+    if (stage) peer.stage(windows);
+    if (
+      previous.some(
+        (old) =>
+          !windows.some(
+            (w) =>
+              w.id === old.id &&
+              w.blocked &&
+              w.policy.action === old.policy.action &&
+              w.policy.allowCompact === old.policy.allowCompact,
+          ),
+      )
+    ) {
+      void bb.experimental_hooks
+        .recheck("message.dispatch")
+        .catch(() => bb.log.debug("Quota Share: повторная проверка отложена"));
+    }
+    notify();
+  };
+  const collector = startCollector(bb, {
+    async prepare(signal) {
+      try {
+        await recoverQueuedModels(bb, ledger, signal);
+      } catch {
+        if (!signal.aborted) bb.log.debug("Quota Share: cannot confirm historical turn models");
+      }
+    },
+    async reconciled(complete) {
+      await ledger.desktop.refresh();
+      recompute(false, complete);
+    },
+    limits(data) {
+      if (!disposed) {
+        ledger.limits(data);
+        recompute();
+      }
+    },
+    usage(e) {
+      if (disposed || !ledger.ingest(e)) return;
+      recompute(true);
+      void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: остановка не подтверждена"));
+    },
+    finished(threadId, turnId) {
+      if (!disposed) guard.finished(threadId, turnId);
+    },
+  });
+  since = (
+    ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as { installed: number }
+  ).installed;
+  bb.experimental_hooks.on("message.dispatch", (ctx) => guard.dispatch(ctx));
+  const refresh = async () => {
+    try {
+      await collector.refresh();
+      error = null;
+    } catch {
+      error = "Не все данные удалось обновить. Проверьте соединение с BB.";
+    }
+  };
+  function clientOnly(ctx: { experimental_caller: { kind: string } }) {
+    if (ctx.experimental_caller.kind !== "client")
+      throw Error("Доступ к личным данным из другого плагина закрыт.");
+  }
+  bb.rpc.register(
+    rpcContract,
+    {
+      compact: (_, ctx) => {
+        clientOnly(ctx);
+        return compactSnapshot();
+      },
+      dashboard: (_, ctx) => {
+        clientOnly(ctx);
+        return snapshot();
+      },
+      preview: ({ subscription, windowId }, ctx) => {
+        clientOnly(ctx);
+        if (!ledger.find(subscription)) throw Error("Подписка не найдена");
+        return previewBeforeInstall(bb, ledger, subscription, Date.now(), windowId);
+      },
+      history: ({ subscription, period }, ctx) => {
+        clientOnly(ctx);
+        if (!ledger.find(subscription)) throw Error("Подписка не найдена");
+        return history(ledger, subscription, period);
+      },
+      thread: ({ threadId, summaryOnly }, ctx) => {
+        clientOnly(ctx);
+        return {
+          ...ledger.thread(threadId, summaryOnly),
+          periods: windows.flatMap((w) => {
+            if (w.stale || w.incomplete || w.source === "unknown") return [];
+            const sessions = w.sessions.filter((row) => !row.origin && row.threadId === threadId);
+            if (!sessions.length || sessions.some((row) => row.portion === undefined)) return [];
+            return [
+              {
+                label: w.provider + " · " + w.label,
+                portion: sessions.reduce((n, s) => n + s.portion!, 0),
+                budget: w.source === "budget",
+              },
+            ];
+          }),
+          paused: guard.paused.find((p) => p.threadId === threadId) ?? null,
+        };
+      },
+      action: async (input, ctx) => {
+        clientOnly(ctx);
+        if (busy) throw Error("Предыдущая операция ещё выполняется.");
+        busy = true;
+        try {
+          switch (input.type) {
+            case "save":
+              if (input.policy.pool && !peer.connection()) throw Error("Сначала подключите Hub.");
+              peer.invalidate();
+              ledger.configure(input.subscription, input.policy);
+              if (input.policy.includeDesktop) await refresh();
+              break;
+            case "join":
+              await peer.join(input.url, input.invite);
+              break;
+            case "disconnect":
+              await peer.disconnect();
+              break;
+            case "refresh":
+              await refresh();
+              break;
+            case "continue":
+              await guard.resume(input.threadId);
+              return snapshot();
+            case "calibrate":
+              if (input.mode !== "cancel") {
+                await refresh();
+                if (error) throw Error(error);
+                await peer.sync();
+              }
+              ledger.calibrate(input.id, input.mode);
+              break;
+          }
+          recompute(true);
+          await peer.sync();
+          recompute();
+          return snapshot();
+        } finally {
+          busy = false;
+        }
+      },
+    },
+    { experimental_discoverable: false },
+  );
+  // Reconciliation is independent of dispatch. URL and bearer token never enter thread state.
+  const beat = setInterval(() => {
+    if (!busy && !disposed)
+      void peer
+        .sync()
+        .then(() => recompute())
+        .catch(() => bb.log.debug("Quota Share: проверка отложена"));
+  }, 30_000);
+  bb.onDispose(() => {
+    disposed = true;
+    peer.invalidate();
+    guard.dispose();
+    collector.dispose();
+    ledger.desktop.dispose();
+    clearInterval(beat);
+    if (notice) clearTimeout(notice);
+  });
+}

@@ -1,0 +1,19 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      hub:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      HUB_DOMAIN: "${HUB_DOMAIN:?Set the public DNS name of your Hub}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+volumes:
+  caddy-data:
+  caddy-config:

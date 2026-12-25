@@ -1,0 +1,196 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createServer as httpsServer, request } from 'node:https'
+import { once } from 'node:events'
+import { Hub } from '../store.mjs'
+import { createHubServer } from '../server.mjs'
+import { split } from '../model.mjs'
+
+const config = {
+  me: {cap: 50, devices: {desktop: 80, laptop: 20}},
+  friend: {cap: 50, devices: {mac: 100}},
+}
+const start = Date.UTC(2030, 1, 1)
+const week = {pool:'codex', window:'7d', end:start + 7 * 86_400_000}
+const short = {pool:'codex', window:'5h', end:start + 5 * 3_600_000}
+const other = {...week, pool:'gemini'}
+const record = (used, tokens = 100, seq = 1, key = week, model = 'm1') => ({...key, used, tokens, seq, model})
+const receipt = v => [{...week, version:v}]
+const find = (result, key = week) => result.windows.find(w => w.pool === key.pool && w.window === key.window && w.end === key.end)
+const setup = t => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-quota-share-'))
+  let time = start
+  const clock = () => time
+  const state = {dir, hub:new Hub(dir, clock), advance: ms => { time += ms }, restart: () => {
+    state.hub.close()
+    state.hub = new Hub(dir, clock)
+  }}
+  state.hub.plan('codex', config)
+  state.hub.plan('gemini', {me:{cap:100,devices:{desktop:100}}})
+  t.after(() => {
+    state.hub.close()
+    rmSync(dir, {recursive:true, force:true})
+  })
+  const pair = (m,d) => state.hub.join(state.hub.invite(m,d)).token
+  return Object.assign(state, {desktop:pair('me','desktop'), laptop:pair('me','laptop'), mac:pair('friend','mac')})
+}
+
+test('manual shares, independent budgets, stale and duplicate snapshots, restart', t => {
+  const state = setup(t)
+  const {hub, desktop, laptop, mac} = state
+  const records = [record(40,400), record(10,100,1,short),record(null,200,1,other),record(25,100,1,{...week,pool:'unconfigured'})]
+  const first = hub.sync(desktop,{records})
+  assert.equal(first.windows.length,3)
+  assert.equal(find(first).allowance,40)
+  assert.equal(find(first,other).allowance,100)
+  assert.equal(find(first,other).members[0].used,null)
+  assert.equal(find(first,short).members.find(m=>m.member==='me').used,10)
+  assert.deepEqual(hub.sync(desktop,{records}),first)
+  assert.equal(find(hub.sync(laptop,{records:[record(0,0)]})).allowance,10)
+  const peer = hub.sync(mac,{records:[record(20,200)]})
+  assert.equal(peer.windows.length,2)
+  assert.equal(find(peer).allowance,50)
+  assert.equal(find(peer).members.find(m=>m.member==='me').used,40)
+  state.restart()
+  const second = state.hub.sync(desktop,{records:[record(41,410,2),record(1,10,1,week,'m2')]})
+  const stale = state.hub.sync(desktop,{records})
+  assert.deepEqual(second,stale)
+  const self = find(stale).members.find(m=>m.member==='me')
+  assert.equal(self.used,42)
+  assert.equal(self.tokens,420)
+  assert.deepEqual(self.models,[{model:'m1',tokens:410},{model:'m2',tokens:10}])
+  assert.equal(JSON.stringify(stale).includes(desktop),false)
+  assert.equal(JSON.stringify(stale).includes('laptop'),false)
+  assert.equal(JSON.stringify(state.hub.status()).includes(desktop),false)
+})
+
+test('80/20 from 10 remaining, two-phase acknowledgement, delayed delivery and rollover', t => {
+  const state = setup(t)
+  const {hub, desktop, laptop, mac} = state
+  const base = [record(40,400)]
+  const idle = [record(0,0)]
+  hub.sync(desktop,{records:base})
+  assert.throws(()=>hub.rebalance(week,'me'), /sync_all_devices/)
+  hub.sync(laptop,{records:idle})
+  const phase = hub.rebalance(week,'me')
+  assert.deepEqual(phase.grants,{desktop:40,laptop:0})
+  assert.equal(phase.version,2)
+  // A lost response or an acknowledgement for an old version cannot release funds.
+  assert.equal(find(hub.sync(desktop,{records:base,ack:receipt(2)})).allowance,40)
+  assert.equal(find(hub.sync(laptop,{records:idle,ack:receipt(1)})).allowance,0)
+  assert.equal(find(hub.sync(mac,{records:[record(3)],ack:receipt(2)})).allowance,50)
+  state.restart()
+  assert.equal(find(state.hub.sync(laptop,{records:idle,ack:receipt(2)})).allowance,2)
+  const confirmed = find(state.hub.sync(desktop,{records:base,ack:receipt(2)}))
+  assert.equal(confirmed.allowance,48)
+  assert.equal(confirmed.version,3)
+  state.advance(180_000)
+  const partial = find(state.hub.sync(laptop,{records:[record(1,10,2)]}))
+  assert.equal(partial.allowance,2)
+  assert.throws(()=>state.hub.rebalance(week,'me'),/sync_all_devices/)
+  const after = find(state.hub.sync(desktop,{records:[record(46,460,2)]}))
+  assert.equal(after.allowance,48)
+  assert.equal(after.members.find(m=>m.member==='me').used,47)
+  assert.equal(after.members.find(m=>m.member==='friend').used,3)
+  state.hub.plan('codex',{...config, me:{cap:50,devices:{desktop:60,laptop:40}}})
+  assert.equal(find(state.hub.sync(desktop,{records:[]})).allowance,48)
+  state.advance(7*86_400_000)
+  const newWeek = {...week,end:week.end+7*86_400_000}
+  const current = state.hub.sync(laptop,{records:[record(2,20,3),record(1,5,1,newWeek)]})
+  assert.equal(current.windows.length,1)
+  assert.equal(find(current,newWeek).allowance,20)
+  assert.equal(find(current,newWeek).members.find(m=>m.member==='me').tokens,5)
+})
+
+test('invalid splits, precision and manual overrun', () => {
+  assert.deepEqual(split(50,{d:80,l:20},{d:56,l:1}),{d:56,l:1})
+  const out = split(60,{a:33.33,b:33.33,c:33.34})
+  assert.ok(Math.abs(Object.values(out).reduce((a,b)=>a+b,0)-60) < 1e-8)
+})
+
+test('zero snapshots, interrupted redistribution, stale acknowledgement and explicit cancel', t => {
+  const {hub, advance, desktop, laptop} = setup(t)
+  const idle = [record(0,0,1,week,'unknown')]
+  hub.sync(desktop,{records:idle})
+  advance(150_000)
+  const usage = [record(40,400,10)]
+  const active = find(hub.sync(desktop,{records:usage}))
+  assert.deepEqual(active.members.find(m=>m.member==='me').models,[{model:'m1',tokens:400}])
+  hub.sync(laptop,{records:idle})
+  const phase = hub.rebalance(week,'me')
+  hub.sync(desktop,{records:[record(20,200,2)],ack:receipt(phase.version)})
+  const before = find(hub.sync(laptop,{records:idle,ack:receipt(phase.version)}))
+  assert.equal(before.version,phase.version)
+  assert.equal(before.allowance,0)
+  const cancel = hub.rebalance(week,'me',true)
+  assert.equal(cancel.waiting,null)
+  assert.deepEqual(cancel.grants,{desktop:40,laptop:10})
+  const after = find(hub.sync(desktop,{records:usage,ack:receipt(phase.version)}))
+  assert.equal(after.version,cancel.version)
+  assert.equal(after.allowance,40)
+})
+
+test('refuse accidental disclosures, over-allocated plans and token takeover', t => {
+  const {hub, advance, desktop} = setup(t)
+  assert.throws(()=>hub.plan('bad',{...config, me:{cap:60,devices:{d:100}}}),/member_caps/)
+  assert.throws(()=>hub.plan('bad',{me:{cap:50,devices:{d:60,l:10}}}),/device_shares/)
+  for (const privateField of ['threadId','threadTitle','prompt','account','key','path','providerKey','member']) {
+    assert.throws(()=>hub.sync(desktop,{records:[record(1),{...record(2),[privateField]:'x'}]}),/unexpected_fields/)
+  }
+  assert.equal(hub.sync(desktop,{records:[]}).windows.length,0)
+  const secret = hub.invite('temp','tablet')
+  advance(16*60_000)
+  assert.throws(()=>hub.join(secret),/invalid_invite/)
+  const fresh = hub.invite('temp','tablet')
+  const oldToken = hub.join(fresh).token
+  assert.throws(()=>hub.join(fresh),/invalid_invite/)
+  const renewed = hub.rotate('temp','tablet')
+  assert.throws(()=>hub.sync(oldToken,{records:[]}),/unauthorized/)
+  assert.equal(hub.join(renewed).device,'tablet')
+  assert.throws(()=>hub.invite('me','desktop'),/already_paired/)
+  hub.revoke('me','desktop')
+  assert.throws(()=>hub.sync(desktop,{records:[]}),/unauthorized/)
+  assert.throws(()=>hub.invite('me','desktop'),/revoked/)
+  assert.throws(()=>hub.rotate('me','desktop'),/revoked/)
+})
+
+test('HTTPS: join, sync, revocation, no public administration or peer identity injection', async t => {
+  const {hub, dir} = setup(t)
+  const cert = join(dir,'test.crt')
+  const key = join(dir,'test.key')
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert],{stdio:'ignore'})
+  const ca = readFileSync(cert)
+  const listener = createHubServer(hub).listeners('request')[0]
+  const server = httpsServer({key:readFileSync(key),cert:ca},listener)
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>server.close())
+  function post(path, body, token = '') {
+    return new Promise((resolve,reject)=>{
+      const req = request({host:'127.0.0.1',port:server.address().port,path,method:'POST',ca,agent:false,
+        headers:{'content-type':'application/json',authorization:'Bearer '+token}},res=>{
+          let data = ''
+          res.on('data',chunk=>{data+=chunk})
+          res.on('end',()=>resolve([res.statusCode,JSON.parse(data)]))
+        })
+      req.on('error',reject)
+      req.end(JSON.stringify(body))
+    })
+  }
+  const invite = hub.invite('test','new')
+  const [status, joined] = await post('/v1/join',{invite})
+  assert.equal(status,200)
+  assert.deepEqual(Object.keys(joined).sort(),['device','member','token'])
+  assert.equal((await post('/v1/join',{invite}))[0],401)
+  assert.equal((await post('/v1/plan',config,joined.token))[0],404)
+  assert.equal((await post('/v1/sync',{records:[]}))[0],401)
+  assert.equal((await post('/v1/sync',{records:[],member:'friend'},joined.token))[0],400)
+  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[]}])
+  hub.revoke('test','new')
+  assert.equal((await post('/v1/sync',{records:[]},joined.token))[0],401)
+})

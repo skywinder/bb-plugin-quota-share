@@ -1,0 +1,469 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join, relative, sep } from "node:path";
+import { parseRollout, type RolloutStep } from "./rollout.js";
+import type { Ledger } from "./ledger.js";
+import type { MacUsage, Session, Stat } from "./types.js";
+import { matchesModel } from "./collector.js";
+
+type Subscription = ReturnType<Ledger["subscriptions"]>[number];
+type Period = Subscription["periods"][number];
+type Native = { id: string; account: string; path: string; originator: string; created: number };
+type BBStep = Stat & { at: number; threadId: string; session: string; native: string | null };
+type Parsed = Awaited<ReturnType<typeof parseRollout>>;
+type FileData = { row: Native; data: Parsed };
+// Only counters and pseudonyms are persisted. No native paths, titles, account or turn IDs.
+type Entry = Stat & { at: number; key: string; uid: string; desktop: boolean };
+type Snapshot = {
+  start: number;
+  end: number;
+  checkedAt: number;
+  entries: Entry[];
+  skipped: number;
+  skippedTokens: number;
+  counterGaps: number;
+  duplicates: number;
+  partial: boolean;
+};
+type Saved = { profile: string; plan: string; windows: Snapshot[]; failed: boolean };
+const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const storage = (sub: string) => "desktop:v1:" + sub;
+const tier = (s: Subscription) => s.planLabel?.trim().toLowerCase() || "";
+const clients = new Set([
+  "composer",
+  "queue",
+  "guardian_review",
+  "remote_ios",
+  "automation_heartbeat_scheduled",
+]);
+const fields = ["tokens", "input", "output", "cacheRead", "cacheWrite", "reasoning"] as const;
+const sameCounts = (a: Stat, b: Stat) => fields.every((k) => a[k] === b[k]);
+const duration = (p: Period) => (p.end ? (p.end - p.start) / 60_000 : 0);
+function verified(step: RolloutStep, p: Period, plan: string) {
+  return (
+    !!p.asOf &&
+    !!p.end &&
+    step.at >= p.start &&
+    step.at <= p.asOf &&
+    step.at < p.end &&
+    step.plan === plan &&
+    step.resets.some((r) => r.minutes === duration(p) && Math.abs(r.end - p.end!) < 5000)
+  );
+}
+
+async function safeFile(root: string, path: string) {
+  const f = await lstat(path);
+  if (!f.isFile() || f.nlink !== 1 || !path.startsWith(root + sep) || (await realpath(path)) !== path)
+    throw Error();
+  return f;
+}
+async function inventory(root: string, start: number): Promise<Native[]> {
+  const path = join(root, "state_5.sqlite");
+  await safeFile(root, path);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  try {
+    db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
+    return db
+      .prepare(
+        `SELECT id, creator_account_id account, rollout_path path, originator,
+      COALESCE(created_at_ms,created_at*1000) created FROM threads WHERE updated_at>=?
+      AND creator_account_id IS NOT NULL AND originator IN ('bb','Codex Desktop') ORDER BY created, id`,
+      )
+      .all(Math.floor(start / 1000) - 1) as unknown as Native[];
+  } finally {
+    db.close();
+  }
+}
+
+function bbSteps(l: Ledger, sub: string, start: number, until: number) {
+  const events = l.db
+    .prepare(
+      `SELECT e.threadId, e.session,e.at,e.model,e.tokens,e.input,e.output,
+    e.cacheRead,e.cacheWrite,e.reasoning,json_extract(q.state,'$.providerThreadId') native
+    FROM aq_events e LEFT JOIN qs_scan q ON q.thread=e.threadId
+    WHERE e.sub=? AND e.at>=? AND e.at<=? ORDER BY e.at`,
+    )
+    .all(sub, start, until) as BBStep[];
+  for (const e of events)
+    if (!e.native || digest([e.threadId, e.native]).slice(0, 16) !== e.session) e.native = null;
+  return events;
+}
+
+function collect(files: FileData[], p: Period, plan: string, failed: boolean): Snapshot {
+  const entries: Entry[] = [];
+  const seen = new Set<string>();
+  let skipped = 0,
+    skippedTokens = 0,
+    counterGaps = 0,
+    duplicates = 0,
+    partial = failed;
+  for (const { row, data } of files) {
+    const key = digest(row.id).slice(0, 24);
+    skipped += data.invalid;
+    const inside = (at: number) => at >= p.start && at <= p.asOf! && at < p.end!;
+    duplicates += data.duplicateTimes.filter(inside).length;
+    counterGaps += data.partialTimes.filter(inside).length;
+    partial ||= data.invalid > 0 || counterGaps > 0;
+    for (const step of data.steps) {
+      if (step.at < p.start || step.at > p.asOf! || step.at >= p.end!) continue;
+      if (step.at < row.created) {
+        duplicates++;
+        continue;
+      }
+      if (!verified(step, p, plan)) {
+        skipped++;
+        skippedTokens += step.tokens;
+        continue;
+      }
+      // Forks can repeat earlier turns. Identical counts in two unrelated
+      // turns are legitimate, even if both landed in the same millisecond.
+      const fingerprint = digest([
+        step.turn || step.at,
+        step.total,
+        ...fields.map((k) => step[k]),
+      ]).slice(0, 32);
+      if (seen.has(fingerprint)) {
+        duplicates++;
+        continue;
+      }
+      seen.add(fingerprint);
+      const desktop = step.trigger !== null && clients.has(step.trigger);
+      if (!desktop && (row.originator !== "bb" || step.trigger !== null)) {
+        skipped++;
+        skippedTokens += step.tokens;
+        continue;
+      }
+      const { at, model, tokens, input, output, cacheRead, cacheWrite, reasoning } = step;
+      entries.push({
+        key,
+        uid: fingerprint,
+        at,
+        model,
+        tokens,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        reasoning,
+        desktop,
+      });
+    }
+  }
+  return {
+    start: p.start,
+    end: p.end!,
+    checkedAt: p.asOf!,
+    entries,
+    skipped,
+    skippedTokens,
+    counterGaps,
+    duplicates,
+    partial,
+  };
+}
+
+// A snapshot is replaced, never added to the BB journal. Rejoin on every
+// evaluation so a late BB event immediately takes precedence over a local copy.
+export class DesktopUsage {
+  private cache = new Map<string, { stamp: string; data: Parsed }>();
+  private snapshots = new Map<string, Saved>();
+  private failed = new Set<string>();
+  private controller = new AbortController();
+  private flight?: Promise<void>;
+  constructor(
+    private ledger: Ledger,
+    private root = join(homedir(), ".codex"),
+  ) {}
+  private saved(key: string) {
+    const result = this.snapshots.get(key) ?? this.ledger.get<Saved>(storage(key));
+    if (result) this.snapshots.set(key, result);
+    return result;
+  }
+  forget(key: string) {
+    this.ledger.set(storage(key), undefined);
+    this.snapshots.delete(key);
+    this.failed.delete(key);
+    this.cache.clear();
+  }
+  dispose() {
+    this.controller.abort();
+    this.cache.clear();
+    this.snapshots.clear();
+  }
+  private async read(row: Native) {
+    const signal = this.controller.signal;
+    signal.throwIfAborted();
+    const path = row.path,
+      parts = relative(this.root, path).split(sep);
+    if (
+      !["sessions", "archived_sessions"].includes(parts[0]) ||
+      parts.length < 2 ||
+      !/^[a-z0-9-]{1,96}$/i.test(row.id) ||
+      !basename(path).endsWith("-" + row.id + ".jsonl") ||
+      !Number.isSafeInteger(row.created) ||
+      join(this.root, ...parts) !== path
+    )
+      throw Error();
+    const f = await safeFile(this.root, path);
+    const stamp = digest([row.account, row.originator, f.dev, f.ino, f.ctimeMs, f.mtimeMs, f.size]);
+    const previous = this.cache.get(row.id);
+    if (previous?.stamp === stamp) return previous.data;
+    const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const actual = await fd.stat();
+      if (!actual.isFile() || f.ino !== actual.ino || f.dev !== actual.dev) throw Error();
+      const data = await parseRollout(fd, row, signal);
+      signal.throwIfAborted();
+      this.cache.set(row.id, { stamp, data });
+      return data;
+    } finally {
+      await fd.close();
+    }
+  }
+  refresh() {
+    return (this.flight ??= this.scan().finally(() => {
+      this.flight = undefined;
+    }));
+  }
+  private async scan() {
+    const signal = this.controller.signal;
+    const targets = this.ledger
+      .subscriptions()
+      .filter((s) => s.provider === "codex" && s.active && s.policy.includeDesktop && !s.policy.pool);
+    const live = new Set<string>();
+    for (const s of targets) {
+      if (signal.aborted) return;
+      const saved = this.saved(s.key);
+      try {
+        const plan = tier(s);
+        const periods = s.periods.filter(
+          (p) =>
+            p.end &&
+            p.asOf &&
+            p.start <= p.asOf &&
+            p.end > p.asOf &&
+            [300, 1440, 10080].includes(duration(p)),
+        );
+        if (!s.account || !plan || !periods.length) throw Error();
+        const start = Math.min(...periods.map((p) => p.start));
+        const events = bbSteps(this.ledger, s.key, start, Math.max(...periods.map((p) => p.asOf!)));
+        const all = await inventory(this.root, start);
+        const byId = new Map(all.map((r) => [r.id, r]));
+        // An account's BB fingerprint and Codex creator ID are different
+        // namespaces. Pin a local profile only via a real matching BB step.
+        const anchors = new Set(
+          events
+            .map((e) => e.native && byId.get(e.native)?.account)
+            .filter(Boolean)
+            .map((id) => digest(id)),
+        );
+        if (anchors.size > 1 || (saved && anchors.size && !anchors.has(saved.profile))) throw Error();
+        const profile = saved?.profile ?? [...anchors][0];
+        if (!profile) throw Error();
+        const files: FileData[] = [];
+        let failure = false;
+        for (const row of all) {
+          if (!row.account || digest(row.account) !== profile) continue;
+          live.add(row.id);
+          try {
+            files.push({ row, data: await this.read(row) });
+          } catch {
+            signal.throwIfAborted();
+            failure = true;
+          }
+        }
+        signal.throwIfAborted();
+        if (
+          !saved &&
+          !files.some(({ row, data }) =>
+            events.some(
+              (e) =>
+                e.native === row.id &&
+                data.steps.some(
+                  (step) =>
+                    Math.abs(step.at - e.at) <= 1000 &&
+                    step.at >= row.created &&
+                    sameCounts(step, e) &&
+                    periods.some((p) => verified(step, p, plan)),
+                ),
+            ),
+          )
+        )
+          throw Error();
+        const windows = periods.map((p) => {
+          const next = collect(files, p, plan, failure);
+          const old =
+            saved?.plan === plan && saved.windows.find((w) => w.start === p.start && w.end === p.end);
+          if (old) {
+            // Never lose previously verified spend on rotation, deletion
+            // or an interrupted read. Retire these counters at reset.
+            const keys = new Set(next.entries.map((e) => e.uid));
+            for (const entry of old.entries)
+              if (!keys.has(entry.uid) && entry.at <= next.checkedAt) {
+                next.entries.push(entry);
+                next.partial = true;
+              }
+          }
+          return next;
+        });
+        const current = this.ledger.find(s.key);
+        if (
+          !current?.active ||
+          !current.policy.includeDesktop ||
+          current.policy.pool ||
+          tier(current) !== plan ||
+          this.saved(s.key) !== saved
+        )
+          continue;
+        const result = { profile, plan, windows, failed: false };
+        // Do not rewrite a whole week to the WAL on every idle timer tick.
+        // A restart uses the last durable time until the first successful scan.
+        const unchanged =
+          saved &&
+          !saved.failed &&
+          plan === saved.plan &&
+          windows.length === saved.windows.length &&
+          windows.every((w, i) => {
+            const old = saved.windows[i];
+            return (
+              w.start === old.start &&
+              w.end === old.end &&
+              w.skipped === old.skipped &&
+              w.counterGaps === old.counterGaps &&
+              w.skippedTokens === old.skippedTokens &&
+              w.partial === old.partial &&
+              w.duplicates === old.duplicates &&
+              w.entries.length === old.entries.length &&
+              w.entries.every((e, j) => {
+                const prior = old.entries[j];
+                return (
+                  prior.uid === e.uid &&
+                  prior.at === e.at &&
+                  prior.key === e.key &&
+                  prior.desktop === e.desktop &&
+                  prior.model === e.model
+                );
+              })
+            );
+          });
+        if (!unchanged) this.ledger.set(storage(s.key), result);
+        this.snapshots.set(s.key, result);
+        this.failed.delete(s.key);
+      } catch {
+        if (signal.aborted) return;
+        this.failed.add(s.key);
+        if (saved && !saved.failed && this.snapshots.get(s.key) === saved) {
+          saved.failed = true;
+          this.ledger.set(storage(s.key), saved);
+        }
+      }
+    }
+    for (const id of this.cache.keys()) if (!live.has(id)) this.cache.delete(id);
+  }
+
+  append(
+    s: Subscription,
+    p: Period,
+    sessions: Session[],
+    family: string | undefined,
+    now: number,
+  ): MacUsage | undefined {
+    if (!s.policy.includeDesktop || s.provider !== "codex" || s.policy.pool) return;
+    const state = this.saved(s.key);
+    const win =
+      s.active &&
+      state?.plan === tier(s) &&
+      state.windows.find((w) => w.start === p.start && w.end === p.end && w.checkedAt <= now);
+    const mac: MacUsage = {
+      bbTokens: sessions.reduce((n, t) => n + t.tokens, 0),
+      desktopTokens: 0,
+      bbUsed: null,
+      desktopUsed: null,
+      matchedTokens: 0,
+      beforeInstall: 0,
+      skipped: 0,
+      reviewTokens: 0,
+      duplicates: 0,
+      checkedAt: null,
+      status:
+        this.failed.has(s.key) || !s.active || !p.end || ![300, 1440, 10080].includes(duration(p))
+          ? "unavailable"
+          : "pending",
+    };
+    if (!win) return mac;
+    mac.checkedAt = win.checkedAt;
+    mac.status =
+      win.partial || !!win.skipped || state?.failed || now - win.checkedAt > 180000
+        ? "partial"
+        : "ready";
+    mac.skipped = win.skipped;
+    mac.skippedTokens = win.skippedTokens;
+    mac.counterGaps = win.counterGaps;
+    mac.duplicates = win.duplicates;
+    const installed = (
+      this.ledger.db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as {
+        installed: number;
+      }
+    ).installed;
+    const recorded = bbSteps(this.ledger, s.key, p.start, Math.min(now, win.end - 1));
+    const byTokens = new Map<number, BBStep[]>();
+    for (const e of recorded) {
+      const list = byTokens.get(e.tokens) ?? [];
+      list.push(e);
+      byTokens.set(e.tokens, list);
+    }
+    const grouped = new Map<string, Session>();
+    for (const e of win.entries) {
+      if (family && !matchesModel(e.model, family)) continue;
+      const candidates = byTokens.get(e.tokens);
+      const match =
+        candidates?.findIndex(
+          (r) =>
+            Math.abs(r.at - e.at) <= 1000 &&
+            (r.native ? digest(r.native).slice(0, 24) === e.key : sameCounts(r, e)),
+        ) ?? -1;
+      if (match >= 0) {
+        candidates!.splice(match, 1);
+        mac.matchedTokens += e.tokens;
+        continue;
+      }
+      // BB owns its post-install events even before its stream catches up.
+      if (!e.desktop && e.at >= installed) {
+        mac.skipped++;
+        mac.skippedTokens += e.tokens;
+        mac.status = "partial";
+        continue;
+      }
+      if (e.at < installed) mac.beforeInstall += e.tokens;
+      if (e.desktop) mac.desktopTokens += e.tokens;
+      else mac.bbTokens += e.tokens;
+      if (e.model === "codex-auto-review") mac.reviewTokens += e.tokens;
+      const origin = e.desktop ? "desktop" : "bb-history";
+      const key = JSON.stringify([origin, e.key, e.model]);
+      const row: Session = grouped.get(key) ?? {
+        origin,
+        threadId: origin + "-" + e.key,
+        session: e.key,
+        title: e.desktop ? "Codex Desktop" : "BB до установки",
+        last: 0,
+        eventCount: 0,
+        model: e.model,
+        tokens: 0,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        reasoning: 0,
+      };
+      for (const field of fields) row[field] += e[field];
+      row.last = Math.max(e.at, row.last);
+      row.eventCount = (row.eventCount ?? 0) + 1;
+      grouped.set(key, row);
+    }
+    for (const row of grouped.values()) sessions.push(row);
+    return mac;
+  }
+}

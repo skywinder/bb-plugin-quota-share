@@ -1,0 +1,151 @@
+import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
+import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_POLICY, Ledger, STALE_MS, subKey } from "../ledger.js";
+import plugin from "../server.js";
+import type { CompactSnapshot, Dashboard } from "../types.js";
+
+const dispose: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const fn of dispose.splice(0)) await fn();
+  vi.useRealTimers();
+});
+
+const meta = { provider: "codex", host: "private-host", account: "private-account" };
+function fixture() {
+  // The collector's boot timer must not run during a read-only RPC.
+  vi.useFakeTimers();
+  const usageLimits = vi.fn(async () => ({}));
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "quota-share-peers",
+    sdk: {
+      hosts: { list: async () => [] },
+      threads: { list: async () => [] },
+      system: { usageLimits },
+    },
+  });
+  dispose.push(() => harness.lifecycle.dispose());
+  const ledger = new Ledger(bb.storage.database());
+  const now = Date.now();
+  ledger.limits({
+    ...meta,
+    at: now,
+    planLabel: "Pro",
+    windows: [
+      { label: "Weekly limit", used: 78, end: now + 5 * 86400_000 },
+      { label: "5h", used: 92, end: now + 3600_000 },
+    ],
+  });
+  ledger.ingest({
+    ...meta,
+    at: now - 500,
+    id: "private-event",
+    threadId: "private-thread",
+    session: "private-session",
+    title: "private-title",
+    model: "gpt-6.3-astra",
+    tokens: 100000,
+    input: 100000,
+    cacheRead: 0,
+    cacheWrite: 0,
+    output: 0,
+    reasoning: 0,
+  });
+  const read = () => harness.callRpc("compact") as Promise<CompactSnapshot>;
+  return { bb, harness, ledger, read, usageLimits, now };
+}
+
+it("serves a cached, client-only projection with the same active periods as the dashboard", async () => {
+  const { bb, harness, ledger, read, usageLimits, now } = fixture();
+  await plugin(bb);
+  const snapshot = (await harness.callRpc("dashboard")) as Dashboard;
+  const row = snapshot.windows[0];
+  expect(row.sessions[0].title).toBe("private-title");
+  const before = ledger.db.serialize();
+  const result = await read();
+  expect(result).toEqual(JSON.parse(JSON.stringify(result)));
+  expect(result).toMatchObject({ now, attention: false, paused: 0 });
+  expect(result.windows).toHaveLength(2);
+  expect(result.windows[0]).toEqual({
+    id: row.id,
+    subscription: row.subscription,
+    provider: "codex",
+    label: "Weekly limit",
+    start: row.start,
+    end: row.end,
+    asOf: now,
+    stale: false,
+    approximateStart: false,
+    incomplete: false,
+    total: 78,
+    used: row.used,
+    personalUsed: row.personalUsed,
+    cap: 50,
+    allowance: 50,
+    source: "automatic",
+    tokens: 100000,
+    blocked: false,
+    warning: false,
+    shared: false,
+    action: "wait",
+    partial: false,
+    budgetWeighted: false,
+    estimated: true,
+  });
+  expect(JSON.stringify(result)).not.toMatch(/private-|gpt-6|policy|models|sessions|account|url/);
+  vi.setSystemTime(now + STALE_MS + 1);
+  expect((await read()).windows.every((w) => w.stale)).toBe(true);
+  expect(usageLimits).not.toHaveBeenCalled();
+  expect(ledger.db.serialize()).toEqual(before);
+  await expect(
+    harness.callRpc("compact", null, {
+      experimental_caller: { kind: "plugin", pluginId: "another" },
+    }),
+  ).rejects.toThrow(/другого плагина/);
+  await expect(harness.callRpc("compact", { includeSessions: true })).rejects.toThrow();
+});
+
+it("exposes only a pause count and a connection warning, and retains the device ceiling", async () => {
+  const { bb, harness, ledger, read } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, device: 50, budget: 4, unit: "weighted" });
+  ledger.set("connection", {
+    member: "private-member",
+    device: "private-device",
+    url: "https://private-url",
+    error: "private-error",
+    lastSync: null,
+  });
+  await plugin(bb);
+  const run = harness.registrations.hooks["message.dispatch"]!;
+  expect(
+    (
+      await run(
+        makeMessageDispatchHookContext({
+          host: { id: meta.host },
+          thread: { id: "private-request", providerId: meta.provider },
+          initiator: "user",
+          requestedExecution: { providerId: meta.provider, model: "gpt-6.3-astra" },
+        }),
+      )
+    ).action,
+  ).toBe("wait");
+  const result = await read();
+  expect(result.paused).toBe(1);
+  expect(result.attention).toBe(true);
+  expect(result.windows[0]).toMatchObject({
+    blocked: true,
+    budgetWeighted: true,
+    estimated: false,
+    allowance: 25,
+    used: 25,
+  });
+  expect(JSON.stringify(result)).not.toContain("private-");
+});
+
+it("marks incomplete Desktop snapshots without exporting local diagnostics", async () => {
+  const { ledger, bb, read } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, includeDesktop: true, action: "notify" });
+  await plugin(bb);
+  const result = await read();
+  expect(result.windows[0]).toMatchObject({ partial: true, incomplete: false, action: "notify" });
+  expect(result.windows[0]).not.toHaveProperty("mac");
+});

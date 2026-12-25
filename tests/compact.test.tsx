@@ -1,0 +1,125 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { it, expect } from "vitest";
+import type { CompactWindow, CompactSnapshot } from "../types.js";
+import { Mini, UsageGrid, grouped, periodName, remaining, badge, priority } from "../ui/Compact.js";
+
+const now = Date.UTC(2026, 11, 25, 9);
+const codex: CompactWindow = {
+  id: "weekly",
+  subscription: "one",
+  provider: "codex",
+  label: "Weekly limit",
+  start: now - 60000,
+  end: now + 3 * 86400000,
+  asOf: now,
+  stale: false,
+  total: 97,
+  used: 71.94,
+  personalUsed: 71.94,
+  cap: 50,
+  allowance: 50,
+  source: "automatic",
+  blocked: true,
+  shared: false,
+  action: "wait",
+  estimated: true,
+  partial: true,
+  tokens: 78000000,
+  budgetWeighted: false,
+};
+const other = {
+  ...codex,
+  provider: "antigravity-plus",
+  subscription: "another",
+  total: 0,
+  used: null,
+  personalUsed: null,
+  source: "unknown" as const,
+  blocked: false,
+  partial: false,
+  estimated: false,
+};
+const many = [
+  codex,
+  ...["Gemini 5h", "Claude/GPT 7d", "Gemini 7d", "Claude/GPT 5h"].map((label, i) => ({
+    ...other,
+    id: "x" + i,
+    label,
+    end: i === 2 ? now + 7200000 : null,
+  })),
+];
+const data = (windows: CompactWindow[]): CompactSnapshot => ({
+  windows,
+  now,
+  paused: 0,
+  attention: false,
+});
+const render = (windows: CompactWindow[], folded = false, mine = false) =>
+  renderToStaticMarkup(
+    <UsageGrid windows={windows} now={now} onSelect={() => {}} mine={mine} folded={folded} />,
+  );
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+it("compacts window names and groups only by subscription, never adding overlapping periods", () => {
+  expect(periodName(codex)).toEqual({ family: "", period: "7д" });
+  expect(periodName({ ...codex, label: "Codex 5 часов" })).toEqual({ family: "", period: "5ч" });
+  expect(periodName({ ...codex, label: "Claude/GPT 7d" })).toEqual({
+    family: "Claude/GPT",
+    period: "7д",
+  });
+  expect(periodName({ ...codex, label: "Team Standard" }).period).toBe("Team Standard");
+  const rows = grouped([...many, { ...codex, id: "dup", subscription: "two" }]);
+  expect(rows.map((g) => g.rows.length)).toEqual([1, 4, 1]);
+  expect(rows[0].hint).not.toBe(rows[2].hint);
+  expect(rows[1].rows.map((w) => w.label)).toEqual([
+    "Gemini 5h",
+    "Gemini 7d",
+    "Claude/GPT 7d",
+    "Claude/GPT 5h",
+  ]);
+  const html = render(many);
+  expect(html.match(/<button /g)).toHaveLength(5);
+  expect(text(html).match(/Antigravity\+/g)).toHaveLength(1);
+  expect(text(html).match(/Claude\/GPT/g)).toHaveLength(1);
+  expect(text(html)).toContain("Сброс · Gemini 7д");
+});
+
+it("keeps provider and personal percentages separate, including overruns and unknowns", () => {
+  expect(text(render([codex]))).toContain("97%");
+  expect(text(render([codex], false, true))).toContain("≈144%");
+  expect(text(render([other], false, true))).not.toContain("0%");
+  expect(text(render([other]))).toContain("0%");
+  expect(render([{ ...codex, total: null }])).toContain("aq-missing");
+  expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
+  expect(badge(data(many))).toMatchObject({ text: "≈72%", tone: "critical" });
+  expect(badge(data(many))?.label).toContain("≈71,9% из 50%");
+  expect(badge(data([{ ...codex, stale: true }]))?.text).toBe("!");
+  expect(badge(data([]))).toBeNull();
+});
+
+it("keeps one urgent row and its own reset when folded, preserves every row in the full widget", () => {
+  const html = render(many, true);
+  expect(html.match(/<button /g)).toHaveLength(1);
+  expect(text(html)).toContain("Сброс · Codex 7д");
+  const mini = renderToStaticMarkup(
+    <Mini data={data(many)} open={() => {}} refresh={() => {}} busy={false} />,
+  );
+  expect(text(mini)).toContain("≈71,9% из 50%");
+  expect(mini).toContain("Свернуть до одного лимита");
+  expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
+});
+
+it("does not turn an old or local calendar reading into a live provider reset", () => {
+  expect(remaining(null, now)).toBe("—");
+  expect(remaining(now, now)).toBe("↻");
+  expect(remaining(now + 61000, now)).toBe("2м");
+  expect(remaining(now + 3900000, now)).toBe("1ч 5м");
+  expect(remaining(now + 90000000, now)).toBe("1д 1ч");
+  const expired = { ...codex, end: now };
+  expect(priority([expired, other], now)).toBe(other);
+  expect(text(render([expired]))).not.toContain("97%");
+  expect(badge(data([expired]))).toBeNull();
+  const local = { ...other, label: "Месяц UTC", asOf: null, stale: true, total: null, end: now + 60000 };
+  expect(text(render([local]))).toContain("Сброс неизвестен");
+  expect(text(render([local, codex]))).toContain("Сброс · Codex");
+});

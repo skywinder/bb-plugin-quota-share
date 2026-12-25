@@ -1,0 +1,102 @@
+export class HubError extends Error {
+  constructor(code, status = 400) {
+    super(code)
+    this.status = status
+  }
+}
+
+export function requireThat(ok, code = 'invalid_request', status = 400) {
+  if (!ok) throw new HubError(code, status)
+}
+
+export function identifier(s) {
+  requireThat(typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(s), 'invalid_id')
+  return s
+}
+
+function plain(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+export function fields(obj, names) {
+  requireThat(plain(obj) && Object.keys(obj).length === names.length && names.every(k => Object.hasOwn(obj, k)), 'unexpected_fields')
+}
+
+function percent(n) {
+  return Number.isFinite(n) && n >= 0 && n <= 100
+}
+
+function basisPoints(n) {
+  requireThat(percent(n) && Math.abs(n * 100 - Math.round(n * 100)) < 1e-8, 'invalid_percentage')
+  return Math.round(n * 100)
+}
+
+export function validatePlan(plan) {
+  requireThat(plain(plan) && Object.keys(plan).length > 0, 'empty_plan')
+  let total = 0
+  for (const [member, item] of Object.entries(plan)) {
+    identifier(member)
+    fields(item, ['cap', 'devices'])
+    total += basisPoints(item.cap)
+    requireThat(plain(item.devices), 'missing_devices')
+    let sum = 0
+    for (const [device, share] of Object.entries(item.devices)) {
+      identifier(device)
+      sum += basisPoints(share)
+    }
+    requireThat(sum === 10000, 'device_shares_must_sum_to_100')
+  }
+  requireThat(total <= 10000, 'member_caps_exceed_100')
+}
+
+function label(s, maxLength) {
+  return typeof s === 'string' && s.length > 0 && s.length <= maxLength && s.trim() === s && !/[\u0000-\u001f\u007f-\u009f]/.test(s)
+}
+
+export function windowKey(item) {
+  identifier(item.pool)
+  requireThat(label(item.window, 100), 'invalid_window')
+  requireThat(Number.isSafeInteger(item.end) && item.end > 0, 'invalid_reset')
+  return [item.pool, item.window, item.end]
+}
+
+export function validateSync(payload) {
+  fields(payload, Object.hasOwn(payload ?? {}, 'ack') ? ['records', 'ack'] : ['records'])
+  const {records, ack = []} = payload
+  requireThat(Array.isArray(records) && records.length <= 2048 && Array.isArray(ack) && ack.length <= 2048, 'invalid_batch')
+  for (const r of records) {
+    fields(r, ['pool', 'window', 'end', 'model', 'seq', 'tokens', 'used'])
+    windowKey(r)
+    requireThat(label(r.model, 128), 'invalid_model')
+    requireThat(Number.isSafeInteger(r.seq) && r.seq >= 0 && Number.isSafeInteger(r.tokens) && r.tokens >= 0, 'invalid_counter')
+    requireThat(r.used === null || percent(r.used), 'invalid_usage')
+  }
+  for (const a of ack) {
+    fields(a, ['pool', 'window', 'end', 'version'])
+    windowKey(a)
+    requireThat(Number.isSafeInteger(a.version) && a.version >= 0, 'invalid_version')
+  }
+}
+
+export function totalUsed(rows) {
+  if (rows.some(r => r.used === null && r.tokens > 0)) return null
+  return Math.min(100, rows.reduce((sum, r) => sum + (r.used ?? 0), 0))
+}
+
+// All grants are absolute ceilings for the current period, not top-ups.
+// Split only the unspent remainder. Integer arithmetic bounds rounding drift.
+export function split(cap, devices, spent = {}) {
+  const units = 1_000_000
+  const names = Object.keys(devices).sort()
+  const base = names.map(id => Math.ceil((spent[id] ?? 0) * units))
+  const remaining = Math.max(0, Math.round(cap * units) - base.reduce((a, b) => a + b, 0))
+  let cumulative = 0
+  let allocated = 0
+  return Object.fromEntries(names.map((id, i) => {
+    cumulative += basisPoints(devices[id])
+    const next = Math.floor(remaining * cumulative / 10000)
+    const allowance = Math.min(100, (base[i] + next - allocated) / units)
+    allocated = next
+    return [id, allowance]
+  }))
+}
