@@ -1,3 +1,6 @@
+import { distribution, Distribution } from "../ui/Distribution.js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import {
@@ -539,4 +542,98 @@ it("starts a separate shared week on an early provider reset, preserving the pro
     mac: { desktopTokens: 150, bbTokens: 25 },
   });
   expect(db.prepare("SELECT SUM(tokens) tokens FROM aq_events").get()).toEqual({ tokens: 10e6 + 25 });
+});
+
+it("separates owner BB+Desktop, guest BB and outside activity, applying a personal BB pause only", async () => {
+  const { ledger, root, poll, file } = setup();
+  const hub = new Hub(join(root, "test-only"));
+  cleanup.unshift(() => hub.close());
+  const pool = "codex";
+  hub.plan(pool, { owner: { cap: 85, devices: { mac: 100 } }, friend: { cap: 15, devices: { bb: 100 } } });
+  const peerFor = async (l: Ledger, member: string, device: string) => {
+    let secret: string | null = null;
+    const p = new Peer(
+      l,
+      {
+        read: async () => secret ?? "",
+        write: async (s) => {
+          secret = s;
+        },
+      },
+      async (_, route, body, token) => {
+        if (route === "/v1/join") return hub.join((body as { invite: string }).invite);
+        return hub.sync(token, body);
+      },
+    );
+    await p.join("https://example.org", hub.invite(member, device));
+    return p;
+  };
+  const p = await peerFor(ledger, "owner", "mac");
+  const policy = { ...DEFAULT_POLICY, pool, autoPause: "always" as const, device: 100 };
+  const conf = { ...policy, personal: 85, includeDesktop: true, shareDesktop: true };
+  ledger.configure(key, conf);
+  file("desktop", events(now - 100, 2e6, "composer"));
+  poll(now, end, 50);
+  await ledger.desktop.refresh();
+  await p.sync();
+  const render = () => {
+    const t = Date.now();
+    const w = withInsights(ledger, ledger.windows(t, "owner")[0]);
+    const props = { w, now: t, hub: p.connection() };
+    const text = renderToStaticMarkup(createElement(Distribution, props))
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return { d: distribution(props), w, text };
+  };
+  expect(render().text).toBe("Подписка 50% Я ≈30% Другие ≈20%");
+  expect(render().d).toMatchObject({ me: 30, others: 20, peers: [] });
+  const db = new Database(":memory:");
+  cleanup.push(() => {
+    db.close();
+  });
+  const guest = new Ledger(db, root);
+  const q = await peerFor(guest, "friend", "bb");
+  const usage = (total: number) =>
+    guest.limits({
+      ...meta,
+      planLabel: "Pro",
+      at: Date.now(),
+      windows: [{ label: "Weekly limit", end: end + 1000, used: total }],
+    });
+  usage(50);
+  guest.configure(key, { ...policy, personal: 15 });
+  const add = (id: string, tokens: number) =>
+    guest.ingest({
+      ...meta,
+      id,
+      threadId: "guest",
+      at: now - 200,
+      model,
+      input: tokens,
+      tokens,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 0,
+    });
+  add("first", 2e6);
+  await q.sync();
+  await p.sync();
+  expect(render().d).toMatchObject({ me: 30, friend: 5, others: 15 });
+  poll(Date.now(), end, 70);
+  usage(70);
+  await ledger.desktop.refresh();
+  await p.sync();
+  expect(render().d).toMatchObject({ me: 30, friend: 5, others: 35 });
+  add("second", 4e6);
+  await q.sync();
+  await p.sync();
+  await q.sync();
+  const f = withInsights(guest, guest.windows(Date.now(), "friend")[0]);
+  expect(f).toMatchObject({ blocked: true, cap: 15, used: 15, tokens: 6e6 });
+  const { d, w } = render();
+  expect(d).toMatchObject({ me: 30, friend: 15, others: 25 });
+  expect(w).toMatchObject({ blocked: false, tokens: 12e6, mac: { bbTokens: 10e6, desktopTokens: 2e6 } });
+  expect(render().text).toBe("Подписка 70% Я ≈30% Друг ≈15% Другие ≈25%");
 });
