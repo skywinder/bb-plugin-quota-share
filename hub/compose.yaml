@@ -6,6 +6,7 @@ services:
     environment:
       HUB_INVITE_FROM: "${HUB_INVITE_FROM:-}"
       HUB_INVITE_TO: "${HUB_INVITE_TO:-}"
+      HUB_QUOTA_FROM: "${HUB_QUOTA_FROM:-}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:

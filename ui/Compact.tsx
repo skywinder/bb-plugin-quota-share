@@ -179,98 +179,74 @@ export function badge(data: CompactSnapshot) {
   };
 }
 
-// The two scales have different denominators. A provider bar may show
-// an allocation on the same scale. A local token budget never belongs on it.
 const bounded = (n: number) => Math.max(0, Math.min(100, n));
-export function QuotaTrack({
-  value,
-  mine,
+export type Part = { value: number | null; kind: "me" | "peer" };
+// One scale everywhere: the whole bar is the subscription and the tick is my
+// quota. Known shares come first. A remainder nobody can attribute is hatched,
+// and shares that contradict the reported total are not drawn at all.
+export function UsageBar({
+  total,
+  parts = [],
+  attributed = false,
   cap,
-  tone,
-  strip = false,
-  stale = false,
+  tone = "good",
   label,
 }: {
-  value: number | null;
-  mine: boolean;
+  total: number | null;
+  parts?: Part[];
+  attributed?: boolean;
   cap: number | null;
-  tone: string;
-  strip?: boolean;
-  stale?: boolean;
+  tone?: string;
   label?: string;
 }) {
-  const known = value != null && Number.isFinite(value) && !stale;
-  const end = known ? bounded(value) : 0;
-  const marker = !known ? null : mine ? end : cap != null && cap > 0 ? bounded(cap) : null;
+  const known = total !== null && Number.isFinite(total);
+  const end = known ? bounded(total) : 0;
+  const shares = parts.filter((p) => p.value !== null && Number.isFinite(p.value) && p.value > 0);
+  const sum = shares.reduce((n, p) => n + p.value!, 0);
+  const fits = sum <= end + 1e-6;
+  const left = fits ? Math.max(0, end - sum) : end;
+  const meter = !!label && known;
   return (
     <span
-      className={["aq-track", strip ? "aq-status-track" : "", known ? tone : "aq-missing"]
-        .filter(Boolean)
-        .join(" ")}
-      role={label && known ? "meter" : undefined}
-      aria-hidden={label && known ? undefined : true}
-      aria-label={label && known ? label + (mine ? " · My quota" : " · Plan") : undefined}
-      aria-valuemin={label && known ? 0 : undefined}
-      aria-valuemax={label && known ? 100 : undefined}
-      aria-valuenow={label && known ? end : undefined}
-      aria-valuetext={label && known ? percent(value) : undefined}
+      className={"aq-track " + (known ? tone : "aq-missing")}
+      role={meter ? "meter" : undefined}
+      aria-hidden={meter ? undefined : true}
+      aria-label={meter ? label : undefined}
+      aria-valuemin={meter ? 0 : undefined}
+      aria-valuemax={meter ? 100 : undefined}
+      aria-valuenow={meter ? end : undefined}
+      aria-valuetext={meter ? percent(total) : undefined}
     >
-      {known && <span style={{ width: end + "%" }} />}
-      {marker !== null && (
-        <i
-          aria-hidden="true"
-          className={"aq-mark " + (mine ? "aq-used" : "aq-cap")}
-          style={{ left: marker + "%" }}
-        />
+      {known && (
+        <span className="aq-fill">
+          {fits &&
+            shares.map((p, i) => (
+              <i key={i} className={"aq-" + p.kind} style={{ width: p.value + "%" }} />
+            ))}
+          {left > 1e-6 && (
+            <i
+              className={fits && attributed ? "aq-rest" : "aq-unknown"}
+              style={{ width: +left.toFixed(6) + "%" }}
+            />
+          )}
+        </span>
+      )}
+      {known && cap != null && cap > 0 && cap < 100 && (
+        <i aria-hidden="true" className="aq-mark" style={{ left: bounded(cap) + "%" }} />
       )}
     </span>
   );
 }
 
-export function useBarScale() {
-  const key = "quota-share:mine";
-  const [mine, setMine] = useState(() => {
-    try {
-      return localStorage.getItem(key) === "1";
-    } catch {
-      return false;
-    }
-  });
-  return [
-    mine,
-    (next: boolean) => {
-      setMine(next);
-      try {
-        localStorage.setItem(key, next ? "1" : "0");
-      } catch {
-        /* Session-only in a restricted view. */
-      }
-    },
-  ] as const;
-}
-
 type GridProps = {
   windows: readonly Row[];
   now: number;
-  chosen?: string;
   onSelect: (id: string) => void;
-  mine?: boolean;
-  wide?: boolean;
   folded?: boolean;
-  expanded?: boolean;
 };
-export function UsageGrid({
-  windows,
-  now,
-  chosen,
-  onSelect,
-  mine = false,
-  wide = false,
-  folded = false,
-  expanded,
-}: GridProps) {
+export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps) {
   const [focus, highlight] = useState<string>();
-  const current = windows.find((w) => w.id === chosen) ?? priority(windows, now) ?? windows[0];
+  const current = priority(windows, now) ?? windows[0];
   const visible = folded && current ? [current] : windows;
   const nearest = visible
     .filter((w) => w.end && w.end > now && !old(w, now) && !w.approximateStart && !isLocalMonth(w))
@@ -278,21 +254,7 @@ export function UsageGrid({
   const reset = visible.find((w) => w.id === focus) ?? nearest ?? (folded ? current : undefined);
   if (!windows.length) return <small>No plans</small>;
   return (
-    <div
-      className={"aq-grid" + (wide ? " aq-wide" : "") + (mine ? " aq-mine" : "")}
-      role="group"
-      aria-label="Plans and periods"
-    >
-      {wide && (
-        <div className="aq-line aq-heading" aria-hidden="true">
-          <span className="aq-name">Provider</span>
-          <span>Period</span>
-          <span className="aq-barhead">{mine ? "Mine" : "Plan"}</span>
-          <span className="aq-personal">Me / cap</span>
-          <span className="aq-tokens">Tokens</span>
-          <span className="aq-time">Reset</span>
-        </div>
-      )}
+    <div className="aq-grid" role="group" aria-label="Plans and periods">
       {grouped(visible).map((g) => {
         const hasFamily = g.rows.some((w) => !!periodName(w).family);
         return (
@@ -305,10 +267,9 @@ export function UsageGrid({
             )}
             {g.rows.map((w, i) => {
               const { family, period } = periodName(w);
-              const label = family || g.name;
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
               const stale = old(w, now);
-              const value = expired(w, now) || stale ? null : mine ? ownRatio(w) : w.total;
+              const value = expired(w, now) || stale ? null : w.total;
               const tone =
                 w.blocked || (value != null && value >= 100)
                   ? "danger"
@@ -316,23 +277,12 @@ export function UsageGrid({
                     ? "warn"
                     : "good";
               const detail = description(w, now);
-              const readout =
-                value != null && value >= 1000
-                  ? "999+%"
-                  : percent(
-                      value != null && value >= 100 ? Math.round(value) : value,
-                      mine && w.source !== "budget",
-                    );
               return (
                 <button
                   type="button"
                   key={w.id}
                   title={summary(w, now, g.hint)}
                   aria-label={g.hint ? g.hint + " · " + detail : detail}
-                  aria-pressed={wide ? w.id === chosen : undefined}
-                  aria-expanded={
-                    wide && expanded !== undefined ? w.id === chosen && expanded : undefined
-                  }
                   className={"aq-line" + (stale ? " aq-old" : "")}
                   onClick={() => onSelect(w.id)}
                   onMouseEnter={() => highlight(w.id)}
@@ -343,49 +293,40 @@ export function UsageGrid({
                   <span className={"aq-name" + (hasFamily ? " aq-sub" : "")}>
                     {!same && (
                       <span className="clip">
-                        {label}
+                        {family || g.name}
                         {!hasFamily && g.hint && " · " + g.hint}
                       </span>
                     )}
-                    {w.blocked ? (
+                    {w.blocked && (
                       <b aria-hidden="true" className="danger">
                         {action(w) === "reject" ? "⊘" : "Ⅱ"}
                       </b>
-                    ) : stale ? (
+                    )}
+                    {(stale || partial(w)) && (
                       <b className="warn" aria-hidden="true">
-                        !
-                      </b>
-                    ) : partial(w) ? (
-                      <b className="warn" aria-hidden="true">
-                        *
-                      </b>
-                    ) : null}
-                    {w.blocked && (stale || partial(w)) && (
-                      <b aria-hidden="true" className="warn">
                         {stale ? "!" : "*"}
                       </b>
                     )}
                   </span>
                   <span className="aq-period clip">{period}</span>
-                  <QuotaTrack
-                    value={value}
-                    mine={mine}
+                  <UsageBar
+                    total={value}
+                    parts={
+                      w.source === "budget"
+                        ? []
+                        : [
+                            { kind: "me", value: "me" in w ? w.me : amount(w) },
+                            ...(("peers" in w && w.peers) || []).map((value) => ({
+                              kind: "peer" as const,
+                              value,
+                            })),
+                          ]
+                    }
+                    attributed={"others" in w && w.others !== null}
                     cap={w.source === "budget" ? null : w.cap}
                     tone={tone}
-                    stale={stale}
                   />
-                  <span className={"aq-value " + (tone === "good" ? "" : tone)}>{readout}</span>
-                  {wide && (
-                    <>
-                      <span
-                        className={"aq-personal " + (w.blocked ? "danger" : w.warning ? "warn" : "")}
-                      >
-                        {expired(w, now) || amount(w) == null ? "—" : own(w) + "/" + percent(w.cap)}
-                        {w.source === "budget" ? " B" : ""}
-                      </span>
-                      <span className="aq-tokens">{shortCount(w.tokens)}</span>
-                    </>
-                  )}
+                  <span className={"aq-value " + (tone === "good" ? "" : tone)}>{percent(value)}</span>
                   <span className="aq-time">
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
@@ -407,12 +348,10 @@ export function UsageGrid({
         ) : (
           <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
         )}
-        <Info label="Reading the meters">
-          {mine
-            ? "The tick shows how much of your own quota you’ve used. The right edge is 100%."
-            : "The fill shows plan usage. The tick marks your personal cap. Select Mine for your own 0–100% scale."}
+        <Info label="Reading the bars">
+          The whole bar is the subscription. Green is me, purple is other members, grey is the rest and
+          the tick is my quota. A striped part can’t be attributed yet.
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
-          {windows.some((w) => w.source === "budget") && <small>B Local budget</small>}
         </Info>
       </div>
     </div>
@@ -475,7 +414,6 @@ type MiniProps = {
 };
 export function Mini({ data, open, refresh, busy, failed, initialFold = false, saveFold }: MiniProps) {
   const [folded, fold] = useState(initialFold);
-  const [mine, setMine] = useBarScale();
   const focus = priority(data.windows, data.now);
   return (
     <div className="aq-mini">
@@ -485,14 +423,6 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
           <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
         )}
         <span className="aq-spacer" />
-        <div className="aq-mode" role="group" aria-label="Usage view">
-          <button type="button" aria-pressed={!mine} onClick={() => setMine(false)} title="Plan usage">
-            Total
-          </button>
-          <button type="button" aria-pressed={mine} onClick={() => setMine(true)} title="My quota">
-            Mine
-          </button>
-        </div>
         <IconButton icon="refresh" label={busy ? "Refreshing…" : "Refresh"} run={refresh} busy={busy} />
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
         <IconButton
@@ -515,26 +445,17 @@ export function Mini({ data, open, refresh, busy, failed, initialFold = false, s
           Manage subscriptions
         </button>
       ) : (
-        <UsageGrid windows={data.windows} now={data.now} onSelect={open} mine={mine} folded={folded} />
+        <UsageGrid windows={data.windows} now={data.now} onSelect={open} folded={folded} />
       )}
-      {!folded && focus && amount(focus) != null && (
-        <button
-          type="button"
-          className="aq-brief"
-          title={summary(
-            focus,
-            data.now,
-            grouped(data.windows).find((g) => g.id === focus.subscription)?.hint,
-          )}
-          onClick={() => open(focus.id)}
-        >
+      {!folded && focus && amount(focus) != null && !old(focus, data.now) && (
+        <button type="button" className="aq-brief" onClick={() => open(focus.id)}>
           <span className="clip">
-            {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
-            {focus.source === "budget" && " · Budget"}
+            My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
+            {focus.source === "budget" && " budget"}
             {partial(focus) ? " *" : ""}
           </span>
           <strong className={focus.blocked ? "danger" : ""}>
-            {own(focus)}/{percent(focus.cap)}
+            {own(focus)} of {percent(focus.cap)}
           </strong>
         </button>
       )}

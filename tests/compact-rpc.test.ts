@@ -1,6 +1,6 @@
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_POLICY, Ledger, STALE_MS, subKey } from "../ledger.js";
+import { DEFAULT_POLICY, Ledger, STALE_MS, subKey, windowKey } from "../ledger.js";
 import plugin from "../server.js";
 import { Peer } from "../sync.js";
 import type { CompactSnapshot, Dashboard } from "../types.js";
@@ -92,6 +92,8 @@ it("serves a cached, client-only projection with the same active periods as the 
     partial: false,
     budgetWeighted: false,
     estimated: true,
+    me: row.personalUsed,
+    others: 78 - row.personalUsed!,
   });
   expect(JSON.stringify(result)).not.toMatch(/private-|gpt-6|policy|models|sessions|account|url/);
   vi.setSystemTime(now + STALE_MS + 1);
@@ -245,4 +247,113 @@ it("rejects invalid display changes and still pauses a hidden subscription at it
   );
   expect(decision.action).toBe("wait");
   expect(await read()).toMatchObject({ windows: [], hasHidden: true, paused: 1 });
+});
+
+it("shares exactly the chosen subscriptions when joining and validates them before using the code", async () => {
+  const { bb, harness, ledger } = fixture();
+  const subscription = subKey(meta);
+  ledger.configure(subscription, { ...DEFAULT_POLICY, includeDesktop: true, personal: 40 });
+  await plugin(bb);
+  const join = vi.spyOn(Peer.prototype, "join").mockImplementation(async () => {
+    ledger.set("connection", {
+      member: "friend",
+      device: "bb",
+      url: "https://example.org",
+      error: null,
+      lastSync: null,
+    });
+  });
+  vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
+  const action = {
+    type: "join",
+    url: "https://example.org",
+    invite: "a".repeat(43),
+    pools: { codex: "team" },
+    share: [subscription],
+  };
+  for (const bad of [
+    { ...action, share: ["0".repeat(32)] },
+    { ...action, pools: { gemini: "team" } },
+    { ...action, share: [subscription, subscription] },
+    { ...action, pools: { codex: "bad pool" } },
+  ])
+    await expect(harness.callRpc("action", bad)).rejects.toThrow();
+  expect(join).not.toHaveBeenCalled();
+  expect(ledger.find(subscription)?.policy.pool).toBe("");
+  await harness.callRpc("action", action);
+  expect(join).toHaveBeenCalledWith(action.url, action.invite, action.pools);
+  expect(ledger.find(subscription)?.policy).toMatchObject({
+    pool: "team",
+    shareDesktop: true,
+    includeDesktop: true,
+    personal: 40,
+  });
+});
+
+it("saves shared quotas on the Hub first and keeps local ones untouched when it refuses", async () => {
+  const { bb, harness, ledger } = fixture();
+  const subscription = subKey(meta);
+  const policy = { ...DEFAULT_POLICY, pool: "team", personal: 50 };
+  ledger.configure(subscription, policy);
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    error: null,
+    lastSync: null,
+    quotas: [{ pool: "team", caps: { owner: 50, friend: 50 } }],
+  });
+  await plugin(bb);
+  vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
+  const setQuota = vi.spyOn(Peer.prototype, "setQuota").mockRejectedValueOnce(Error("refused"));
+  const save = { type: "save", subscription, policy, caps: { owner: 85, friend: 15 } };
+  await expect(harness.callRpc("action", save)).rejects.toThrow(/refused/);
+  expect(ledger.find(subscription)?.policy.personal).toBe(50);
+  setQuota.mockResolvedValueOnce(undefined);
+  await harness.callRpc("action", save);
+  expect(setQuota).toHaveBeenLastCalledWith("team", { owner: 85, friend: 15 });
+  expect(ledger.find(subscription)?.policy.personal).toBe(85);
+  await expect(harness.callRpc("action", { ...save, policy: { ...policy, pool: "" } })).rejects.toThrow(
+    /Share/,
+  );
+});
+
+it("projects anonymous member shares and drops saved manual calibration on request", async () => {
+  const { bb, harness, ledger, read } = fixture();
+  const subscription = subKey(meta);
+  ledger.configure(subscription, { ...DEFAULT_POLICY, pool: "team" });
+  const now = Date.now();
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    error: null,
+    lastSync: now,
+  });
+  const member = { cap: 50, tokens: 100000, used: 0.25, models: [], lastSeen: now };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team",
+    window: w.label,
+    end: w.end!,
+    cap: 50,
+    deviceShare: 100,
+    allowance: 50,
+    version: 1,
+    members: [
+      { ...member, member: "owner" },
+      { ...member, member: "private-friend", used: 20 },
+    ],
+  });
+  await plugin(bb);
+  const row = (await read()).windows.find((x) => x.id === w.id)!;
+  expect(row).toMatchObject({ shared: true, peers: [20] });
+  expect(row.others).toBeCloseTo(78 - row.personalUsed! - 20);
+  expect(JSON.stringify(row)).not.toContain("private-");
+
+  vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
+  const configure = vi.spyOn(Ledger.prototype, "configure");
+  const policy = { ...DEFAULT_POLICY, pool: "team" };
+  await harness.callRpc("action", { type: "save", subscription, policy, simple: true });
+  expect(configure).toHaveBeenLastCalledWith(subscription, expect.anything(), true);
 });

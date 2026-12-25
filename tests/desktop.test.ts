@@ -1,4 +1,5 @@
-import { distribution, Distribution } from "../ui/Distribution.js";
+import { Distribution } from "../ui/Distribution.js";
+import { distribution } from "../distribution.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Database from "better-sqlite3";
@@ -549,7 +550,10 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const hub = new Hub(join(root, "test-only"));
   cleanup.unshift(() => hub.close());
   const pool = "codex";
-  hub.plan(pool, { owner: { cap: 85, devices: { mac: 100 } }, friend: { cap: 15, devices: { bb: 100 } } });
+  hub.plan(pool, {
+    owner: { cap: 85, devices: { mac: 100 } },
+    friend: { cap: 15, devices: { bb: 100 } },
+  });
   const peerFor = async (l: Ledger, member: string, device: string) => {
     let secret: string | null = null;
     const p = new Peer(
@@ -580,13 +584,15 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
     const t = Date.now();
     const w = withInsights(ledger, ledger.windows(t, "owner")[0]);
     const props = { w, now: t, hub: p.connection() };
-    const text = renderToStaticMarkup(createElement(Distribution, props))
+    const text = renderToStaticMarkup(
+      createElement(Distribution, { d: distribution(props), w, hub: props.hub }),
+    )
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
     return { d: distribution(props), w, text };
   };
-  expect(render().text).toBe("Me ≈30% Friend — Others ≈20%");
+  expect(render().text).toBe("Me ≈30% of 85% friend — of 15% Others ≈20%");
   expect(render().d).toMatchObject({ me: 30, others: 20, peers: [] });
   const db = new Database(":memory:");
   cleanup.push(() => {
@@ -620,12 +626,12 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   add("first", 2e6);
   await q.sync();
   await p.sync();
-  expect(render().d).toMatchObject({ me: 30, friend: 5, others: 15 });
+  expect(render().d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 5 }], others: 15 });
   poll(Date.now(), end, 70);
   usage(70);
   await ledger.desktop.refresh();
   await p.sync();
-  expect(render().d).toMatchObject({ me: 30, friend: 5, others: 35 });
+  expect(render().d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 5 }], others: 35 });
   add("second", 4e6);
   await q.sync();
   await p.sync();
@@ -633,7 +639,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const f = withInsights(guest, guest.windows(Date.now(), "friend")[0]);
   expect(f).toMatchObject({ blocked: true, cap: 15, used: 15, tokens: 6e6 });
   const { d, w } = render();
-  expect(d).toMatchObject({ me: 30, friend: 15, others: 25 });
+  expect(d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 15 }], others: 25 });
   expect(w).toMatchObject({ blocked: false, tokens: 12e6, mac: { bbTokens: 10e6, desktopTokens: 2e6 } });
-  expect(render().text).toBe("Me ≈30% Friend ≈15% Others ≈25%");
+  expect(render().text).toBe("Me ≈30% of 85% friend ≈15% of 15% Others ≈25%");
 });

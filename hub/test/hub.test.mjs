@@ -218,6 +218,7 @@ test('refuse accidental disclosures, over-allocated plans and token takeover', t
   assert.throws(()=>hub.rotate('me','desktop'),/revoked/)
 })
 
+const editor = {HUB_QUOTA_FROM:'me/desktop'}
 const grant = {HUB_INVITE_FROM:'me/desktop', HUB_INVITE_TO:'friend/mac,guest/bb'}
 const paired = {member:'friend', device:'mac', paired:true, pendingUntil:null}
 const guest = {member:'guest', device:'bb', paired:false, pendingUntil:null}
@@ -317,8 +318,93 @@ test('rotation, revocation, and changes in operator policy block pending re-invi
   assert.deepEqual(hub.sync(owner,empty).inviteTargets,[])
 })
 
+test('only the quota device edits member quotas; invitations never imply it', t => {
+  const inviter = setup(t,grant)
+  assert.equal('quotas' in inviter.hub.sync(inviter.desktop,empty),false)
+  assert.throws(() => inviter.hub.setQuota(inviter.desktop,{pool:'codex',caps:{me:60,friend:40}}),/forbidden/)
+  for (const value of ['me','me/desktop/x','me/','bad name/x']) {
+    const invalid = setup(t,{HUB_QUOTA_FROM:value})
+    assert.equal('quotas' in invalid.hub.sync(invalid.desktop,empty),false)
+  }
+  const state = setup(t,editor)
+  const {desktop, laptop, mac} = state
+  const caps = (me,friend) => ({pool:'codex', caps:{me,friend}})
+  assert.deepEqual(state.hub.sync(desktop,empty).quotas,[caps(50,50),{pool:'gemini',caps:{me:100}}])
+  for (const token of [laptop,mac]) {
+    assert.equal('quotas' in state.hub.sync(token,empty),false)
+    assert.throws(() => state.hub.setQuota(token,caps(60,40)),/forbidden/)
+  }
+  assert.throws(() => state.hub.setQuota('x'.repeat(43),caps(60,40)),/unauthorized/)
+  for (const bad of [caps(90,20),caps(-1,20),caps('60',40),{pool:'codex',caps:{me:60}},
+    {pool:'codex',caps:{me:60,friend:20,guest:20}},{...caps(60,40),devices:{}},{pool:'missing',caps:{me:1}}]) {
+    assert.throws(() => state.hub.setQuota(desktop,bad))
+  }
+  assert.deepEqual(state.hub.sync(desktop,empty).quotas[0],caps(50,50))
+  assert.deepEqual(state.hub.setQuota(desktop,caps(60,40)),caps(60,40))
+  assert.deepEqual(state.hub.sync(desktop,empty).quotas[0],caps(60,40))
+  const next = state.hub.sync(desktop,{records:[record(1)]})
+  assert.equal(find(next).members.find(m=>m.member==='me').cap,60)
+  assert.equal(find(next).allowance,48) // 80% of my 60
+  state.restart({})
+  assert.throws(() => state.hub.setQuota(desktop,caps(50,50)),/forbidden/)
+})
+
+test('a quota edit reaches an open window only when it is safe', t => {
+  const state = setup(t,editor)
+  const {hub, desktop, mac} = state
+  const pool = name => ({...week,pool:name})
+  const cap = (token,name,member,used) =>
+    find(hub.sync(token,{records:used === undefined ? [] : [record(used,100,1,pool(name))]}),pool(name)).members.find(m=>m.member===member).cap
+  const open = (name,mine,theirs) => {
+    hub.plan(name,{me:{cap:50,devices:{desktop:100}},friend:{cap:50,devices:{mac:100}}})
+    hub.sync(desktop,{records:[record(mine,100,1,pool(name))]})
+    if (theirs !== undefined) hub.sync(mac,{records:[record(theirs,100,1,pool(name))]})
+  }
+  const edit = name => hub.setQuota(desktop,{pool:name,caps:{me:85,friend:15}})
+  // Two devices share my quota here, so the current reset keeps its grants.
+  hub.sync(desktop,{records:[record(10)]})
+  hub.sync(mac,{records:[record(5)]})
+  hub.setQuota(desktop,{pool:'codex',caps:{me:70,friend:30}})
+  assert.equal(cap(desktop,'codex','me',10),50)
+
+  open('safe',10,5)
+  edit('safe')
+  const mine = hub.sync(desktop,{records:[record(10,100,1,pool('safe'))]})
+  assert.equal(find(mine,pool('safe')).allowance,85)
+  const theirs = hub.sync(mac,{records:[record(5,100,1,pool('safe'))]})
+  assert.equal(find(theirs,pool('safe')).allowance,15)
+  assert.equal(find(theirs,pool('safe')).members.find(m=>m.member==='me').used,10)
+
+  open('spent',10,40) // 85 + 40 already spent would exceed the plan
+  edit('spent')
+  assert.equal(cap(desktop,'spent','me',10),50)
+  open('unknown',10,null)
+  edit('unknown')
+  assert.equal(cap(desktop,'unknown','me',10),50)
+  open('silent',10) // connected, but no report in this period
+  edit('silent')
+  assert.equal(cap(desktop,'silent','me',10),50)
+  open('offline',10,5)
+  state.advance(120_001)
+  hub.sync(desktop,{records:[record(11,110,2,pool('offline'))]})
+  edit('offline')
+  assert.equal(cap(desktop,'offline','me',11),50)
+  // A seat nobody has ever connected holds no allowance.
+  hub.plan('empty',{me:{cap:50,devices:{desktop:100}},later:{cap:50,devices:{pc:100}}})
+  hub.sync(desktop,{records:[record(10,100,1,pool('empty'))]})
+  hub.setQuota(desktop,{pool:'empty',caps:{me:85,later:15}})
+  assert.equal(cap(desktop,'empty','me',10),85)
+})
+
+test('an unknown reading without tokens stays unknown next to known ones', t => {
+  const {hub, desktop, laptop} = setup(t)
+  hub.sync(desktop,{records:[record(10)]})
+  const result = hub.sync(laptop,{records:[record(null,0)]})
+  assert.equal(find(result).members.find(m=>m.member==='me').used,null)
+})
+
 test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
-  const {hub, dir, desktop, laptop} = setup(t,grant)
+  const {hub, dir, desktop, laptop} = setup(t,{...grant,...editor})
   const cert = join(dir,'test.crt')
   const key = join(dir,'test.key')
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
@@ -355,6 +441,23 @@ test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
   assert.deepEqual(await post('/v1/invite',paired,desktop),[409,{error:'invite_changed'}])
   assert.equal((await post('/v1/join',{invite:issued.code}))[0],200)
   assert.equal((await post('/v1/join',{invite:issued.code}))[0],401)
+  const quota = {pool:'codex',caps:{me:60,friend:40}}
+  assert.equal((await post('/v1/quota',quota))[0],401)
+  assert.equal((await post('/v1/quota',quota,laptop))[0],403)
+  assert.equal((await post('/v1/quota',{...quota,caps:{me:60,friend:41}},desktop))[0],400)
+  assert.deepEqual(await post('/v1/quota',quota,desktop),[200,quota])
+  // A clicked invitation opens a static page that never sees the code.
+  const page = await new Promise((resolve,reject)=>{
+    request({host:'127.0.0.1',port:server.address().port,path:'/',ca,agent:false},res=>{
+      let html = ''
+      res.on('data',chunk=>{html+=chunk})
+      res.on('end',()=>resolve({status:res.statusCode,html,headers:res.headers}))
+    }).on('error',reject).end()
+  })
+  assert.equal(page.status,200)
+  assert.match(page.headers['content-security-policy'],/default-src 'none'/)
+  assert.equal(page.headers['referrer-policy'],'no-referrer')
+  assert.doesNotMatch(page.html,/<script|http/)
   const invite = hub.invite('test','new')
   const [status, joined] = await post('/v1/join',{invite})
   assert.equal(status,200)

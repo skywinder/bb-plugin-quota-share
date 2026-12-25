@@ -79,7 +79,7 @@ export function validateSync(payload) {
 }
 
 export function totalUsed(rows) {
-  if (rows.some(r => r.used === null && r.tokens > 0)) return null
+  if (rows.some(r => r.used === null)) return null
   return Math.min(100, rows.reduce((sum, r) => sum + (r.used ?? 0), 0))
 }
 

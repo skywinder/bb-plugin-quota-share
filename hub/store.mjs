@@ -29,6 +29,14 @@ function invitationGrant({HUB_INVITE_FROM: from, HUB_INVITE_TO: to}) {
   } catch { return null }
 }
 
+// Editing quotas is a separate authority. Sending invitations never implies it.
+function quotaEditor({HUB_QUOTA_FROM: from}) {
+  try {
+    const [member, device, ...rest] = (from ?? '').trim().split('/')
+    return from && !rest.length ? {member: identifier(member), device: identifier(device)} : null
+  } catch { return null }
+}
+
 const sameDevice = (a, b) => a.member === b.member && a.device === b.device
 const inPlan = (plan, {member, device}) =>
   Object.hasOwn(plan, member) && Object.hasOwn(plan[member].devices, device)
@@ -37,6 +45,7 @@ export class Hub {
   constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now, env = process.env) {
     this.now = clock
     this.grant = invitationGrant(env)
+    this.editor = quotaEditor(env)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(dir, 'quota.sqlite'))
     this.db.exec(`
@@ -116,6 +125,65 @@ export class Hub {
       if (!row?.unavailable) targets.push({...target, paired: !!row?.paired, pendingUntil: row?.pendingUntil ?? null})
     }
     return targets
+  }
+
+  // The editing device sees and changes member caps, never the device split.
+  quotas(caller) {
+    if (!this.editor || !sameDevice(caller, this.editor)) return undefined
+    return this.db.prepare('SELECT pool,config FROM plans ORDER BY pool').all()
+      .map(row => ({pool: row.pool, plan: JSON.parse(row.config)}))
+      .filter(({plan}) => inPlan(plan, caller))
+      .map(({pool, plan}) => ({pool, caps: Object.fromEntries(Object.entries(plan).map(([m, {cap}]) => [m, cap]))}))
+  }
+
+  setQuota(token, payload) {
+    return this.atomic(() => {
+      const allowed = this.quotas(this.authenticate(token))
+      requireThat(allowed, 'forbidden', 403)
+      fields(payload, ['pool', 'caps'])
+      const {pool, caps} = payload
+      const current = allowed.find(q => q.pool === pool)
+      requireThat(current, 'forbidden', 403)
+      fields(caps, Object.keys(current.caps))
+      const plan = JSON.parse(this.db.prepare('SELECT config FROM plans WHERE pool=?').get(pool).config)
+      for (const member of Object.keys(plan)) plan[member].cap = caps[member]
+      this.plan(pool, plan)
+      this.applyCaps(pool, plan)
+      return {pool, caps}
+    })
+  }
+
+  // An explicit edit also reaches an open window, but only when that is safe:
+  // one device per member, no rebalance under way, everyone in touch right now
+  // and the new caps still cover what is already spent. Any other window keeps
+  // its frozen allocation until the next reset.
+  applyCaps(pool, plan) {
+    const windows = new Map()
+    for (const row of this.db.prepare('SELECT label,reset,member,state FROM allocations WHERE pool=? AND reset>?').all(pool, this.now())) {
+      const id = JSON.stringify([row.label, row.reset])
+      if (!windows.has(id)) windows.set(id, {key: [pool, row.label, row.reset], members: []})
+      windows.get(id).members.push({member: row.member, state: JSON.parse(row.state)})
+    }
+    for (const {key, members} of windows.values()) {
+      const simple = members.length === Object.keys(plan).length && members.every(({member, state}) =>
+        Object.hasOwn(plan, member) && !state.waiting && Object.keys(state.devices).length === 1)
+      if (!simple) continue
+      const reserved = members.map(({member, state}) => {
+        const [device] = Object.keys(state.devices)
+        const seat = this.db.prepare('SELECT token,lastSeen FROM devices WHERE member=? AND device=?').get(member, device)
+        // A seat nobody ever connected cannot hold or spend an allowance.
+        if (!seat?.token && !seat?.lastSeen) return plan[member].cap
+        const rows = this.rows(key, member)
+        const spent = rows.length && rows.every(r => r.seen >= this.now() - FRESH) ? totalUsed(rows) : null
+        return spent === null ? Infinity : Math.max(plan[member].cap, spent)
+      })
+      if (reserved.reduce((a, b) => a + b, 0) > 100 + 1e-9) continue
+      for (const {member, state} of members) {
+        const {cap} = plan[member]
+        if (state.cap === cap) continue
+        this.save(key, member, {...state, cap, grants: split(cap, state.devices), version: state.version + 1})
+      }
+    }
   }
 
   issueInvite(token, payload) {
@@ -362,6 +430,8 @@ export class Hub {
       const result = this.snapshot(member, device, now, requested)
       const targets = this.inviteTargets(owner, now)
       if (targets) result.inviteTargets = targets
+      const quotas = this.quotas(owner)
+      if (quotas) result.quotas = quotas
       return result
     })
   }

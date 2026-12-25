@@ -406,4 +406,43 @@ describe("private invitation RPC transport", () => {
     await expect(peer.issueInvite(seat)).rejects.toThrow(/target/);
     expect(send).toHaveBeenCalledTimes(1);
   });
+  it("remembers invited pools and lets only a Hub-designated device change quotas", async () => {
+    const quotas = [{ pool, caps: { alice: 70, bob: 30 } }];
+    const { peer, send, db } = setup(async () => ({ pool, caps: { alice: 60, bob: 40 } }));
+    await expect(peer.setQuota(pool, { alice: 60, bob: 40 })).rejects.toThrow(/Refresh/);
+    expect(send).not.toHaveBeenCalled();
+    const ledger = new Ledger(db);
+    ledger.set("connection", { ...peer.connection()!, quotas });
+    await peer.setQuota(pool, { alice: 60, bob: 40 });
+    expect(send).toHaveBeenCalledWith(
+      endpoint,
+      "/v1/quota",
+      { pool, caps: { alice: 60, bob: 40 } },
+      token,
+    );
+    expect(peer.connection()?.quotas).toEqual([{ pool, caps: { alice: 60, bob: 40 } }]);
+    peer.rememberPool("sub", pool);
+    expect(peer.connection()?.pools).toEqual({ sub: pool });
+
+    const failing = setup(async () => {
+      throw Error("private " + token);
+    });
+    new Ledger(failing.db).set("connection", { ...failing.peer.connection()!, quotas });
+    await expect(failing.peer.setQuota(pool, { alice: 1, bob: 1 })).rejects.toThrow(/didn’t save/);
+    expect(failing.peer.connection()?.quotas).toEqual(quotas);
+  });
+});
+
+it("sends an incomplete period without confirmed steps as unknown, not zero", async () => {
+  const { computer } = group();
+  const client = computer("bob", "work", 100);
+  await client.connect();
+  const window = { ...client.window(), total: 60, tokens: 0 };
+  const sent = (incomplete: boolean) => {
+    client.peer.stage([{ ...window, incomplete, models: [{ model: "m", tokens: 0 }] as never }]);
+    return client.ledger.db.prepare("SELECT * FROM aq_pending").all();
+  };
+  const unknown = /\\?"used\\?":null/;
+  expect(JSON.stringify(sent(true))).toMatch(unknown);
+  expect(JSON.stringify(sent(false))).not.toMatch(unknown);
 });

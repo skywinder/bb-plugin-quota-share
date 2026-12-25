@@ -1,51 +1,9 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
-import type { Action, Pause, QuotaWindow, Session, Stat } from "../types.js";
-import { count, dateTime, percent, ratio } from "./format.js";
+import type { Action, Pause, Session, Stat } from "../types.js";
+import { count, dateTime, percent } from "./format.js";
 
 export type Act = (action: Action) => Promise<void>;
-
-export function Meter({
-  value,
-  label,
-  blocked = false,
-  marker = false,
-  estimate = false,
-}: {
-  value: number | null;
-  label: string;
-  blocked?: boolean;
-  marker?: boolean;
-  estimate?: boolean;
-}) {
-  if (value === null)
-    return (
-      <div
-        className="track"
-        role="img"
-        aria-label={label + " · no data"}
-        style={{ background: "repeating-linear-gradient(120deg,var(--line) 0 3px,transparent 3px 6px)" }}
-      />
-    );
-  const n = Math.min(100, Math.max(value, 0));
-  const color = blocked || n === 100 ? "var(--stop)" : n >= 80 ? "var(--alert)" : "var(--brand)";
-  return (
-    <div
-      className={marker ? "track aq-ticked" : "track"}
-      role="img"
-      aria-label={label + " · " + percent(value, estimate)}
-    >
-      <span style={{ width: n + "%", background: color }} />
-      {marker && <i aria-hidden="true" className="aq-mark" style={{ left: n + "%" }} />}
-    </div>
-  );
-}
-
-// With no local calibration, an empty ledger may still carry a positive
-// previously synced usage for this member's other devices.
-export function personalUsage(w: QuotaWindow) {
-  return w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed;
-}
 
 export function PauseCard({
   pause,
@@ -106,7 +64,7 @@ export function Breakdown({
   openThread,
   portionLabel,
 }: {
-  portionLabel?: "budget" | "limit";
+  portionLabel?: "of budget" | "of plan";
   models: Stat[];
   sessions?: Session[];
   openThread?: (id: string) => void;
@@ -179,7 +137,7 @@ export function Breakdown({
                     <strong>{count(row.tokens)}</strong>
                     {portionLabel && row.portion != null && (
                       <small style={{ display: "block" }}>
-                        {percent(row.portion, portionLabel === "limit")} {portionLabel}
+                        {percent(row.portion, portionLabel === "of plan")} {portionLabel}
                       </small>
                     )}
                   </span>
@@ -191,11 +149,6 @@ export function Breakdown({
                     <span>Cache reads {count(row.cacheRead)}</span>
                     <span>Cache writes {count(row.cacheWrite)}</span>
                     <span>Includes reasoning {count(row.reasoning)}</span>
-                    {row.weighted != null && (
-                      <span>
-                        Weight {row.weighted.toLocaleString("en-US", { maximumFractionDigits: 5 })} units
-                      </span>
-                    )}
                   </div>
                   {session && !session.origin && openThread && (
                     <button className="link" type="button" onClick={() => openThread(session.threadId)}>

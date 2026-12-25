@@ -4,6 +4,13 @@ import { HubError, fields, requireThat } from './model.mjs'
 import { Hub } from './store.mjs'
 
 const MAX_BODY = 1024 * 1024
+// Someone may click an invitation instead of copying it. The code stays in the
+// fragment, so this page never receives it. No scripts, no external resources.
+const LANDING = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Quota Share</title><body style="font:16px/1.5 system-ui;max-width:32rem;margin:15vh auto;padding:0 1rem">
+<h1 style="font-size:1.4rem">Quota Share invitation</h1>
+<p>Copy the full link from the address bar. In BB open <b>Quota Share → Settings</b> and paste it.</p>
+<p>The link works once and expires in 15 minutes.</p></body></html>`
 
 async function readJSON(req) {
   requireThat(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? ''), 'json_required', 415)
@@ -31,7 +38,17 @@ export function createHubServer(hub) {
     }
     try {
       if (req.method === 'GET' && req.url === '/health') return send(200, {ok: true})
-      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite'].includes(req.url), 'not_found', 404)
+      if (req.method === 'GET' && req.url === '/') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        })
+        return res.end(LANDING)
+      }
+      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite', '/v1/quota'].includes(req.url), 'not_found', 404)
       if (req.url === '/v1/join') {
         const payload = await readJSON(req)
         fields(payload, ['invite'])
@@ -41,6 +58,7 @@ export function createHubServer(hub) {
       requireThat(auth, 'unauthorized', 401)
       const payload = await readJSON(req)
       if (req.url === '/v1/invite') return send(200, hub.issueInvite(auth[1], payload))
+      if (req.url === '/v1/quota') return send(200, hub.setQuota(auth[1], payload))
       return send(200, hub.sync(auth[1], payload))
     } catch (error) {
       // Never include request bodies, headers, secrets or SQLite internals.

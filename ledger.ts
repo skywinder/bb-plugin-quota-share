@@ -312,7 +312,8 @@ export class Ledger {
     s.last = event.at;
     this.set("sub:" + s.key, s);
   }
-  configure(key: string, policy: Policy) {
+  // resetRates also drops finished manual calibrations of this subscription.
+  configure(key: string, policy: Policy, resetRates = false) {
     const s = this.find(key);
     if (!s) throw Error("Subscription not found");
     if (policy.pool && this.subscriptions().some((x) => x.key !== key && x.policy.pool === policy.pool))
@@ -337,6 +338,7 @@ export class Ledger {
     }
     if (changedSource) this.desktop.forget(key);
     const reweight =
+      resetRates ||
       weightSignature(s.policy) !== weightSignature(policy) ||
       (s.policy.unit ?? "tokens") !== (policy.unit ?? "tokens");
     if (reweight) s.weightRevision = (s.weightRevision ?? 0) + 1;

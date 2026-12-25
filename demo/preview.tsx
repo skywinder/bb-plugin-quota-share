@@ -31,13 +31,13 @@ function example(id, provider, label, start, end, total, used, personalUsed, pee
     end,
     asOf: now - 9000,
     stale: false,
-    policy: { pool, personal: 50, device: 80, enabled: true, budget: null },
+    policy: { pool, personal: 50, device: 100, enabled: true, budget: null },
     total,
     used,
     personalUsed,
     cap: 50,
-    deviceShare: 80,
-    allowance: 40,
+    deviceShare: 100,
+    allowance: 50,
     members: pool
       ? [
           {
@@ -58,7 +58,7 @@ function example(id, provider, label, start, end, total, used, personalUsed, pee
           },
         ]
       : [],
-    source: used == null ? "unknown" : "calibrated",
+    source: used == null ? "unknown" : "automatic",
     tokens,
     blocked: false,
     models: sessions.map(({ model, input, output, cacheRead, cacheWrite, reasoning, tokens }) => ({
@@ -81,6 +81,8 @@ const hub = {
   device: "MacBook Air",
   lastSync: now - 12000,
   error: null,
+  inviteTargets: [{ member: "max", device: "bb", paired: false, pendingUntil: null }],
+  quotas: [{ pool: "codex", caps: { alex: 50, max: 50 } }],
 };
 const day = 86400000,
   hour = 3600000;
@@ -229,7 +231,7 @@ async function loadHistory(subscription, period) {
 const pause = {
   title: "Quota calculations",
   threadId: "a-thread-0",
-  reason: "Codex · 7d · device cap 40% of 40%",
+  reason: "Codex · 7d · 50% of 50%",
   state: "queued",
   count: 1,
 };
@@ -255,6 +257,8 @@ function Preview() {
   return (
     <DashboardView
       data={data}
+      issueInvite={async () => ({ code: "Demo".repeat(10) + "abc", expiresAt: Date.now() + 900_000 })}
+      startSettings={location.hash === "#settings"}
       loadHistory={loadHistory}
       openThread={(id) => window.alert("Preview thread " + id)}
       act={async (a) => {

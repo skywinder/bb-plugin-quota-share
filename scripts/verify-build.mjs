@@ -25,6 +25,7 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   const hub = new Hub(join(dir, "hub"), Date.now, {
     HUB_INVITE_FROM: "alex/desktop",
     HUB_INVITE_TO: "max/work",
+    HUB_QUOTA_FROM: "alex/desktop",
   });
   const harnesses = [];
   let server;
@@ -221,6 +222,24 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   assert.equal(
     refreshed.windows.find((w) => w.provider === "codex").members.find((m) => m.member === "max").tokens,
     100,
+  );
+  // The designated owner edits member quotas; everyone sees them on the next sync.
+  assert.equal((await b.harness.callRpc("dashboard")).hub.quotas, undefined);
+  const codex = refreshed.windows.find((w) => w.provider === "codex");
+  const saved = await a.action("save", {
+    subscription: codex.subscription,
+    policy: codex.policy,
+    caps: { alex: 60, max: 40 },
+  });
+  assert.equal(saved.hub.error, null);
+  assert.deepEqual(saved.hub.quotas.find((q) => q.pool === "codex").caps, { alex: 60, max: 40 });
+  assert.equal(saved.windows.find((w) => w.id === codex.id).policy.personal, 60);
+  await assert.rejects(
+    b.action("save", {
+      subscription: codex.subscription,
+      policy: codex.policy,
+      caps: { alex: 1, max: 1 },
+    }),
   );
   hub.revoke("alex", "desktop");
   const offline = await a.action("refresh");

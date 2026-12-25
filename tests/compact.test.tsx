@@ -1,7 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect } from "vitest";
 import type { CompactWindow, CompactSnapshot } from "../types.js";
-import { Mini, UsageGrid, grouped, periodName, remaining, badge, priority } from "../ui/Compact.js";
+import {
+  Mini,
+  UsageBar,
+  UsageGrid,
+  grouped,
+  periodName,
+  remaining,
+  badge,
+  priority,
+} from "../ui/Compact.js";
 
 const now = Date.UTC(2026, 11, 25, 9);
 const codex: CompactWindow = {
@@ -23,6 +32,8 @@ const codex: CompactWindow = {
   shared: false,
   action: "wait",
   estimated: true,
+  others: null,
+  me: null,
   partial: true,
   tokens: 78000000,
   budgetWeighted: false,
@@ -54,10 +65,8 @@ const data = (windows: CompactWindow[]): CompactSnapshot => ({
   paused: 0,
   attention: false,
 });
-const render = (windows: CompactWindow[], folded = false, mine = false) =>
-  renderToStaticMarkup(
-    <UsageGrid windows={windows} now={now} onSelect={() => {}} mine={mine} folded={folded} />,
-  );
+const render = (windows: CompactWindow[], folded = false) =>
+  renderToStaticMarkup(<UsageGrid windows={windows} now={now} onSelect={() => {}} folded={folded} />);
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 it("compacts window names and groups only by subscription, never adding overlapping periods", () => {
@@ -89,8 +98,6 @@ it("compacts window names and groups only by subscription, never adding overlapp
 
 it("keeps provider and personal percentages separate, including overruns and unknowns", () => {
   expect(text(render([codex]))).toContain("97%");
-  expect(text(render([codex], false, true))).toContain("≈144%");
-  expect(text(render([other], false, true))).not.toContain("0%");
   expect(text(render([other]))).toContain("0%");
   expect(render([{ ...codex, total: null }])).toContain("aq-missing");
   expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
@@ -107,7 +114,7 @@ it("keeps one urgent row and its own reset when folded, preserves every row in t
   const mini = renderToStaticMarkup(
     <Mini data={data(many)} open={() => {}} refresh={() => {}} busy={false} />,
   );
-  expect(text(mini)).toContain("≈71.9%/50%");
+  expect(text(mini)).toContain("≈71.9% of 50%");
   expect(mini).toContain('aria-label="Collapse"');
   expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
 });
@@ -176,29 +183,52 @@ it("keeps missing, stale, duplicate-account and budget hovers distinct", () => {
   expect(badge(data([{ ...plan, label: "Very long ".repeat(30) }]))!.label.length).toBeLessThan(48);
 });
 
-it("marks the cap on the plan and the fraction spent on my 100% scale", () => {
+it("draws my share inside the plan, the rest in grey and my quota as a tick", () => {
   const window = {
     ...codex,
     personalUsed: 42.5,
     cap: 85,
     total: 73,
     blocked: false,
+    me: 42.5,
+    others: 30.5,
   };
-  expect(render([window])).toContain('class="aq-mark aq-cap" style="left:85%"');
-  expect(render([window])).toContain('style="width:73%"');
-  const mine = render([window], false, true);
-  expect(mine).toContain('class="aq-mark aq-used" style="left:50%"');
-  expect(mine).toContain('style="width:50%"');
-  expect(text(mine)).toContain("≈50%");
-  expect(render([codex], false, true)).toContain('class="aq-mark aq-used" style="left:100%"');
-  expect(render([{ ...window, personalUsed: 0 }], false, true)).toContain(
-    'class="aq-mark aq-used" style="left:0%"',
+  const html = render([window]);
+  expect(html).toContain('class="aq-me" style="width:42.5%"');
+  expect(html).toContain('class="aq-rest" style="width:30.5%"');
+  expect(html).toContain('class="aq-mark" style="left:85%"');
+  const friends = render([{ ...window, peers: [10, null], others: null }]);
+  expect(friends).toContain('class="aq-peer" style="width:10%"');
+  expect(friends).toContain('class="aq-unknown" style="width:20.5%"');
+  expect(friends).not.toContain("aq-rest");
+  // Shares above the provider reading contradict it, so none of them is drawn.
+  const over = render([{ ...window, me: 60, peers: [20], others: null }]);
+  expect(over).not.toMatch(/aq-me|aq-peer|aq-rest/);
+  expect(over).toContain('class="aq-unknown" style="width:73%"');
+  const unknown = render([{ ...window, me: null, others: null }]);
+  expect(unknown).not.toContain("aq-me");
+  expect(unknown).toContain('class="aq-unknown" style="width:73%"');
+  const bar = renderToStaticMarkup(
+    <UsageBar
+      total={60}
+      cap={50}
+      label="Plan"
+      attributed
+      parts={[
+        { kind: "me", value: 20 },
+        { kind: "peer", value: 15 },
+        { kind: "peer", value: null },
+      ]}
+    />,
   );
+  expect(bar).toContain('aria-valuenow="60"');
+  expect(bar.match(/aq-peer/g)).toHaveLength(1);
+  expect(bar).toContain('class="aq-rest" style="width:25%"');
 });
 
 it("never mixes token budgets with plan ticks or assigns usage to missing data", () => {
   expect(render([{ ...codex, source: "budget" }])).not.toContain('class="aq-mark');
-  expect(render([other], false, true)).not.toContain('class="aq-mark');
+  expect(render([{ ...codex, source: "budget" }])).not.toContain('class="aq-me');
   expect(render([{ ...codex, stale: true }])).not.toContain('class="aq-mark');
   expect(render([{ ...codex, total: null }])).not.toContain('class="aq-mark');
   expect(

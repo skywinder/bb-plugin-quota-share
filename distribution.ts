@@ -1,0 +1,111 @@
+import type { Dashboard, Member, QuotaWindow } from "./types.js";
+
+type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
+
+// A clipped local estimate does not prove everyone else spent zero.
+export function clippedEstimate(w: QuotaWindow) {
+  return !!(
+    w.estimate?.unitsPerPoint &&
+    w.total !== null &&
+    w.weighted != null &&
+    w.weighted / w.estimate.unitsPerPoint > w.total + 1e-9
+  );
+}
+
+// Values here are percentage points of the whole subscription, never shares
+// of tokens, a personal allocation, or a combination of two reset windows.
+export function distribution({ w, now, hub }: Props) {
+  const { total, asOf, end, mac, personalUsed } = w;
+  const own = w.shared && hub ? w.members.find((m) => m.member === hub.member) : undefined;
+  const peers =
+    w.shared && hub ? w.members.filter((m) => m.member !== hub.member && m.lastSeen !== null) : [];
+  const localTokens =
+    w.deviceShare !== 100 && own?.lastSeen != null ? Math.max(w.tokens, own.tokens) : w.tokens;
+  const known = (p: Member) =>
+    p.used !== null &&
+    Number.isFinite(p.used) &&
+    p.used >= 0 &&
+    p.lastSeen !== null &&
+    p.lastSeen >= w.start &&
+    p.lastSeen <= now &&
+    now - p.lastSeen <= 120_000;
+  // Each number stands on its own reading. Only the remainder needs them all.
+  const missing = (note: string, me: number | null = null, current = false) => ({
+    localTokens,
+    me,
+    peers: peers.map((p) => ({ ...p, used: current && known(p) ? p.used : null })),
+    others: null as number | null,
+    note,
+  });
+  if (w.source === "budget" || (w.budget ?? w.policy.budget)) return missing("Local budget only");
+  if (
+    w.stale ||
+    !asOf ||
+    asOf > now ||
+    asOf < w.start ||
+    now - asOf > 180_000 ||
+    !end ||
+    end <= now ||
+    w.approximateStart ||
+    w.sessions.some((s) => s.last > asOf)
+  )
+    return missing("Waiting for current readings");
+  // Zero recorded tokens is not a measured zero. Peers keep their own readings.
+  if (w.source === "unknown" && !w.tokens && !w.incomplete && total !== null)
+    return missing("No activity from this device yet", null, true);
+  if (
+    total === null ||
+    !Number.isFinite(total) ||
+    total <= 0 ||
+    total > 100 ||
+    w.source === "unknown" ||
+    w.incomplete ||
+    personalUsed === null ||
+    !Number.isFinite(personalUsed) ||
+    personalUsed < 0 ||
+    (w.used !== null && w.used > personalUsed)
+  )
+    return missing("Insufficient data");
+  if (
+    mac &&
+    (!mac.checkedAt ||
+      mac.checkedAt > now ||
+      now - mac.checkedAt > 180_000 ||
+      (mac.status !== "ready" && mac.status !== "partial"))
+  )
+    return missing("Checking Mac usage");
+  if (personalUsed > total) return missing("Estimate exceeds reported usage");
+  // The same capped figure drives auto-stop and the sidebar. Show it, but never
+  // derive a remainder from it.
+  if (clippedEstimate(w)) return missing("Estimate capped at reported usage", personalUsed, true);
+  if (w.shared && !hub) return missing("Unknown Hub member");
+  // lastSeen is the receipt of a cumulative snapshot, not the time of a
+  // request. A heartbeat from our own device is not another source of spend.
+  if (
+    peers.length &&
+    (hub?.error ||
+      peers.some(
+        (p) =>
+          p.lastSeen === null ||
+          !Number.isFinite(p.lastSeen) ||
+          p.lastSeen < w.start ||
+          p.lastSeen > now ||
+          now - p.lastSeen > 120_000 ||
+          Math.abs(p.lastSeen - asOf) > 120_000,
+      ))
+  )
+    return missing("Waiting for a member update", personalUsed, true);
+  if (peers.some((p) => p.used === null || !Number.isFinite(p.used) || p.used < 0))
+    return missing("Member share unknown", personalUsed, true);
+  const shared = peers.reduce((n, p) => n + p.used!, 0);
+  const rest = total - personalUsed - shared;
+  if (rest < -1e-9) return missing("Estimates exceed reported usage", personalUsed, true);
+  return {
+    localTokens,
+    me: personalUsed,
+    peers,
+    others: Math.abs(rest) < 1e-9 ? 0 : rest,
+    note: "",
+  };
+}
+

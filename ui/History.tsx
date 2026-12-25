@@ -155,10 +155,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
                 <div className="num">{percent(cache)}</div>
               </div>
             </div>
-            <details className="qs-advanced">
-              <summary>Advanced · Daily chart</summary>
-              <Days data={data} />
-            </details>
+            <Days data={data} />
             <div className="line note">
               <span>Uncached input · {count(input)}</span>
               <span>Cache reads · {count(reads)}</span>

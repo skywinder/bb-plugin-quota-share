@@ -1,81 +1,499 @@
-import { modelWeights } from "../weights.js";
 import { useEffect, useRef, useState } from "react";
-import type { Dashboard, InviteTarget, IssuedInvite, Policy, QuotaWindow } from "../types.js";
+import { defaultPool, inviteLink, parseInvite } from "../invite.js";
+import {
+  waitingForUsage,
+  type Dashboard,
+  type InviteTarget,
+  type IssuedInvite,
+  type Policy,
+  type QuotaWindow,
+} from "../types.js";
 import type { Act } from "./Usage.js";
-import { providerName } from "./Compact.js";
-import { Info } from "./Info.js";
+import { grouped, providerName } from "./Compact.js";
 import { dateTime, percent } from "./format.js";
 
 type Controls = { act: Act; busy: boolean };
-type Hub = Dashboard["hub"];
-
+type Hub = NonNullable<Dashboard["hub"]>;
 type IssueInvite = (target: InviteTarget) => Promise<IssuedInvite>;
 const seat = (target: InviteTarget) => target.member + " · " + target.device;
+const disclosure = (desktop: boolean) =>
+  "Others will see " +
+  (desktop ? "combined BB and Codex Desktop" : "BB") +
+  " tokens by model, your share of the plan and reset times, including this period. " +
+  "Messages and thread titles stay here.";
 
-function InviteCode({ value, close }: { value: IssuedInvite; close: () => void }) {
+// The simple editor has no fields for these saved rules. They still apply, so
+// name them and offer one explicit way back instead of changing them silently.
+export function customRules(p: Policy, calibrated = false) {
+  return [
+    (p.budget || Object.keys(p.budgets ?? {}).length > 0) && "token budget",
+    (p.weights || Object.keys(p.modelWeights ?? {}).length > 0 || p.unit === "weighted") &&
+      "model weights",
+    calibrated && "manual calibration",
+    p.device !== 100 && "device share " + percent(p.device),
+    p.action === "reject" && "rejects messages at the quota",
+    p.automatic === false || p.autoPause === "never"
+      ? "never pauses on estimates"
+      : p.autoPause === "always" && "pauses on rough estimates",
+    (p.warnAt ?? 80) !== 80 && "warns at " + p.warnAt + "%",
+    (p.stopActive === false || !!p.stopGrace) && "active turns may finish",
+    p.allowCompact === false && "holds /compact",
+  ].filter((x): x is string => !!x);
+}
+
+const pausing = (p: Policy) => p.enabled && p.action !== "notify";
+export function simplePolicy(p: Policy): Policy {
+  return {
+    pool: p.pool,
+    personal: p.personal,
+    device: 100,
+    enabled: pausing(p),
+    budget: null,
+    unit: "tokens",
+    action: "wait",
+    automatic: true,
+    autoPause: "observed",
+    ...(p.includeDesktop && { includeDesktop: true }),
+    ...(p.shareDesktop && { shareDesktop: true }),
+  };
+}
+
+const validQuota = (s: string, min: number) =>
+  s.trim() !== "" && +s >= min && +s <= 100 && Math.abs(+s * 100 - Math.round(+s * 100)) < 1e-8;
+
+const validPool = (s: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(s);
+
+function SubscriptionForm({
+  windows,
+  name,
+  data,
+  taken,
+  act,
+  busy,
+}: Controls & { windows: QuotaWindow[]; name: string; data: Dashboard; taken: Set<string> }) {
+  const w = windows[0];
+  const { policy } = w;
+  const { hub } = data;
+  const wasShared = !!policy.pool && (!policy.includeDesktop || !!policy.shareDesktop);
+  const savedPool = policy.pool || defaultPool(w.provider, hub?.pools, w.subscription);
+  const [sharing, setSharing] = useState(wasShared);
+  const [pool, setPool] = useState(savedPool);
+  const [mine, setMine] = useState(String(policy.personal));
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [paused, setPaused] = useState(pausing(policy));
+  const [desktop, setDesktop] = useState(!!policy.includeDesktop);
+  const [simple, setSimple] = useState(false);
+  const [rough, setRough] = useState(false);
+
+  // The Hub decides shared quotas. Without its permission they are read-only.
+  const plan = sharing ? hub?.quotas?.find((q) => q.pool === pool) : undefined;
+  const members = Object.keys(plan?.caps ?? {}).sort(
+    (a, b) => Number(b === hub?.member) - Number(a === hub?.member),
+  );
+  const quota = (m: string) => edits[m] ?? String(plan!.caps[m]);
+  // The Hub allows a member without a share. Keep an existing zero valid.
+  const least = (m: string) => (m === hub?.member && plan!.caps[m] >= 1 ? 1 : 0);
+  const sum = members.reduce((n, m) => n + +quota(m), 0);
+  const capsChanged = members.some((m) => +quota(m) !== plan!.caps[m]);
+  const shared = windows.filter((x) => x.shared);
+  const waiting =
+    wasShared && windows.filter((x) => !x.shared && x.end !== null && !waitingForUsage(x)).length > 0;
+  const idle = wasShared && !windows.some((x) => x.end !== null);
+  const clash = sharing && pool !== policy.pool && taken.has(pool);
+  // Pool names stay out of the way until the Hub can’t match one on its own.
+  const askPool =
+    sharing && (clash || pool !== savedPool || (waiting && !shared.length && !!hub?.lastSync));
+
+  const pauseChanged = paused !== pausing(policy);
+  const changed =
+    sharing !== wasShared ||
+    (sharing ? capsChanged || pool !== savedPool : +mine !== policy.personal) ||
+    simple ||
+    rough ||
+    pauseChanged ||
+    desktop !== !!policy.includeDesktop;
+  const valid =
+    !clash &&
+    (sharing
+      ? validPool(pool) && members.every((m) => validQuota(quota(m), least(m))) && sum <= 100 + 1e-9
+      : validQuota(mine, 1));
+  const rules = customRules(
+    policy,
+    windows.some((x) => x.source === "calibrated"),
+  );
+  const caps = [...new Set(shared.map((x) => x.cap))];
+  const earlier = shared.filter((x) =>
+    x.members.some((m) => plan && m.member in plan.caps && plan.caps[m.member] !== m.cap),
+  );
+  const unsure =
+    paused &&
+    !rough &&
+    !simple &&
+    (policy.autoPause ?? "observed") === "observed" &&
+    policy.automatic !== false &&
+    windows.some((x) => x.source === "automatic" && x.estimate?.reliable === false);
+  const visible = !data.display?.hidden.includes(w.subscription);
+
+  function reset() {
+    setSharing(wasShared);
+    setPool(savedPool);
+    setMine(String(policy.personal));
+    setEdits({});
+    setPaused(pausing(policy));
+    setDesktop(!!policy.includeDesktop);
+    setSimple(false);
+    setRough(false);
+  }
+  const field = (id: string, label: string, value: string, min: number, set: (v: string) => void) => (
+    <label key={id} className="row">
+      {label}
+      <span className="qs-percent">
+        <input
+          type="number"
+          step="any"
+          min={min}
+          max="100"
+          required
+          value={value}
+          onChange={(e) => set(e.currentTarget.value)}
+        />
+        %
+      </span>
+    </label>
+  );
+  return (
+    <form
+      className="qs-set"
+      aria-label={name}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy || !changed || !valid) return;
+        const share = sharing && !!hub;
+        void act({
+          type: "save",
+          subscription: w.subscription,
+          policy: {
+            ...(simple ? simplePolicy(policy) : policy),
+            ...(pauseChanged && {
+              enabled: paused,
+              ...(policy.action === "notify" && { action: "wait" as const }),
+            }),
+            ...(rough && { autoPause: "always" as const }),
+            // Without a connection the Hub's number for me applies locally.
+            personal: !sharing
+              ? +mine
+              : plan && hub && !wasShared
+                ? Math.max(1, +quota(hub.member))
+                : policy.personal,
+            pool: share ? pool : "",
+            ...(w.provider === "codex" && {
+              includeDesktop: desktop,
+              shareDesktop: desktop && share,
+            }),
+          },
+          ...(simple && { simple }),
+          ...(share &&
+            plan &&
+            capsChanged && {
+              caps: Object.fromEntries(members.map((m) => [m, +quota(m)])),
+            }),
+        });
+      }}
+    >
+      <strong className="qs-set-name">{name}</strong>
+      <div className="row qs-quotas">
+        {!sharing ? (
+          field("local", "My quota", mine, 1, setMine)
+        ) : plan ? (
+          members.map((m) =>
+            field("hub:" + m, m === hub?.member ? "My quota" : m, quota(m), least(m), (value) =>
+              setEdits((prev) => ({ ...prev, [m]: value })),
+            ),
+          )
+        ) : (
+          <span>
+            My quota{" "}
+            {caps.length > 0 && (
+              <strong>
+                {caps.length === 1
+                  ? percent(caps[0])
+                  : shared.map((x) => x.label + " " + percent(x.cap)).join(", ")}{" "}
+              </strong>
+            )}
+            <small>
+              {caps.length
+                ? "set on Hub"
+                : "comes from the Hub · " + percent(policy.personal) + " until it syncs"}
+            </small>
+          </span>
+        )}
+      </div>
+      <div className="row qs-toggles">
+        <label className="row" title={hub ? undefined : "Connect with an invite link first"}>
+          <input
+            type="checkbox"
+            checked={sharing}
+            disabled={!hub && !sharing}
+            onChange={(e) => setSharing(e.currentTarget.checked)}
+          />
+          Share
+        </label>
+        <label className="row">
+          <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.currentTarget.checked)} />
+          {policy.action === "reject" && !simple ? "Reject at quota" : "Pause at quota"}
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            aria-label={"Show " + name}
+            checked={visible}
+            disabled={busy}
+            onChange={(e) =>
+              void act({
+                type: "visibility",
+                subscription: w.subscription,
+                visible: e.currentTarget.checked,
+              })
+            }
+          />
+          Show
+        </label>
+      </div>
+      <div className="qs-set-notes flow close">
+        {w.provider === "codex" && (
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={desktop}
+              disabled={!!policy.pool || !w.account}
+              onChange={(e) => setDesktop(e.currentTarget.checked)}
+            />
+            Count Codex Desktop on this Mac
+            {policy.pool && <small>· Stop sharing to change</small>}
+          </label>
+        )}
+        {unsure && (
+          <span className="row">
+            <small>
+              The estimate is still rough, so BB won’t {policy.action === "reject" ? "reject" : "pause"}{" "}
+              yet
+            </small>
+            <button type="button" className="link" onClick={() => setRough(true)}>
+              {policy.action === "reject" ? "Reject anyway" : "Pause anyway"}
+            </button>
+          </span>
+        )}
+        {(waiting || idle) && (
+          <small className="warn">
+            {idle
+              ? "Sharing starts with the next usage reading"
+              : "Some periods haven’t synced with the Hub"}
+          </small>
+        )}
+        {askPool && (
+          <label className="row">
+            Hub pool
+            <input
+              className="qs-pool"
+              value={pool}
+              maxLength={64}
+              onChange={(e) => {
+                setPool(e.currentTarget.value.trim());
+                setEdits({});
+              }}
+            />
+            <small className={clash ? "warn" : ""}>
+              {clash ? "Another subscription already uses this pool" : "Ask the Hub owner for its name"}
+            </small>
+          </label>
+        )}
+        {!capsChanged &&
+          earlier.map((x) => (
+            <small key={x.id}>
+              {x.label} until {dateTime(x.end)} ·{" "}
+              {x.members.map((m) => m.member + " " + percent(m.cap)).join(", ")}
+            </small>
+          ))}
+        {windows
+          .filter((x) => x.calibrating)
+          .map((x) => (
+            <span className="row" key={x.id}>
+              <small className="warn">Manual calibration in progress · {x.label}</small>
+              <button
+                type="button"
+                className="link"
+                disabled={busy}
+                onClick={() => void act({ type: "calibrate", id: x.id, mode: "cancel" })}
+              >
+                Cancel it
+              </button>
+            </span>
+          ))}
+        {rules.length > 0 && (
+          <span className="row">
+            <small>
+              {simple ? "Saving clears" : "Custom rules still apply"} · {rules.join(", ")}
+            </small>
+            {!simple && (
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setSimple(true);
+                  setRough(false);
+                }}
+              >
+                Use simple quota
+              </button>
+            )}
+          </span>
+        )}
+        {members.length > 1 && sum > 100 && (
+          <small className="warn">Quotas add up to {percent(sum)}</small>
+        )}
+        {sharing && !wasShared && <small>{disclosure(desktop)}</small>}
+        {!sharing && !!policy.pool && <small>Sync stops. Totals already sent stay on the Hub.</small>}
+        {changed && (
+          <div className="row">
+            <button type="submit" className="primary" disabled={busy || !valid}>
+              {sharing && !wasShared ? "Save and share" : "Save"}
+            </button>
+            <button type="button" disabled={busy} onClick={reset}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+    </form>
+  );
+}
+
+// Only pools this person has a quota in. Others would never match on the Hub.
+// Two pools of one provider can't be told apart on the other side, so those
+// and pools the Hub hasn't confirmed are listed as missing instead of guessed.
+export function poolsFor(data: Dashboard, member: string) {
+  const found = new Map<string, Map<string, boolean>>();
+  for (const w of data.windows) {
+    const { pool } = w.policy;
+    if (!pool) continue;
+    const plan = data.hub?.quotas?.find((q) => q.pool === pool);
+    if (plan && !Object.hasOwn(plan.caps, member)) continue;
+    const pools = found.get(w.provider) ?? new Map<string, boolean>();
+    pools.set(pool, pools.get(pool) || !!plan || w.members.some((m) => m.member === member));
+    found.set(w.provider, pools);
+  }
+  const pools: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const [provider, options] of found) {
+    const [[pool, confirmed]] = options;
+    if (options.size === 1 && confirmed) pools[provider] = pool;
+    else missing.push(provider);
+  }
+  return { pools, missing };
+}
+
+export const inviteMessage = (link: string) =>
+  "Join my Quota Share. In BB open Quota Share → Settings and paste this message. " +
+  "The link works once for 15 minutes. " +
+  "Needs plugin 0.7 or newer: https://github.com/skywinder/bb-plugin-quota-share\n\n" +
+  link;
+
+function InviteLink({
+  link,
+  member,
+  includes,
+  missing,
+  until,
+  close,
+}: {
+  link: string;
+  member: string;
+  includes: string[];
+  missing: string[];
+  until: number;
+  close: () => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
-  const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
-  async function copyCode() {
-    if (Date.now() >= value.expiresAt) return close();
+  const [state, setState] = useState<"" | "copied" | "manual" | "failed">("");
+  const message = inviteMessage(link);
+  async function copy() {
+    if (Date.now() >= until) return close();
     try {
-      await navigator.clipboard.writeText(value.code);
-      setCopy("copied");
+      await navigator.clipboard.writeText(message);
+      setState("copied");
     } catch {
       input.current?.focus();
       input.current?.select();
-      setCopy("manual");
+      setState("manual");
     }
   }
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   return (
     <div className="flow close">
       <input
         ref={input}
-        aria-label="Invite code"
+        aria-label="Invite link"
         readOnly
         autoComplete="off"
         spellCheck={false}
-        value={value.code}
+        value={link}
         onFocus={(e) => e.currentTarget.select()}
-        style={{ fontFamily: "monospace" }}
       />
       <div className="row">
-        <button type="button" className="primary" onClick={copyCode}>
-          {copy === "copied" ? "Copied" : "Copy code"}
+        {canShare && (
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              void navigator.share({ text: message }).catch((e) => {
+                // Dismissing the system sheet is not an error.
+                if (e?.name !== "AbortError") setState("failed");
+              })
+            }
+          >
+            Send…
+          </button>
+        )}
+        <button type="button" className={canShare ? "" : "primary"} onClick={copy}>
+          {state === "copied" ? "Copied" : "Copy invite"}
         </button>
         <button type="button" onClick={close}>
-          Close
+          Done
         </button>
-        <small>One use · Expires {dateTime(value.expiresAt)}</small>
-        {copy === "manual" && <small role="status">Copy the selected code manually.</small>}
+        <small role="status">
+          {state === "manual"
+            ? "Copy the selected link"
+            : state === "failed"
+              ? "Sending isn’t available here. Use Copy invite."
+              : "For " + member + " · works once, until " + dateTime(until)}
+        </small>
       </div>
+      <small>
+        {includes.length ? "Shares " + includes.map(providerName).join(", ") : "Connects only"}
+        {missing.length > 0 && " · Not in the link " + missing.map(providerName).join(", ")}
+      </small>
     </div>
   );
 }
 
-function Invitations({
-  targets,
+function Invitation({
+  target,
+  data,
   issue,
   busy,
 }: {
-  targets: InviteTarget[];
+  target: InviteTarget;
+  data: Dashboard;
   issue: IssueInvite;
   busy: boolean;
 }) {
-  const [selected, setSelected] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [confirm, setConfirm] = useState<InviteTarget>();
+  const [confirm, setConfirm] = useState(false);
   const [issued, setIssued] = useState<IssuedInvite>();
-  // Keep the expiry only until the next roster refresh. A cleared expiry means the code was used.
+  // Keep the expiry until the roster refreshes. A cleared expiry means the link was used.
   const [local, setLocal] = useState<{ target: InviteTarget; until: number }>();
-  const target = targets.find((t) => seat(t) === selected) ?? targets[0];
-  const name = seat(target);
   const until = local?.target === target ? local.until : target.pendingUntil;
-  const confirmed =
-    confirm &&
-    seat(confirm) === name &&
-    confirm.paired === target.paired &&
-    confirm.pendingUntil === until;
   useEffect(() => {
     if (!issued) return;
     if (issued.expiresAt !== until) {
@@ -85,19 +503,16 @@ function Invitations({
     const timer = setTimeout(() => setIssued(undefined), Math.max(0, issued.expiresAt - Date.now()));
     return () => clearTimeout(timer);
   }, [issued, until]);
+  const pending = !!until && until > Date.now();
 
   async function create() {
     if (busy || working) return;
     setFailed(false);
-    const pendingUntil = until && until > Date.now() ? until : null;
-    if ((target.paired || pendingUntil) && !confirmed) {
-      setConfirm({ ...target, pendingUntil: until });
-      return;
-    }
+    if ((target.paired || pending) && !confirm) return setConfirm(true);
     setWorking(true);
-    setConfirm(undefined);
+    setConfirm(false);
     try {
-      const value = await issue({ ...target, pendingUntil });
+      const value = await issue({ ...target, pendingUntil: pending ? until : null });
       if (value.expiresAt <= Date.now()) throw Error();
       setLocal({ target, until: value.expiresAt });
       setIssued(value);
@@ -107,888 +522,236 @@ function Invitations({
       setWorking(false);
     }
   }
-
-  if (issued && issued.expiresAt === until)
+  if (issued && issued.expiresAt === until) {
+    const { pools, missing } = poolsFor(data, target.member);
     return (
-      <div className="flow close" style={{ flex: "1 1 100%" }}>
-        <strong>{name}</strong>
-        <InviteCode value={issued} close={() => setIssued(undefined)} />
-      </div>
+      <InviteLink
+        link={inviteLink(data.hub!.url, issued.code, pools)}
+        includes={Object.keys(pools)}
+        missing={missing}
+        member={target.member}
+        until={issued.expiresAt}
+        close={() => setIssued(undefined)}
+      />
     );
-  if (confirmed)
-    return (
+  }
+  return (
+    <div className="line">
+      <span>
+        {target.member}{" "}
+        <small>{target.paired ? "connected" : pending ? "invited" : "not connected"}</small>
+      </span>
       <div className="row">
-        <span>
-          {target.paired ? (
-            <>
-              Reinvite <strong>{name}</strong>? The current device stays connected until the code is
-              used.
-              {until && until > Date.now() ? " This replaces the active code." : ""}
-            </>
-          ) : (
-            <>Replace the active code for {name}?</>
-          )}
-        </span>
-        <button type="button" disabled={busy} onClick={create}>
-          {target.paired ? "Create replacement" : "Replace code"}
-        </button>
-        <button type="button" onClick={() => setConfirm(undefined)}>
-          Cancel
-        </button>
-      </div>
-    );
-  return (
-    <>
-      {targets.length > 1 && (
-        <select
-          aria-label="Invite target"
-          value={name}
+        {confirm && (
+          <small>
+            {target.paired
+              ? "Only for reconnecting. The current device stays until the link is used."
+              : "This replaces the active link."}
+          </small>
+        )}
+        {failed && (
+          <small className="warn" role="alert">
+            Invite unavailable. Refresh and try again.
+          </small>
+        )}
+        <button
+          type="button"
+          className={target.paired ? "" : "primary"}
+          title={seat(target)}
           disabled={busy || working}
-          style={{ width: "auto", marginTop: 0 }}
-          onChange={(e) => {
-            setSelected(e.currentTarget.value);
-            setFailed(false);
-          }}
+          onClick={create}
         >
-          {targets.map((t) => (
-            <option key={seat(t)}>{seat(t)}</option>
-          ))}
-        </select>
-      )}
-      <button type="button" className="primary" title={name} disabled={busy || working} onClick={create}>
-        {working ? "Creating…" : target.paired ? "Reinvite friend" : "Invite friend"}
-      </button>
-      {target.paired && targets.length === 1 && <small>{name}</small>}
-      {failed && (
-        <small className="warn" role="alert">
-          Invite unavailable. Refresh and try again.
-        </small>
-      )}
-    </>
-  );
-}
-
-export function Connection({
-  hub,
-  act,
-  busy,
-  issueInvite,
-}: Controls & { hub: Hub; issueInvite?: IssueInvite }) {
-  const [confirm, setConfirm] = useState(false);
-  const [url, setUrl] = useState("");
-  const [invite, setInvite] = useState("");
-  return (
-    <div className="flow box">
-      <div className="line">
-        <div className="row">
-          <h2>Hub sync</h2>
-          <Info label="About Hub sync">
-            Connect a device once, then choose a pool for each subscription. The Hub receives per-model
-            totals and reset times. Messages, thread titles and provider keys stay on this device.
-          </Info>
-        </div>
-        <span className="note">{hub ? "Every 30 seconds" : "Optional"}</span>
+          {working ? "Creating…" : confirm ? "Create new link" : target.paired ? "Reinvite" : "Invite"}
+        </button>
+        {confirm && (
+          <button type="button" onClick={() => setConfirm(false)}>
+            Cancel
+          </button>
+        )}
       </div>
-      {hub ? (
-        <>
-          <div className="flow close">
-            <div className="line">
-              <strong>
-                {hub.member} · {hub.device}
-              </strong>
-              <span>{hub.url}</span>
-            </div>
-            <div className="note">Last sync · {dateTime(hub.lastSync)}</div>
-            {hub.error && <span className="warn">{hub.error}</span>}
-          </div>
-          {confirm ? (
-            <div className="row">
-              <span>Disconnect this device? The Hub keeps previously shared totals.</span>
-              <button disabled={busy} type="button" onClick={() => setConfirm(false)}>
-                Cancel
-              </button>
-              <button
-                disabled={busy}
-                className="danger"
-                type="button"
-                onClick={() => {
-                  setConfirm(false);
-                  void act({ type: "disconnect" });
-                }}
-              >
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div className="row">
-              {issueInvite &&
-                hub.inviteTargets &&
-                (hub.inviteTargets.length ? (
-                  <Invitations
-                    key={JSON.stringify([
-                      hub.url,
-                      hub.member,
-                      hub.device,
-                      hub.inviteTargets.map((t) => [seat(t), t.paired]),
-                    ])}
-                    targets={hub.inviteTargets}
-                    issue={issueInvite}
-                    busy={busy}
-                  />
-                ) : (
-                  <small>No open invite slots</small>
-                ))}
-              <button type="button" disabled={busy} onClick={() => setConfirm(true)}>
-                Disconnect device
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <details>
-          <summary style={{ cursor: "pointer" }}>Connect a device</summary>
-          <form
-            className="flow"
-            style={{ marginTop: 8 }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (busy || !invite.trim()) return;
-              setInvite("");
-              void act({ type: "join", url: url.trim(), invite: invite.trim() });
-            }}
-          >
-            <div className="columns">
-              <label>
-                Hub URL
-                <input
-                  type="url"
-                  autoComplete="off"
-                  required
-                  pattern="https://.+"
-                  placeholder="https://quota.example.org"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-              </label>
-              <label>
-                One-time invite
-                <input
-                  type="password"
-                  autoComplete="off"
-                  required
-                  value={invite}
-                  onChange={(e) => setInvite(e.target.value)}
-                />
-              </label>
-            </div>
-            <div>
-              <button type="submit" className="primary" disabled={busy || !invite.trim()}>
-                Connect Hub
-              </button>
-            </div>
-          </form>
-        </details>
-      )}
     </div>
   );
 }
 
-const weightLabels = [
-  ["input", "Uncached input"],
-  ["output", "Output"],
-  ["cacheRead", "Cache read"],
-  ["cacheWrite", "Cache write"],
-] as const;
-
-// Preserve overrides for periods temporarily absent from a provider response.
-export function periodBudgets(saved: Policy["budgets"], edits: Record<string, string>) {
-  const result = { ...saved };
-  for (const [key, draft] of Object.entries(edits)) {
-    if (draft === "") delete result[key];
-    else result[key] = +draft;
-  }
-  return result;
+// One unshared subscription per provider can be matched without guessing.
+export function shareable(data: Dashboard, pools: Record<string, string>) {
+  const found = new Map<string, Map<string, QuotaWindow>>();
+  for (const w of data.windows)
+    if (Object.hasOwn(pools, w.provider)) {
+      const subs = found.get(w.provider) ?? new Map<string, QuotaWindow>();
+      subs.set(w.subscription, w);
+      found.set(w.provider, subs);
+    }
+  return [...found.values()]
+    .filter((subs) => subs.size === 1)
+    .map((subs) => [...subs.values()][0])
+    .filter((w) => !w.policy.pool);
 }
 
-// A consent belongs to one pool. Removing it must never switch off local accounting.
-export function desktopPolicy(
-  saved: Policy,
-  includeDesktop: boolean,
-  pool: string,
-  approvedPool: string,
-) {
-  if (saved.pool && includeDesktop !== !!saved.includeDesktop) return null;
-  const shareDesktop = includeDesktop && !!pool.trim();
-  if (shareDesktop && pool.trim() !== approvedPool) return null;
-  return { includeDesktop, shareDesktop };
-}
-
-export function PolicyForm({
-  w,
-  windows,
-  act,
-  busy,
-  hub,
-}: Controls & { w: QuotaWindow; windows: QuotaWindow[]; hub: Hub }) {
-  const [personal, setPersonal] = useState(String(w.policy.personal));
-  const [device, setDevice] = useState(String(w.policy.device));
-  const [budget, setBudget] = useState(String(w.policy.budget ?? ""));
-  const [unit, setUnit] = useState(w.policy.unit ?? "tokens");
-  const unitChanged = unit !== (w.policy.unit ?? "tokens");
-  const [action, setAction] = useState(w.policy.action ?? "wait");
-  const [modelRates, setModelRates] = useState(w.policy.modelWeights ?? {});
-  const ratesChanged = JSON.stringify(modelRates) !== JSON.stringify(w.policy.modelWeights ?? {});
-  const models = [
-    ...new Set([
-      ...windows.flatMap((x) => x.models.map((m) => m.model.trim().toLowerCase())),
-      ...Object.keys(modelRates),
-    ]),
-  ].filter(
-    (x) =>
-      /^[a-z0-9][a-z0-9._:/-]{0,95}$/.test(x) &&
-      !["constructor", "prototype", "unknown", "auto", "default"].includes(x),
-  );
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const periods = new Map(
-    windows.flatMap((item) => (item.budgetKey ? [[item.budgetKey, item.label] as const] : [])),
-  );
-  const budgets = periodBudgets(w.policy.budgets, edits);
-  const budgetsChanged = Object.keys(edits).some((key) => budgets[key] !== w.policy.budgets?.[key]);
-  const [weights, setWeights] = useState(() => ({
-    input: String(w.policy.weights?.input ?? 1),
-    output: String(w.policy.weights?.output ?? 1),
-    cacheRead: String(w.policy.weights?.cacheRead ?? 1),
-    cacheWrite: String(w.policy.weights?.cacheWrite ?? 1),
-  }));
-  const [restoreWeights, setRestoreWeights] = useState(false);
-  const weightsChanged =
-    restoreWeights || weightLabels.some(([key]) => +weights[key] !== (w.policy.weights?.[key] ?? 1));
-  // Turning Share off drafts an unlink, without forgetting the ID if the user changes their mind.
-  const [sharing, setSharing] = useState(!!w.policy.pool);
-  const [poolId, setPoolId] = useState(w.policy.pool);
-  const pool = sharing ? poolId.trim() : "";
-  const activePool = sharing && w.shared && pool === w.policy.pool;
-  const customDevice = +device !== 100 || (activePool && w.deviceShare !== 100);
-  const validPool = !sharing || (!!hub && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(poolId));
-  const [includeDesktop, setDesktop] = useState(w.policy.includeDesktop ?? false);
-  const [approvedPool, approvePool] = useState(
-    w.policy.includeDesktop && w.policy.shareDesktop ? w.policy.pool : "",
-  );
-  const codex = w.provider === "codex";
-  const mac = codex && includeDesktop;
-  const desktop = codex ? desktopPolicy(w.policy, mac, pool, approvedPool) : {};
-  const consent = mac && !!pool && pool === approvedPool;
-  const alreadyShared = consent && w.policy.shareDesktop && pool === w.policy.pool;
-  const disclosure =
-    "Members see token totals by model and available quota percentages, including tokens already used this period. Messages, thread titles and app breakdowns stay on this Mac.";
-  const [enabled, setEnabled] = useState(w.policy.enabled);
-  const [automatic, setAutomatic] = useState(w.policy.automatic ?? true);
-  const [autoPause, setAutoPause] = useState(w.policy.autoPause ?? "observed");
-  const [warnAt, setWarnAt] = useState(String(w.policy.warnAt ?? 80));
-  const [stopGrace, setStopGrace] = useState(String(w.policy.stopGrace ?? 0));
-  const [allowCompact, setAllowCompact] = useState(w.policy.allowCompact ?? true);
-  const [stopActive, setStopActive] = useState(w.policy.stopActive ?? true);
-  const weighted = unit === "weighted";
-  const hasSavedBudget = !!w.policy.budget || Object.keys(w.policy.budgets ?? {}).length > 0;
-  const changed =
-    unitChanged ||
-    ratesChanged ||
-    action !== (w.policy.action ?? "wait") ||
-    +personal !== w.policy.personal ||
-    +device !== w.policy.device ||
-    (budget === "" ? null : +budget) !== w.policy.budget ||
-    budgetsChanged ||
-    weightsChanged ||
-    sharing !== !!w.policy.pool ||
-    pool !== w.policy.pool ||
-    mac !== !!w.policy.includeDesktop ||
-    consent !== !!w.policy.shareDesktop ||
-    enabled !== w.policy.enabled ||
-    automatic !== (w.policy.automatic ?? true) ||
-    autoPause !== (w.policy.autoPause ?? "observed") ||
-    +warnAt !== (w.policy.warnAt ?? 80) ||
-    +stopGrace !== (w.policy.stopGrace ?? 0) ||
-    allowCompact !== (w.policy.allowCompact ?? true) ||
-    stopActive !== (w.policy.stopActive ?? true);
-  const canSave = !busy && changed && validPool && !!desktop;
+function Join({ data, act, busy }: Controls & { data: Dashboard }) {
+  const [text, setText] = useState("");
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const link = parseInvite(text);
+  const matches = link ? shareable(data, link.pools) : [];
+  const chosen = matches.filter((w) => !skipped.includes(w.subscription));
   return (
     <form
-      className="flow box"
+      className="flow close"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!canSave) return;
-        const { weights: savedWeights, ...existing } = w.policy;
-        void act({
-          type: "save",
-          subscription: w.subscription,
-          policy: {
-            ...existing,
-            ...(!restoreWeights && savedWeights && { weights: savedWeights }),
-            unit,
-            action,
-            ...(ratesChanged && { modelWeights: modelRates }),
-            enabled,
-            automatic,
-            autoPause,
-            warnAt: +warnAt,
-            stopActive,
-            stopGrace: +stopGrace,
-            allowCompact,
-            personal: +personal,
-            device: +device,
-            budget: budget === "" ? null : +budget,
-            ...(budgetsChanged && { budgets }),
-            ...(weightsChanged &&
-              !restoreWeights && {
-                weights: {
-                  input: +weights.input,
-                  output: +weights.output,
-                  cacheRead: +weights.cacheRead,
-                  cacheWrite: +weights.cacheWrite,
-                },
-              }),
-            pool,
-            ...desktop,
-          },
-        });
+        if (busy || !link) return;
+        // Keep the text. A failed check leaves the one-time link unused.
+        void act({ type: "join", ...link, share: chosen.map((w) => w.subscription) });
       }}
     >
-      <div className="line">
-        <div className="row">
-          <h2>{providerName(w.provider)} · All periods</h2>
-          <Info label="How quotas work">
-            Set your share of the full subscription. The Hub plan takes priority while connected.
-          </Info>
-        </div>
-        <div className="row">
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={sharing}
-              disabled={!hub && !sharing}
-              onChange={(e) => setSharing(e.target.checked)}
-            />
-            Share
-          </label>
-          {hub ? (
-            <Info label="Pool details">
-              Share this subscription with the Hub. Use the same pool ID, units and budget on each
-              device. Turn off Share and save to stop syncing. The Hub keeps past totals.
-            </Info>
-          ) : (
-            <small>Connect in Hub sync ↓</small>
-          )}
-          <label className="row">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            Auto-stop
-          </label>
-        </div>
-      </div>
-      {sharing && (
-        <div className="flow close">
-          <label>
-            Hub pool ID
-            <input
-              type="text"
-              required
-              value={poolId}
-              onChange={(e) => {
-                setPoolId(e.target.value);
-                approvePool("");
-              }}
-              pattern={"[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}"}
-              maxLength={64}
-              placeholder="Required"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-          {poolId && !validPool && <small className="warn">Invalid pool ID</small>}
-          {mac && validPool && (
-            <>
-              <div className="row">
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={consent}
-                    onChange={(e) => {
-                      approvePool(e.target.checked ? pool : "");
-                      if (!e.target.checked && w.policy.shareDesktop && pool === w.policy.pool)
-                        setSharing(false);
-                    }}
-                  />
-                  Share combined BB and Codex Desktop usage with the Hub
-                </label>
-                {alreadyShared && <Info label="Shared data">{disclosure}</Info>}
-              </div>
-              {!alreadyShared && <small>{disclosure}</small>}
-              {!consent && (
-                <small className="warn" role="status">
-                  Confirm sharing or turn off Share. Desktop tracking stays on.
-                </small>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      <div className="line">
-        <div className="row">
-          <label className="row">
-            My share (%)
-            <input
-              type="number"
-              step="0.01"
-              min="1"
-              max="100"
-              required
-              style={{ width: 84, marginTop: 0 }}
-              value={personal}
-              onChange={(e) => setPersonal(e.target.value)}
-            />
-          </label>
-          {activePool && <small>Hub · {percent(w.cap)}</small>}
-        </div>
-        {codex && (
-          <div className="row">
-            <label className="row">
+      <label>
+        Got an invite? Paste it here
+        <input
+          type="password"
+          autoComplete="off"
+          placeholder="https://…#invite=…"
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+      </label>
+      {text.trim() && !link && <small className="warn">This isn’t a full invite link</small>}
+      {link && (
+        <>
+          <small>Hub · {new URL(link.url).host}</small>
+          {matches.map((w) => (
+            <label className="row" key={w.subscription}>
               <input
                 type="checkbox"
-                checked={includeDesktop}
-                disabled={!!w.policy.pool}
+                checked={!skipped.includes(w.subscription)}
                 onChange={(e) => {
-                  setDesktop(e.target.checked);
-                  approvePool("");
+                  const on = e.currentTarget.checked;
+                  setSkipped((prev) =>
+                    on ? prev.filter((id) => id !== w.subscription) : [...prev, w.subscription],
+                  );
                 }}
               />
-              Include Codex Desktop on this Mac
+              Share {providerName(w.provider)}
+              {w.policy.includeDesktop && " · BB and Codex Desktop"}
             </label>
-            <Info label="Codex Desktop details">
-              Quota Share checks BB and Codex Desktop usage every minute. The combined total counts
-              toward your quota. Auto-stop only affects BB. Manual calibration is unavailable in this
-              mode.
-              {w.policy.pool &&
-                " To change sources, turn off Share and save first. The Hub keeps past totals."}
-            </Info>
-          </div>
-        )}
-      </div>
-      {codex && w.policy.includeDesktop && !mac && (
-        <small className="warn">Saving will delete the local Desktop snapshot.</small>
-      )}
-      <details>
-        <summary style={{ cursor: "pointer" }}>
-          Advanced · Devices{customDevice && <small> · Custom</small>}
-        </summary>
-        <div className="row" style={{ marginTop: 8 }}>
-          <label className="row">
-            Device share (%)
-            <input
-              type="number"
-              step="0.01"
-              min="1"
-              max="100"
-              required
-              style={{ width: 84, marginTop: 0 }}
-              value={device}
-              onChange={(e) => setDevice(e.target.value)}
-            />
-          </label>
-          <Info label="Device share">
-            Split your share across your computers. Use 100% for one computer.
-            {activePool && " The Hub sets the device split while connected."}
-          </Info>
-          <small>Local cap · {percent((+personal * +device) / 100)}</small>
-          {activePool && <small>Hub device share · {percent(w.deviceShare)}</small>}
-        </div>
-      </details>
-      <div className="flow close divide">
-        <div className="line">
-          <div className="row">
-            <h2>Limits &amp; alerts</h2>
-            <Info label="Limit actions">
-              {action === "reject"
-                ? "BB won’t queue rejected messages. You’ll need to resend them."
-                : action === "notify"
-                  ? "Alerts appear in this panel. BB keeps running."
-                  : "BB pauses new messages at the limit. You can allow one message through."}
-              {action !== "notify" &&
-                automatic &&
-                autoPause === "always" &&
-                " A rough estimate can trigger auto-stop early."}
-            </Info>
-          </div>
-          <div className="row">
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={automatic}
-                onChange={(e) => setAutomatic(e.target.checked)}
-              />
-              Automatic estimates
-            </label>
-            <Info label="About automatic estimates">
-              Estimates only affect auto-stop for new BB messages.
-              {sharing
-                ? " In a pool, estimates require your entire share to be assigned to this device. Group usage doesn’t affect the estimate."
-                : " By default, auto-stop needs at least three consistent readings covering a rise of three percentage points or more."}
-            </Info>
-          </div>
-        </div>
-        <div className="columns">
-          <label>
-            At the limit
-            <select value={action} onChange={(e) => setAction(e.target.value as typeof action)}>
-              <option value="wait">Pause and allow one retry</option>
-              <option value="reject">Reject new messages</option>
-              <option value="notify">Warn only</option>
-            </select>
-          </label>
-          <label>
-            Warn at (% of my quota)
-            <input
-              type="number"
-              min="1"
-              max="100"
-              step="1"
-              required
-              value={warnAt}
-              onChange={(e) => setWarnAt(e.target.value)}
-            />
-          </label>
-          <label>
-            Stop on estimates
-            <select
-              disabled={!enabled || !automatic || action === "notify"}
-              value={autoPause}
-              onChange={(e) => setAutoPause(e.target.value as typeof autoPause)}
-            >
-              <option value="observed">After consistent readings</option>
-              <option value="never">Never</option>
-              <option value="always">Even with low confidence</option>
-            </select>
-          </label>
-        </div>
-        <details>
-          <summary style={{ cursor: "pointer" }}>Active turns &amp; /compact</summary>
-          <div className="flow close" style={{ marginTop: 8 }}>
-            <div className="row">
-              <label className="row">
-                <input
-                  type="checkbox"
-                  checked={stopActive}
-                  disabled={!enabled || action === "notify"}
-                  onChange={(e) => setStopActive(e.target.checked)}
-                />
-                {mac ? "Stop active BB turns at the budget limit" : "Stop active BB turns at the limit"}
-              </label>
-              <Info label="When active turns stop">
-                {mac
-                  ? "Only a fixed budget can stop an active turn."
-                  : "An active turn can stop only with a fixed budget or manual calibration."}{" "}
-                Grace allows the turn to run past your quota by the specified number of percentage
-                points.
-              </Info>
-            </div>
-            {enabled && action !== "notify" && stopActive && (
-              <label>
-                Grace (percentage points of the full limit)
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  required
-                  value={stopGrace}
-                  onChange={(e) => setStopGrace(e.target.value)}
-                />
-              </label>
-            )}
-            <label className="row">
-              <input
-                type="checkbox"
-                disabled={!enabled}
-                checked={allowCompact}
-                onChange={(e) => setAllowCompact(e.target.checked)}
-              />
-              Allow /compact while paused
-            </label>
-          </div>
-        </details>
-      </div>
-      <details className="divide">
-        <summary style={{ cursor: "pointer" }}>
-          Budgets &amp; units{hasSavedBudget && " · Custom"}
-        </summary>
-        <div className="flow close" style={{ marginTop: 8 }}>
-          <div className="row">
-            <strong>Fixed budget</strong>
-            <Info label="Budget details">
-              A fixed budget takes priority over estimates and manual calibration. Weighted units account
-              for the model, input, output and cache. In token mode, each token counts equally. Leave a
-              period blank to use the default budget.
-            </Info>
-          </div>
-          <div className="columns">
-            <label>
-              {weighted ? "Default budget (weighted units)" : "Default budget (tokens)"}
-              <input
-                type="number"
-                min="1"
-                max="1000000000000"
-                step="1"
-                placeholder="No fixed budget"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </label>
-            <label>
-              Budget and calibration units
-              <select
-                value={unit}
-                disabled={hasSavedBudget}
-                onChange={(e) => setUnit(e.target.value as typeof unit)}
-              >
-                <option value="tokens">Tokens</option>
-                <option value="weighted">Weighted units</option>
-              </select>
-            </label>
-          </div>
-          {hasSavedBudget && <small>Clear all budgets and save before changing units.</small>}
-          {hasSavedBudget && (
-            <button
-              type="button"
-              onClick={() => {
-                setBudget("");
-                setEdits(
-                  Object.fromEntries(
-                    Object.keys({ ...w.policy.budgets, ...edits }).map((key) => [key, ""]),
-                  ),
-                );
-              }}
-            >
-              Clear all budgets
+          ))}
+          {chosen.length > 0 && <small>{disclosure(chosen.some((w) => w.policy.includeDesktop))}</small>}
+          <div>
+            <button type="submit" className="primary" disabled={busy}>
+              {chosen.length ? "Connect and share" : "Connect"}
             </button>
-          )}
-          {periods.size > 0 && (
-            <details>
-              <summary style={{ cursor: "pointer" }}>
-                Budgets by period
-                {Object.keys(budgets).length > 0 && " · " + Object.keys(budgets).length}
-              </summary>
-              <div className="flow close" style={{ marginTop: 8 }}>
-                <div className="columns">
-                  {[...periods].map(([key, label]) => (
-                    <label key={key}>
-                      {label} · {weighted ? "weighted units" : "tokens"}
-                      <input
-                        type="number"
-                        min="1"
-                        max="1000000000000"
-                        step="1"
-                        placeholder={budget || (mac ? "No budget" : "Use calibration")}
-                        value={edits[key] ?? String(w.policy.budgets?.[key] ?? "")}
-                        onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </details>
-          )}
-        </div>
-      </details>
-      <details>
-        <summary style={{ cursor: "pointer" }}>
-          Token weights
-          {!restoreWeights && (w.policy.weights || weightsChanged) && " · Custom"}
-        </summary>
-        <div className="flow close" style={{ marginTop: 8 }}>
-          <div className="row">
-            <strong>Category multipliers</strong>
-            <Info label="Token weight details">
-              These multipliers override the standard ratios for models without custom rates. They affect
-              estimates, weighted budgets and manual calibration. Raw token budgets stay the same.
-            </Info>
           </div>
-          <div className="columns">
-            {weightLabels.map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <input
-                  type="number"
-                  min="0.001"
-                  max="1000"
-                  step="any"
-                  required
-                  value={weights[key]}
-                  onChange={(e) => {
-                    setRestoreWeights(false);
-                    setWeights({ ...weights, [key]: e.target.value });
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          {w.policy.weights && !restoreWeights && (
-            <button
-              type="button"
-              onClick={() => {
-                setWeights({ input: "1", output: "1", cacheRead: "1", cacheWrite: "1" });
-                setRestoreWeights(true);
-              }}
-            >
-              Restore default weights
-            </button>
-          )}
-        </div>
-      </details>
-      {models.length > 0 && (
-        <details>
-          <summary style={{ cursor: "pointer" }}>Model rates</summary>
-          <div className="flow" style={{ marginTop: 8 }}>
-            <div className="row">
-              <strong>Units per million tokens</strong>
-              <Info label="Model rate details">
-                Custom rates override category multipliers for estimates and weighted budgets. Enter
-                input and cache reads separately.
-              </Info>
-            </div>
-            {models.map((model) => {
-              const custom = Object.hasOwn(modelRates, model) ? modelRates[model] : null;
-              const base = modelWeights(model);
-              return (
-                <div key={model} className="divide flow close">
-                  <div className="line">
-                    <strong>{model}</strong>
-                    <button
-                      type="button"
-                      className="compact"
-                      disabled={!custom && Object.keys(modelRates).length >= 64}
-                      onClick={() => {
-                        const next = { ...modelRates };
-                        if (custom) delete next[model];
-                        else next[model] = base ?? { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
-                        setModelRates(next);
-                      }}
-                    >
-                      {custom ? "Reset" : "Edit rates"}
-                    </button>
-                  </div>
-                  {custom ? (
-                    <div className="columns">
-                      {weightLabels.map(([key, label]) => (
-                        <label key={key}>
-                          {label}
-                          <input
-                            type="number"
-                            required
-                            min={key === "input" || key === "output" ? 0.001 : 0}
-                            max="1000"
-                            step="any"
-                            defaultValue={custom[key]}
-                            onChange={(e) =>
-                              setModelRates({
-                                ...modelRates,
-                                [model]: { ...custom, [key]: e.target.valueAsNumber },
-                              })
-                            }
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  ) : (
-                    <small>
-                      {mac && model === "codex-auto-review"
-                        ? "Set rates to include automatic reviews in estimates."
-                        : base
-                          ? weightLabels.map(([key, label]) => label + " " + base[key]).join(" · ")
-                          : "No default rate"}
-                    </small>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </details>
+        </>
       )}
-      {(weightsChanged || unitChanged || ratesChanged) && (
-        <small className="warn">
-          Saving these changes resets calibration for all periods on this subscription.
-        </small>
-      )}
-      <div className="row">
-        <button type="submit" disabled={!canSave} className="primary">
-          Save
-        </button>
-        {changed && <small>Unsaved changes</small>}
-        {sharing && validPool && pool !== w.policy.pool && !mac && (
-          <small>Saving shares BB totals for the current period with the Hub.</small>
-        )}
-        {!sharing && w.policy.pool && (
-          <small>Saving stops sync for this subscription. The Hub keeps past totals.</small>
-        )}
-      </div>
     </form>
   );
 }
 
-export function Calibration({ w, act, busy }: Controls & { w: QuotaWindow }) {
-  const [confirmed, setConfirmed] = useState(false);
-  const mode = w.calibrating ? "finish" : "start";
-  const disabled =
-    !!(w.budget ?? w.policy.budget) || busy || !confirmed || w.stale || w.total === null || !w.end;
+function Connected({
+  data,
+  hub,
+  act,
+  busy,
+  issueInvite,
+}: Controls & {
+  data: Dashboard;
+  hub: Hub;
+  issueInvite?: IssueInvite;
+}) {
+  const [confirm, setConfirm] = useState(false);
   return (
-    <details className="box" open={w.calibrating || undefined}>
-      <summary style={{ cursor: "pointer" }}>
-        Manual calibration · {w.label}
-        {w.calibrating && <span className="tag warn">In progress</span>}
-      </summary>
-      <div className="flow close" style={{ marginTop: 8 }}>
-        <div className="row">
-          <strong>Exclusive use</strong>
-          <Info label="How to calibrate">
-            Start calibration, use one model until the provider percentage changes, then refresh usage
-            and finish. Cancel if anyone else used this subscription during the measurement.
-          </Info>
-        </div>
-        {(w.budget ?? w.policy.budget) && (
-          <small className="warn">Clear this period’s budget before calibrating.</small>
-        )}
-        {w.calibrating && (
-          <small>Refresh usage before finishing. Cancel if anyone else used the subscription.</small>
-        )}
-        <label className="row">
-          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          {w.calibrating
-            ? "I used one model with no other users active"
-            : "I’ll use one model with no other users active"}
-        </label>
-        <div className="row">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              setConfirmed(false);
-              void act({ type: "calibrate", id: w.id, mode });
-            }}
-          >
-            {w.calibrating ? "Finish calibration" : "Start calibration"}
-          </button>
-          {w.calibrating && (
+    <>
+      {issueInvite &&
+        hub.inviteTargets?.map((target) => (
+          <Invitation
+            key={JSON.stringify([hub.url, seat(target), target.paired])}
+            target={target}
+            data={data}
+            issue={issueInvite}
+            busy={busy}
+          />
+        ))}
+      <div className="line">
+        <small title={hub.url}>
+          Connected as {hub.member} · {hub.device} · synced {dateTime(hub.lastSync)}
+        </small>
+        {confirm ? (
+          <span className="row">
+            <small>Sharing stops. The Hub keeps past totals.</small>
             <button
               type="button"
+              className="danger"
               disabled={busy}
-              onClick={() => void act({ type: "calibrate", id: w.id, mode: "cancel" })}
+              onClick={() => {
+                setConfirm(false);
+                void act({ type: "disconnect" });
+              }}
             >
-              Cancel calibration
+              Disconnect
             </button>
-          )}
-          {(w.stale || w.total === null || !w.end) && (
-            <small>Refresh usage to check the current limit and reset time.</small>
-          )}
-        </div>
+            <button type="button" onClick={() => setConfirm(false)}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="link" disabled={busy} onClick={() => setConfirm(true)}>
+            Disconnect
+          </button>
+        )}
       </div>
-    </details>
+    </>
+  );
+}
+
+export function Settings({
+  data,
+  act,
+  busy,
+  issueInvite,
+}: Controls & { data: Dashboard; issueInvite?: IssueInvite }) {
+  const { hub } = data;
+  const taken = new Set(data.windows.map((w) => w.policy.pool).filter(Boolean));
+  return (
+    <>
+      <section className="box flow" aria-label="Friends">
+        <h2>Friends</h2>
+        {hub ? (
+          <Connected data={data} hub={hub} act={act} busy={busy} issueInvite={issueInvite} />
+        ) : (
+          <Join data={data} act={act} busy={busy} />
+        )}
+      </section>
+      {data.windows.length > 0 && (
+        <section className="box flow close" aria-label="Quotas">
+          <div className="line">
+            <h2>Quotas</h2>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={!!data.display?.sharedOnly}
+                disabled={busy}
+                onChange={(e) => void act({ type: "sharedOnly", enabled: e.currentTarget.checked })}
+              />
+              Show shared only
+            </label>
+          </div>
+          {grouped(data.windows).map((group) => {
+            const windows = group.rows as QuotaWindow[];
+            const { policy } = windows[0];
+            return (
+              <SubscriptionForm
+                // A saved change resets the draft. A background refresh keeps it.
+                key={JSON.stringify([group.id, policy, hub?.url, hub?.member])}
+                windows={windows}
+                name={[group.name, group.hint].filter(Boolean).join(" · ")}
+                data={data}
+                taken={taken}
+                act={act}
+                busy={busy}
+              />
+            );
+          })}
+        </section>
+      )}
+    </>
   );
 }

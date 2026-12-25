@@ -4,9 +4,10 @@ import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } fro
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
 import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
-import { Peer, inviteTarget, issuedInvite } from "./sync.js";
+import { Peer, inviteTarget, issuedInvite, quotaPlan } from "./sync.js";
 import { Guard } from "./guard.js";
 import { withInsights } from "./insights.js";
+import { distribution } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -64,6 +65,7 @@ const policy = z.strictObject({
     .regex(/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/),
 });
 const subscriptionId = z.string().regex(/^[a-f0-9]{32}$/);
+const poolId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const displaySchema = z.strictObject({
   sharedOnly: z.boolean(),
   hidden: z.array(subscriptionId),
@@ -79,6 +81,8 @@ const action = z.discriminatedUnion("type", [
     type: z.literal("save"),
     subscription: z.string().min(1),
     policy,
+    caps: quotaPlan.shape.caps.optional(),
+    simple: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal("join"),
@@ -87,6 +91,8 @@ const action = z.discriminatedUnion("type", [
       .string()
       .trim()
       .regex(/^[a-zA-Z0-9_-]{43}$/),
+    pools: z.record(poolId, poolId).optional(),
+    share: z.array(subscriptionId).max(32).optional(),
   }),
   z.strictObject({ type: z.literal("continue"), threadId }),
   z.strictObject({
@@ -167,6 +173,9 @@ const compact = z.strictObject({
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
+        me: nullable,
+        peers: z.array(nullable).optional(),
+        others: nullable,
       })
       .strict(),
   ),
@@ -230,6 +239,8 @@ const dashboard = z.object({
       device: z.string(),
       lastSync: nullable,
       inviteTargets: z.array(inviteTarget).optional(),
+      quotas: z.array(quotaPlan).optional(),
+      pools: z.record(z.string(), z.string()).optional(),
       error: z.string().nullable(),
     })
     .nullable(),
@@ -348,20 +359,27 @@ export default async function plugin(bb: BbPluginApi) {
   const compactSnapshot = (): CompactSnapshot => {
     const now = Date.now();
     const visible = windows.filter((w) => isVisible(w, display));
+    const hub = peer.connection();
     return {
       now,
       ...(visible.length < windows.length && { hasHidden: true }),
-      attention: !!error || !!peer.connection()?.error,
+      attention: !!error || !!hub?.error,
       paused: guard.paused.length,
-      windows: visible.map((w) => ({
-        ...windowSummary.parse(w),
-        label: displayLabel(w.label),
-        stale: isStale(w, now),
-        action: w.policy.action ?? "wait",
-        partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
-        budgetWeighted: w.policy.unit === "weighted",
-        estimated: w.estimate?.reliable === false,
-      })),
+      windows: visible.map((w) => {
+        const { me, peers, others } = distribution({ w, now, hub });
+        return {
+          ...windowSummary.parse(w),
+          label: displayLabel(w.label),
+          stale: isStale(w, now),
+          action: w.policy.action ?? "wait",
+          partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
+          budgetWeighted: w.policy.unit === "weighted",
+          estimated: w.estimate?.reliable === false,
+          ...(peers.length && { peers: peers.map((p) => p.used) }),
+          me,
+          others,
+        };
+      }),
     };
   };
   const snapshot = (): Dashboard => ({
@@ -525,15 +543,49 @@ export default async function plugin(bb: BbPluginApi) {
               else hidden.add(input.subscription);
               return saveDisplay({ ...display, hidden: [...hidden] });
             }
-            case "save":
-              if (input.policy.pool && !peer.connection()) throw Error("Connect Hub first.");
+            case "save": {
+              const hub = peer.connection();
+              const sub = ledger.find(input.subscription);
+              if (!sub) throw Error("Subscription not found");
+              if (input.policy.pool && !hub) throw Error("Connect Hub first.");
+              const next = { ...input.policy };
+              if (input.caps) {
+                // The Hub owns shared quotas. Save there first, then keep the
+                // same number locally for the time before the next sync.
+                if (!hub || !next.pool) throw Error("Share this subscription first.");
+                await peer.setQuota(next.pool, input.caps);
+                next.personal = Math.max(1, input.caps[hub.member] ?? next.personal);
+              }
               peer.invalidate();
-              ledger.configure(input.subscription, input.policy);
-              if (input.policy.includeDesktop) await refresh();
+              ledger.configure(input.subscription, next, input.simple);
+              if (sub.policy.pool && !next.pool) peer.rememberPool(input.subscription, sub.policy.pool);
+              if (next.includeDesktop) await refresh();
               break;
-            case "join":
-              await peer.join(input.url, input.invite);
+            }
+            case "join": {
+              // Check every choice before spending the one-time code.
+              const share = (input.share ?? []).map((key) => {
+                const sub = ledger.find(key);
+                const pool = sub && input.pools?.[sub.provider];
+                if (
+                  !sub ||
+                  !pool ||
+                  sub.policy.pool ||
+                  (sub.policy.includeDesktop && !sub.account) ||
+                  ledger.subscriptions().some((s) => s.policy.pool === pool)
+                )
+                  throw Error("Your link still works. Refresh and check what to share.");
+                return {
+                  key,
+                  policy: { ...sub.policy, pool, shareDesktop: !!sub.policy.includeDesktop },
+                };
+              });
+              if (new Set(share.map((s) => s.policy.pool)).size !== share.length)
+                throw Error("Your link still works. Refresh and check what to share.");
+              await peer.join(input.url, input.invite, input.pools);
+              for (const { key, policy } of share) ledger.configure(key, policy);
               break;
+            }
             case "disconnect":
               await peer.disconnect();
               break;

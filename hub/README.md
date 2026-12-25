@@ -6,7 +6,7 @@ Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts a
 
 ## Run the service
 
-Run the commands below on the server from the same `hub/` directory each time. Compose uses the project name to select its data volume. The admin CLI works directly with the server's SQLite database. Plan changes, revocation and key rotation require the server CLI. In-app invitations are disabled by default.
+Run the commands below on the server from the same `hub/` directory each time. Compose uses the project name to select its data volume. The admin CLI works directly with the server's SQLite database. Members, devices, revocation and key rotation require the server CLI. In-app invitations are disabled by default.
 
 ### Existing HTTPS reverse proxy
 
@@ -47,11 +47,11 @@ docker compose exec -T hub node cli.mjs invite friend pc
 
 Each `invite` command prints a **single-use secret valid for 15 minutes**. Send only the intended recipient's code over a private channel. Keep invitations out of logs, tickets and Git. A fresh invitation for an unpaired device invalidates the previous code.
 
-1. In each BB, open **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that computer's invitation. Select **Connect Hub**.
-2. Select the subscription. Enable **Share** and enter `test` as the pool ID. Use the same period, budget and units on both devices. For a first check, try a shared budget of 1,000,000 tokens and warnings only.
-3. Save on both devices. After both clients report usage, allow about 30 seconds for sync. Compare the members under **Usage → Details**.
+1. Build one link per device. It holds the HTTPS origin, that device's code and the shared pools as `provider:pool` pairs. Example `https://quota.example.org/#invite=CODE&share=codex:test`.
+2. In each BB, open **Quota Share → Settings**, paste the link and select **Connect and share**.
+3. After both clients report usage, allow about 30 seconds for sync. Compare the members under **Usage**.
 
-For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable Desktop on the Mac before saving the pool ID. Confirm sharing the combined counters for that subscription. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
+For **BB and Codex Desktop together**, use plugin 0.6.1 or later. Enable **Count Codex Desktop on this Mac** before sharing Codex. The first sync includes available model totals and percentages since the start of the window, including earlier usage. The per-app breakdown stays local. To change sources, turn off **Share** and save first. Leaving a pool or disconnecting preserves local Desktop tracking and previously sent totals.
 
 Automatic estimates are available in a pool when one device has 100% of its member's share. The plugin does not learn from changes to the shared meter. For multiple devices per member, agree on a budget instead.
 
@@ -62,17 +62,22 @@ The operator can let one paired device issue codes for specific seats. Pair the 
 ```env
 HUB_INVITE_FROM=me/mac
 HUB_INVITE_TO=friend/pc
+HUB_QUOTA_FROM=me/mac
 ```
 
-Run `docker compose up -d --build hub` with the same project and volume. If your reverse proxy filters paths, allow HTTPS `POST /v1/invite` with the authorization header. The endpoint accepts the issuing device's existing credential.
+`HUB_QUOTA_FROM` is optional and separate. It lets that one device edit member quotas from BB. Sending invitations never implies it.
 
-1. In **Quotas & Hub → Hub sync** on the issuing device, wait for sync or refresh. Select **Invite friend** and **Copy code**. Send the code privately. It expires in 15 minutes and works once. Replacing a pending code invalidates it.
-2. On the receiving device, use **Connect a device** with the same HTTPS origin and the code. Enable **Share** for the intended subscriptions.
-3. For an already paired seat, use **Reinvite friend** only to reconnect the original installation with its ledger intact. Its existing key keeps working until the new code is redeemed. Redemption replaces the key without clearing counters. Use a separate device ID for a fresh installation.
+Run `docker compose up -d --build hub` with the same project and volume. If your reverse proxy filters paths, allow HTTPS `POST /v1/invite` and `POST /v1/quota` with the authorization header, and `GET /` for people who click a link instead of copying it. The endpoints accept the issuing device's existing credential.
+
+1. In **Settings → Friends** on the issuing device, select **Invite** and send the message. The link expires in 15 minutes and works once. It lists only pools where that member has a quota. A new link replaces a pending one.
+2. The recipient pastes the message into **Quota Share → Settings** and selects **Connect and share**.
+3. For an already paired seat, use **Reinvite** only to reconnect the original installation with its ledger intact. Its existing key keeps working until the link is used. Redemption replaces the key without clearing counters. Use a separate device ID for a fresh installation.
+
+The device in `HUB_QUOTA_FROM` can edit member quotas in **Settings** for every pool it belongs to. It cannot add members or change the split between devices. An edit applies to an open window only if every member has one device there, no rebalance is pending, everyone reported in the last two minutes and the new quotas cover what is already spent. Other windows keep their allocation until the next reset. A device that goes offline right after such an edit keeps its previous quota until it syncs again.
 
 `HUB_INVITE_TO` accepts up to 64 comma-separated `member/device` pairs belonging to other members. Both devices must appear together in a configured plan. A code grants the recipient that device's access across all pools, so list only seats the issuer is trusted to recover. Revoked seats and devices awaiting CLI rotation are unavailable. A member named `owner` gets no automatic permission.
 
-To disable in-app invitations, remove both entries and recreate the service with the same Compose command. Pending in-app codes require an active grant and the original issuer credential at redemption. Previously paired devices keep their keys. Never log codes or response bodies.
+To disable in-app invitations or quota editing, remove the matching entries and recreate the service with the same Compose command. Pending in-app codes require an active grant and the original issuer credential at redemption. Previously paired devices keep their keys. Never log codes or response bodies.
 
 ## Add subscriptions or computers
 
@@ -85,8 +90,8 @@ docker compose exec -T hub node cli.mjs status
 ```
 
 - Choose aliases for members and devices. Identifiers are 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
-- Member caps total at most 100%. Each member's device shares must total exactly 100%. Use at most two decimal places. The BB editor accepts local shares from 1% to 100%.
-- The first usage report fixes the roster and plan for the full window. Running `plan` again changes **future windows**. An offline device keeps its existing allocation.
+- Member caps total at most 100%. Each member's device shares must total exactly 100%. Use at most two decimal places. The BB editor accepts your own quota from 1% to 100%.
+- The first usage report fixes the roster and plan for the full window. Running `plan` again changes **future windows**. Only a quota edit in BB can reach an open one. An offline device keeps its existing allocation.
 - Match the pool ID, window label, reset time and accounting mode. For a fixed budget, agree on the total, units and weights. Each model's cumulative counter belongs to one member and device in that window.
 
 If provider polls differ by **less than five seconds**, Hub can match a single open window with the same pool, label and budget. The response preserves each client's exact timestamp. Multiple candidates require an exact match. A gap of five seconds or more creates separate windows. Closed windows ignore late records. Use the timestamp from `status` for admin commands.
@@ -99,7 +104,7 @@ docker compose exec -T hub node cli.mjs invite me laptop
 docker compose exec -T hub node cli.mjs invite friend mac
 ```
 
-After pairing, turn on **Share** and set the matching pool ID for each subscription in BB. Set the same local shares before going offline so they apply until the first sync of a new window. Hub ignores records for unknown pools and devices outside the plan.
+After pairing, turn on **Share** for each subscription in BB. Without an invite link that names the pool, BB uses the provider ID as the pool ID, such as `codex` or `claude-code`. Name pools accordingly. Hub ignores records for unknown pools and devices outside the plan.
 
 ### Reconnect or replace a device
 
@@ -109,7 +114,7 @@ To reconnect the **same installation with its original ledger**, rotate its key.
 docker compose exec -T hub node cli.mjs rotate me laptop
 ```
 
-Reconnect in BB and restore the pool IDs. Keep the existing counter sequence intact. Never reuse this invitation for a fresh installation.
+Reconnect in BB and turn on **Share**. Keep the existing counter sequence intact. Never reuse this invitation for a fresh installation.
 
 To permanently revoke a member/device pair, run the following.
 
@@ -147,7 +152,7 @@ The `hub-data` volume holds SQLite data, including aliases, hashed credentials, 
 
 A usage record contains only `pool`, `window`, `end`, `model`, `seq`, `tokens` and `used`. Keep model and window labels free of sensitive information. Hub rejects extra record fields and derives member and device identity from the device credential. Peers see member totals and model counts for open windows. Hub cannot browse threads, send requests to BB or distribute provider keys.
 
-Peers trust each other's local accounting. A user can disable the plugin, override a pause or work outside BB. Hub can show only counters it has received. An unknown percentage is `null`. Replaying the same cumulative counters does not increase the total. Older sequence numbers cannot roll back newer readings.
+Peers trust each other's local accounting. A user can disable the plugin, override a pause or work outside BB. Hub can show only counters it has received. An unknown percentage is `null`. A Hub older than 0.7 turns an unknown reading without tokens into 0, so update it before relying on a member’s zero. Replaying the same cumulative counters does not increase the total. Older sequence numbers cannot roll back newer readings.
 
 ## Test
 

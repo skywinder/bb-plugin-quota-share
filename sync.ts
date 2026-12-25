@@ -1,4 +1,5 @@
 import { waitingForUsage } from "./types.js";
+import { originOnly } from "./invite.js";
 import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
@@ -23,11 +24,14 @@ export const issuedInvite = z.strictObject({
   code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   expiresAt: counter,
 });
+// Present only for the device the Hub operator put in charge.
+export const quotaPlan = z.object({ pool: id, caps: z.record(id, pct) });
 const joinResponse = identity.extend({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 const response = identity.extend({
   inviteTargets: z.array(inviteTarget).optional(),
+  quotas: z.array(quotaPlan).optional(),
   windows: z.array(
     z.object({
       pool: id,
@@ -58,12 +62,6 @@ type TokenStore = {
   write(secret: string | null): Promise<void>;
 };
 
-export function originOnly(url: string) {
-  const u = new URL(url);
-  if (u.protocol !== "https:" || u.search || u.hash || u.username || u.password || u.pathname !== "/")
-    throw Error("Enter the Hub HTTPS origin without a path or query.");
-  return u.origin;
-}
 // Only operator-defined aliases, model identifiers and window labels can leave BB.
 function publicLabel(value: string, max: number) {
   if (
@@ -181,13 +179,15 @@ export class Peer {
   connection(): Connection | null {
     return this.ledger.get<Connection>("connection") ?? null;
   }
-  async join(url: string, invite: string) {
+  async join(url: string, invite: string, pools: Record<string, string> = {}) {
     if (this.connection()) throw Error("Disconnect the current Hub first.");
     const origin = originOnly(url);
     const joined = await this.request(origin, "/v1/join", { invite })
       .then((v) => joinResponse.parse(v))
       .catch(() => {
-        throw Error("Check the Hub URL and one-time invite.");
+        throw Error(
+          "Couldn’t connect. A link works once for 15 minutes. If it’s older, ask for a new one.",
+        );
       });
     await this.secrets.write(joined.token);
     this.epoch++;
@@ -197,7 +197,32 @@ export class Peer {
       device: joined.device,
       lastSync: null,
       error: null,
+      ...(Object.keys(pools).length && { pools }),
     });
+  }
+  // Turning Share off and on again must find the same pool.
+  rememberPool(subscription: string, pool: string) {
+    const c = this.connection();
+    if (c) this.ledger.set("connection", { ...c, pools: { ...c.pools, [subscription]: pool } });
+  }
+  async setQuota(pool: string, caps: Record<string, number>) {
+    const epoch = this.epoch;
+    if (this.pending) await this.pending;
+    const c = this.connection();
+    if (!c?.quotas?.some((q) => q.pool === pool) || epoch !== this.epoch)
+      throw Error("Refresh the Hub connection and try again.");
+    try {
+      const token = await this.secrets.read();
+      if (!token || epoch !== this.epoch) throw Error();
+      const saved = quotaPlan.parse(await this.request(c.url, "/v1/quota", { pool, caps }, token));
+      if (epoch !== this.epoch) throw Error();
+      this.ledger.set("connection", {
+        ...c,
+        quotas: c.quotas.map((q) => (q.pool === pool ? saved : q)),
+      });
+    } catch {
+      throw Error("The Hub didn’t save this quota. Refresh and try again.");
+    }
   }
   async issueInvite(target: InviteTarget): Promise<IssuedInvite> {
     // The RPC serializes changes to the connection. Drain any earlier heartbeat
@@ -285,7 +310,15 @@ export class Peer {
             w.source === "automatic" &&
             w.estimate &&
             !w.policy.modelWeights?.[model];
-          const amount = tokens === 0 || excludedReview ? 0 : w.contributions[model];
+          // A gap without a single confirmed step is unknown, never a measured zero.
+          const amount =
+            tokens === 0
+              ? w.incomplete || (w.mac && w.mac.status !== "ready")
+                ? null
+                : 0
+              : excludedReview
+                ? 0
+                : w.contributions[model];
           const rec: SharedRecord = {
             pool,
             window,
@@ -385,6 +418,7 @@ export class Peer {
           ...c,
           lastSync: Date.now(),
           inviteTargets: result.inviteTargets,
+          quotas: result.quotas,
           error: conflict
             ? "Pool budgets or units differ."
             : count < windows.length

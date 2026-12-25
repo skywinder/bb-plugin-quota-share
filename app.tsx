@@ -5,20 +5,19 @@ import {
   useRealtime,
   useRpc,
   type ExperimentalSidebarFooterDisclosureProps,
-  type ExperimentalThreadContextSegmentProps,
   type ExperimentalThreadTabProps,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.js";
 import type { CompactSnapshot, Dashboard } from "./types.js";
 import { DashboardView } from "./ui/Dashboard.js";
-import { Breakdown, PauseCard, type Act } from "./ui/Usage.js";
+import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
-import { count, shortCount, percent, dateTime } from "./ui/format.js";
 import { Mini, badge, grouped, priority } from "./ui/Compact.js";
-import { ThreadUsage, TurnBreakdown, type ThreadView } from "./ui/ThreadUsage.js";
+import { ThreadUsage, type ThreadView } from "./ui/ThreadUsage.js";
 
 const path = "quota-share-peers";
+const offline = "BB offline. Showing the last reading.";
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 
 // The compact thread surface never fetches other threads or the full ledger.
@@ -86,7 +85,9 @@ function Panel({ subPath }: PluginNavPanelProps) {
     (subscription: string, period: "7d" | "30d") => rpc.call("history", { subscription, period }),
     [rpc],
   );
-  if (!snap.data || snap.failed) return <Status {...snap} />;
+  // A missed poll must not drop an unsaved quota or a one-time link.
+  if (!snap.data) return <Status {...snap} />;
+  const data = snap.failed ? { ...snap.data, error: offline } : snap.data;
   return (
     <DashboardView
       key={subPath}
@@ -95,7 +96,7 @@ function Panel({ subPath }: PluginNavPanelProps) {
       preview={(subscription, windowId) => rpc.call("preview", { subscription, windowId })}
       startSettings={subPath === "settings"}
       detailId={subPath.startsWith("window/") ? subPath.slice(7) : undefined}
-      data={snap.data}
+      data={data}
       act={snap.act}
       openThread={(id) => nav.toThread(id)}
     />
@@ -231,37 +232,12 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   return <SmallPanel dismiss={dismiss} />;
 }
 
-function Chip({ threadId, toggleRef, onToggle, isExpanded }: ExperimentalThreadContextSegmentProps) {
-  const { data, failed } = useSnapshot<ThreadView>(threadId, (rpc) =>
-    rpc.call("thread", { threadId, summaryOnly: true }),
-  );
-  if (!data || failed || (!data.tokens && !data.paused)) return null;
-  return (
-    <button
-      type="button"
-      ref={toggleRef}
-      onClick={onToggle}
-      aria-expanded={isExpanded}
-      title={"Quota Share · " + shortCount(data.tokens)}
-      style={{
-        fontSize: 12,
-        padding: "2px 5px",
-        cursor: "pointer",
-        color: data.paused ? "var(--destructive)" : "var(--muted-foreground)",
-      }}
-    >
-      {data.paused && "Paused · "}
-      {shortCount(data.tokens)} tokens
-    </button>
-  );
-}
-
 function ThreadTab({ threadId }: ExperimentalThreadTabProps) {
   const nav = useBbNavigate();
   const snap = useSnapshot<ThreadView>(threadId, (rpc) => rpc.call("thread", { threadId }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  if (!snap.data || snap.failed) return <Status {...snap} />;
+  if (!snap.data) return <Status {...snap} />;
   const act: Act = async (action) => {
     if (busy) return;
     setBusy(true);
@@ -277,9 +253,9 @@ function ThreadTab({ threadId }: ExperimentalThreadTabProps) {
   return (
     <div className="aqs" lang="en" style={{ height: "100%", overflowY: "auto", padding: 12 }}>
       <Styles />
-      {error && (
+      {(error || snap.failed) && (
         <p role="alert" className="danger">
-          Check the BB queue.
+          {error ? "Check the BB queue." : offline}
         </p>
       )}
       <ThreadUsage
@@ -296,67 +272,13 @@ function ThreadTab({ threadId }: ExperimentalThreadTabProps) {
   );
 }
 
-function ThreadDetails({ threadId, collapseRef, onToggle }: ExperimentalThreadContextSegmentProps) {
-  const nav = useBbNavigate();
-  const snap = useSnapshot<ThreadView>(threadId, (rpc) => rpc.call("thread", { threadId }));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  if (!snap.data || snap.failed) return <Status {...snap} />;
-  const data = snap.data;
-  const run: Act = async (action) => {
-    setBusy(true);
-    try {
-      await snap.act(action);
-      setError(false);
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="aqs" lang="en">
-      <Styles />
-      <div className="box flow">
-        <div className="line">
-          <h2>Thread · {count(data.tokens)} tokens</h2>
-          <div className="row">
-            <button type="button" className="compact" onClick={() => nav.toPluginPanel(path)}>
-              Quotas
-            </button>
-            <button type="button" className="compact" ref={collapseRef} onClick={onToggle}>
-              Collapse
-            </button>
-          </div>
-        </div>
-        {error && (
-          <p role="alert" className="danger">
-            Could not resume.
-          </p>
-        )}
-        {data.paused && <PauseCard pause={data.paused} busy={busy} act={run} />}
-        {data.periods?.map((p, i) => (
-          <div key={i} className="line note">
-            <span>{p.label}</span>
-            <strong>
-              {percent(p.portion, !p.budget)} {p.budget ? "of budget" : "of limit"}
-            </strong>
-          </div>
-        ))}
-        <Breakdown models={data.models} />
-        <TurnBreakdown {...data} />
-      </div>
-    </div>
-  );
-}
-
 function SettingsLink() {
   const nav = useBbNavigate();
   return (
     <div className="aqs">
       <Styles />
       <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
-        Quotas &amp; Hub
+        Quotas &amp; friends
       </button>
     </div>
   );
@@ -388,13 +310,6 @@ export default definePluginApp((app) => {
     icon,
     layout: "flush",
     component: ThreadTab,
-  });
-  app.slots.experimental_threadContextSegment({
-    id: "quota",
-    group: path,
-    title: "Quota Share",
-    summary: Chip,
-    details: (props) => (props.isExpanded ? <ThreadDetails {...props} /> : null),
   });
   app.slots.settingsSection({
     id: "quota-share-settings",

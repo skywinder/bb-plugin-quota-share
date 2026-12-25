@@ -2,6 +2,8 @@
 
 Quota Share keeps raw token counts separate from the percentage charged by a provider. Open **Usage → Details** to see the available measurements. Use the ⓘ buttons for calculation notes.
 
+> The interface sets only a quota in percent and uses automatic estimates. Budgets, weights, calibration and thresholds described below apply to installations that saved them in an earlier version. **Settings → Use simple quota** clears them.
+
 ## Which percentage am I seeing?
 
 Suppose a provider reports **60% used**. Your personal allocation is **50%** of the full limit, and the plugin estimates you consumed **24 percentage points**.
@@ -31,31 +33,27 @@ A fixed budget takes priority over calibration. An automatic estimate never over
 
 ### Fixed token budget
 
-In **Quotas & Hub → Budgets & units**, select **Tokens**. Enter the same total budget on all computers. For 1,000,000 tokens, a 50% personal share gives you 500,000. Splitting it 80/20 assigns 400,000 to your main computer and 100,000 to your laptop.
+With a total budget of 1,000,000 tokens, a 50% personal share gives you 500,000. Splitting it 80/20 assigns 400,000 to your main computer and 100,000 to your laptop.
 
-The default budget represents 100% for each window. **Budgets by period** lets you set independent targets, for example 100,000 tokens per five hours and 1,000,000 per week. Blank fields inherit the default. Settings survive a reset. When both periods apply, the same event counts toward both. Never add overlapping window totals together.
+The default budget represents 100% for each window. Budgets by period set independent targets, for example 100,000 tokens per five hours and 1,000,000 per week. Blank fields inherit the default. Settings survive a reset. When both periods apply, the same event counts toward both. Never add overlapping window totals together.
 
 A token threshold works immediately, even if the provider uses a different measure such as requests, time or model cost. Without a reset date the plugin uses an approximate start and the known window duration. If BB supplies no periods, the fallback is a calendar month in UTC.
 
 ### Weighted budget
 
-Clear saved budgets and save before switching **Budget and calibration units** to **Weighted units**. Re-enter the budget in the new units. All devices in the same pool need matching weights, units and budgets. Changing the scale invalidates calibration across the subscription. Raw ledger totals stay unchanged.
+All devices in the same pool need matching weights, units and budgets.
 
 [Model rates](../weights.ts) assign separate weights to uncached input, output, cache reads and cache writes. Reasoning is already included in output. The GPT rates use relative [OpenAI Standard credit rates](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) recorded on December 25, 2026. Dividing those rates by 20 keeps Sol input at 2.5 units per million tokens. Other families use approximate coefficients. Custom model rates override general category multipliers. The units compare workload. They do not establish an official subscription capacity.
 
 ### Manual calibration
 
-Use **BB only**. For combined BB and Codex Desktop usage, choose a fixed budget or automatic estimates. Clear both the default budget and any override for the selected window. If you know the relative cost of input, output and cache categories, set it under **Token weights**. The default raw calibration weights are one per category. Weights do not change the threshold of a raw token budget.
-
-1. Select a window with current usage and a known reset time. Refresh after your last reply. Confirm that you alone will use this subscription on this computer. Open **Manual calibration** and select **Start calibration**.
-2. Use exactly one known model until the provider meter increases by at least 0.1 percentage points. Wait for the last reply and refresh again. Confirm the conditions and select **Finish calibration**.
-3. Repeat for other models and periods. Cancel if another person, device or app used the subscription during the interval. Hub can detect competing activity only after it syncs.
+Saved measurements keep working. New ones can no longer be started from the interface. A measurement left in progress shows **Cancel it** in Settings.
 
 The plugin rejects measurements with gaps, unassigned activity or conflicting records. It stores the sum of measured units and provider percentage changes per subscription, window label and model. Changes to token weights or units invalidate earlier measurements.
 
 ### Automatic estimates
 
-Enable **Automatic estimates** for a subscription without a budget. The [estimator](../estimate.ts) divides weighted use by an estimated number of units per percentage point. For example, it assumes 400 weighted units for an entire Codex Pro week until it has usable local observations. This is a plugin assumption. Speed settings, other clients and concurrent work can change actual consumption. The estimate cannot exceed reported subscription use.
+A subscription without a budget uses automatic estimates. The [estimator](../estimate.ts) divides weighted use by an estimated number of units per percentage point. For example, it assumes 400 weighted units for an entire Codex Pro week until it has usable local observations. This is a plugin assumption. Speed settings, other clients and concurrent work can change actual consumption. The estimate cannot exceed reported subscription use.
 
 A positive token count alongside a provider reading of zero has no attributable percentage yet. Missing rates, unsupported windows, incomplete counters and stale readings can also make a percentage unavailable. Automatic reviews contribute tokens to the Desktop total. The estimator excludes `codex-auto-review` unless you supply a rate for that model.
 
@@ -67,7 +65,7 @@ Three or more consistent observations covering at least three percentage points 
 
 ## Warnings, stopping and forecasts
 
-The default warning starts at 80% of the personal quota or device allowance. Under **Stop on estimates**, choose **After consistent readings**, **Never** or **Even with low confidence**. Automatic estimates can hold or reject a future BB send but cannot interrupt an active turn. Fixed budgets and manual calibration support a separate active-turn setting and a grace margin in percentage points. A standalone `/compact` is allowed by default during a pause and leaves one-time approval intact.
+The default warning starts at 80% of the personal quota or device allowance. By default a pause needs consistent readings. A saved choice to pause on rough estimates still applies. Automatic estimates can hold or reject a future BB send but cannot interrupt an active turn. Fixed budgets and manual calibration support a separate active-turn setting and a grace margin in percentage points. A standalone `/compact` is allowed by default during a pause and leaves one-time approval intact.
 
 The provider forecast extrapolates average consumption across the subscription. The [personal forecast](../personal.ts) uses local activity since tracking began within the window, including idle time. It needs three events, at least 15 minutes, fresh readings and a fixed budget, manual calibration or reliable observations. It stays hidden in a shared pool. Neither forecast can block a request.
 

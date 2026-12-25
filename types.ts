@@ -209,6 +209,8 @@ export type Dashboard = {
     device: string;
     lastSync: number | null;
     inviteTargets?: InviteTarget[];
+    quotas?: { pool: string; caps: Record<string, number> }[];
+    pools?: Record<string, string>;
     error: string | null;
   };
   now: number;
@@ -249,6 +251,12 @@ export type CompactWindow = Pick<
   partial: boolean;
   budgetWeighted: boolean;
   estimated: boolean;
+  // Shares in points of the plan, checked against the current reading.
+  // Anonymous, and peers are omitted without other members.
+  me: number | null;
+  peers?: (number | null)[];
+  // The confirmed remainder, or null when it cannot be attributed.
+  others: number | null;
 };
 export type CompactSnapshot = {
   hasHidden?: boolean;
@@ -260,8 +268,20 @@ export type CompactSnapshot = {
 export type Action =
   | { type: "visibility"; subscription: string; visible: boolean }
   | { type: "sharedOnly"; enabled: boolean }
-  | { type: "save"; subscription: string; policy: Policy }
-  | { type: "join"; url: string; invite: string }
+  | {
+      type: "save";
+      subscription: string;
+      policy: Policy;
+      caps?: Record<string, number>;
+      simple?: boolean;
+    }
+  | {
+      type: "join";
+      url: string;
+      invite: string;
+      pools?: Record<string, string>;
+      share?: string[];
+    }
   | { type: "disconnect" | "refresh" }
   | { type: "continue"; threadId: string }
   | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };

@@ -1,10 +1,10 @@
 # Quota Share for BB
 
-Track token usage by subscription, session and model in BB. See your share, the provider total and the next reset in the sidebar. Choose whether BB should warn, pause or reject a message when you reach a limit.
+Track token usage by subscription, session and model in BB. Set your quota, see what you spent, what each member spent and how much of the whole plan is gone. BB can pause new messages at your quota.
 
 Quota Share starts locally. On a Mac you can include Codex Desktop. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.6.6) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.6/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.7.0) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.7.0/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -13,29 +13,36 @@ Quota Share starts locally. On a Mac you can include Codex Desktop. A self-hoste
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.6.0'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.7.0'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** Run `bb plugin update quota-share-peers` to update a 0.6.x Git install. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** For a 0.6.x Git install, run `bb plugin update quota-share-peers --range '^0.7.0'` once. Plain `bb plugin update quota-share-peers` stays within the saved 0.6.x range. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.6.6.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.6.6/Quota-Share-0.6.6.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
-
-## Choose subscriptions
-
-Open **Quotas & Hub**. Select a subscription and turn on **Share**, enter its pool ID, then **Save**. Turn off **Share** and save to leave a pool. Hub keeps past totals.
-
-**Show** controls the usage bars and sidebar immediately, including all periods of that subscription. **Shared only** keeps subscriptions with a saved pool, even while the first reading is pending. Hidden subscriptions remain available in settings and History. Visibility never changes tracking, auto-stop or Hub sync.
-
-In **Plan**, the tick marks your limit against the whole plan. In **Mine**, the right edge represents your full allocation and the tick marks how much you have used. For example, 42.5% of the plan with an 85% cap fills 50% of your personal bar. The bar stops at the edge on overrun, while the number shows the full amount.
+**Without Git**, extract [Quota-Share-0.7.0.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.7.0/Quota-Share-0.7.0.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Read your usage
 
-- **Total** in the sidebar shows the provider's reported consumption. **Mine** shows how much of your allocation you have used. Expand the list or open one limit for details. Select ⓘ for additional context.
-- **Usage** shows one bar per subscription. Choose the period next to its name. **Me**, **Friend** and **Others** use that same period and the full plan as the denominator. A reserved friend shows a dash until the first sync. Others is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown. An ≈ marks an estimate.
-- **Usage → Details** shows sources, sessions and model counts. Expand **Advanced · Charts & devices** for meters, member details and device limits. The **Quota Share** thread tab lists up to 200 recent turns, with older unlinked usage separate.
-- **History** covers 7 or 30 calendar days from the BB ledger. Filter by model or thread title. Expand **Advanced · Daily chart** for the daily view. A separate history preview can show up to eight days of earlier BB activity.
-- **Quotas & Hub** controls shares, budgets, warning thresholds, auto-stop and sync. Use **Advanced · Devices** to split your share across computers. Automatic estimates require consistent readings before they can pause work by default.
+**Usage** shows one bar per subscription. The full bar is the whole plan.
+
+- Green is **Me**, purple is each member by name, grey is **Others**. The tick is your quota. The number on the right is how much of the plan is gone.
+- **Others** is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown, and a striped part of the bar can’t be attributed yet. An ≈ marks an estimate.
+- If the provider reports several periods, choose one next to the name. The bar and all figures follow it. Overlapping periods are never added together.
+- **Details** shows sync times, sessions, models and the BB and Codex Desktop split. **History** there covers 7 or 30 days from the BB ledger.
+
+The sidebar shows the same colors for every period. The **Quota Share** thread tab lists up to 200 recent turns.
+
+## Set quotas
+
+Open **Settings**. Each subscription has one line.
+
+- **My quota** is your share of the whole plan. With a Hub the operator sets it. The device the operator put in charge can edit every member's quota right here.
+- **Share** sends token totals by model to your Hub. Turn it off to stop. The Hub keeps past totals.
+- **Pause at quota** holds new BB messages at your quota. You can always approve one turn.
+- **Show** hides or shows the subscription. It never changes tracking, pausing or sync. **Show shared only** keeps shared subscriptions only.
+- If the estimate is still rough, BB does not pause by default. Settings says so and offers **Pause anyway**.
+
+Weights, token budgets, device splits and calibration are no longer in the interface. If you saved such rules earlier, they still apply. Settings names them and offers **Use simple quota**.
 
 Read local totals without syncing or printing thread titles.
 
@@ -44,30 +51,26 @@ bb quota-share-peers status --json
 bb quota-share-peers history --days 30 --json
 ```
 
-## Try it with two people
+## Invite someone
 
-1. In **Quotas & Hub**, choose a subscription on each computer. With one computer per person, try 50% per member and 100% of each share per device. Choose **Warn only** and save.
-2. For a reproducible test, use the same window and a shared budget of 1,000,000 tokens. Each member gets 500,000. The provider may bill usage differently.
-3. After an ordinary BB reply, open **Usage → Details**. Check the model, session and tokens. Refresh twice. Without new events, the total should stay the same.
-4. For a shared view, [set up a Hub](hub/README.md). On each computer, go to **Quotas & Hub → Hub sync → Connect a device**. Enter the HTTPS origin and that device's one-time invitation. Select **Connect Hub**.
-5. Select the same subscription, turn on **Share** and enter the same **Hub pool ID**. Use a different ID per subscription. Agree on window, units, weights and budget. Save and check **Usage → Details → Advanced · Charts & devices → Members** after the next sync, usually within 30 seconds.
+1. [Set up a Hub](hub/README.md) and connect your BB.
+2. In **Settings → Friends** select **Invite**, then **Send…** or **Copy invite**. The message contains one link that works once for 15 minutes.
+3. The other person opens **Quota Share → Settings** in their BB, pastes the whole message, checks what will be shared and selects **Connect and share**. Both sides need version 0.7 or newer. In older versions, enter the Hub address and the code from the link by hand. The link already names the Hub and the subscriptions you share, so nobody types addresses, codes or pool IDs.
 
-Set the same shares locally so they apply offline before the first sync in a new window. Hub fixes the plan for each window when it receives its first report. An operator can explicitly [rebalance the remaining allowance](hub/README.md#rebalance-the-remaining-quota) between a member's devices.
-
-**Invitations in BB.** With [device permissions enabled](hub/README.md), go to **Quotas & Hub → Hub sync → Invite friend → Copy code**. A code works once for 15 minutes. **Reinvite friend** reconnects an existing installation. Its current connection stays active until redemption.
+Usage appears after the next sync, usually within 30 seconds. **Reinvite** reconnects an existing installation. Its current connection stays active until the link is used.
 
 **Privacy.** Use accounts and seats allowed by your provider. Hub syncs usage statistics only. It receives aliases, windows, model names, cumulative token counts and available percentages, including earlier usage in the current window. Messages, thread titles, project paths and provider credentials stay local. Keep device keys and invitations private.
 
 ## Include Codex Desktop
 
-In **Quotas & Hub**, select Codex and enable **Include Codex Desktop on this Mac** before joining a pool. The BB server must run on that Mac. Initial pairing requires a verified BB step in the current window. Until then, BB tracking continues. To sync the combined totals, explicitly allow sharing for that subscription. The per-app breakdown stays local.
+In **Settings**, enable **Count Codex Desktop on this Mac** before sharing Codex. The BB server must run on that Mac. Initial pairing requires a verified BB step in the current window. Until then, BB tracking continues. **Save and share** then covers the combined totals. The per-app breakdown stays local.
 
 - [Desktop scanning](desktop.ts) reads `~/.codex/state_5.sqlite` in read-only mode on refresh and once a minute. BB must support `node:sqlite`. A matching session fingerprint, timestamp and token categories identify the profile. Each step must match the plan and a five-hour, daily or weekly reset. The latest provider poll bounds the snapshot.
 - [Rollout parsing](rollout.ts) uses token records and turn metadata from live and archived JSONL files. It caches numbers, models and fingerprints. It skips repeated counters, counts only the verified last step after a gap and compares forked turns to avoid duplicates.
 - Attribution follows each turn. Resuming a BB session in Codex Desktop counts toward Desktop. Recorded BB steps take priority even if delayed. Verified native steps from before installation can count in the current window. Never add BB history or thread totals to the combined figure.
 - A failed read preserves confirmed usage for that window and shows a warning. Leaving a pool preserves local Desktop tracking. Turning off Desktop tracking removes the local snapshot. See the [Mac guide](docs/GUIDE.md#include-codex-desktop-on-a-mac) for changing sources.
 
-Auto-stop uses the combined total for new **BB** messages. It cannot stop Codex Desktop. Automatic reviews count toward Desktop tokens but need an explicit `codex-auto-review` weight to affect estimates. The status command includes `tokens`, `mac.bbTokens`, `mac.desktopTokens`, `mac.checkedAt`, available estimates and gaps. The history command covers BB only. For an independent comparison, run the [local Codex audit](docs/MEASUREMENT.md#check-codex-counts-independently).
+Auto-stop uses the combined total for new **BB** messages. It cannot stop Codex Desktop. Automatic reviews count toward Desktop tokens but do not affect estimates. The status command includes `tokens`, `mac.bbTokens`, `mac.desktopTokens`, `mac.checkedAt`, available estimates and gaps. The history command covers BB only. For an independent comparison, run the [local Codex audit](docs/MEASUREMENT.md#check-codex-counts-independently).
 
 ## What counts
 

@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Dashboard, Member, QuotaWindow } from "../types.js";
-import { Distribution, distribution } from "../ui/Distribution.js";
+import { Distribution } from "../ui/Distribution.js";
+import { distribution } from "../distribution.js";
 
 const now = Date.UTC(2026, 11, 25);
 const hub = { member: "owner", device: "mac", url: "https://example.org", lastSync: now, error: null };
@@ -55,6 +56,9 @@ const window: QuotaWindow = {
     status: "ready",
   },
 };
+const view = (p: { w: QuotaWindow; now: number; hub: Dashboard["hub"] }) => (
+  <Distribution d={distribution(p)} w={p.w} hub={p.hub} />
+);
 const props = (override: Partial<QuotaWindow> = {}) => ({ w: { ...window, ...override }, now, hub });
 const text = (html: string) =>
   html
@@ -62,24 +66,24 @@ const text = (html: string) =>
     .replace(/\s+/g, " ")
     .trim();
 const render = (override: Partial<QuotaWindow> = {}) =>
-  text(renderToStaticMarkup(<Distribution {...props(override)} />));
+  text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
   it("attributes current personal usage once, ignoring the owner's earlier Hub amount and token shares", () => {
-    expect(render()).toBe("Me ≈23% Friend ≈11% Others ≈33%");
-    expect(renderToStaticMarkup(<Distribution {...props()} />)).toContain('aria-label="Usage details"');
+    expect(render()).toBe("Me ≈23% of 50% guest ≈11% of 50% Others ≈33%");
+    expect(renderToStaticMarkup(view(props()))).toContain('aria-label="Who used what"');
     const d = distribution(props({ personalUsed: 30, deviceShare: 75 }));
-    expect(d).toMatchObject({ me: 30, friend: 11, others: 26 });
+    expect(d).toMatchObject({ me: 30, peers: [{ member: "guest", used: 11 }], others: 26 });
     expect(render({ members: [me, { ...peer, used: 0, tokens: 0 }] })).toContain(
-      "Friend 0% Others ≈44%",
+      "guest 0% of 50% Others ≈44%",
     );
   });
   it("does not invent a friend, even with a reserved slot or a delayed own heartbeat", () => {
     const reserved = { ...peer, lastSeen: null, used: null, tokens: 0 };
-    expect(render({ members: [reserved, me] })).toBe("Me ≈23% Friend — Others ≈44%");
-    expect(render({ shared: false, members: [] })).toBe("Me ≈23% Others ≈44%");
-    expect(render({ members: [reserved, me] })).not.toContain("Friend 0%");
-    expect(render({ shared: false, members: [] })).not.toContain("Friend");
+    expect(render({ members: [reserved, me] })).toBe("Me ≈23% of 50% guest — of 50% Others ≈44%");
+    expect(render({ shared: false, members: [] })).toBe("Me ≈23% of 50% Others ≈44%");
+    expect(render({ members: [reserved, me] })).not.toContain("guest 0%");
+    expect(render({ shared: false, members: [] })).not.toContain("guest");
     const local = { ...props(), hub: null };
     expect(distribution(local).peers).toHaveLength(0);
     expect(distribution(local).others).toBeNull();
@@ -90,16 +94,18 @@ describe("provider usage distribution", () => {
       { ...peer, lastSeen: now - 121000 },
       { ...peer, lastSeen: now + 5000 },
     ]) {
-      expect(render({ members: [me, missing] })).toContain("Me ≈23% Friend 8,000 tok Others —");
+      expect(render({ members: [me, missing] })).toContain(
+        "Me ≈23% of 50% guest 8,000 tok · quota 50% Others —",
+      );
     }
   });
   it("marks a partial Mac estimate as uncertain and excludes missing Desktop data", () => {
     const partial = render({ mac: { ...window.mac!, status: "partial", skipped: 5 } });
     expect(partial).toContain("Me ≈23%");
     expect(partial).toContain("*");
-    expect(
-      renderToStaticMarkup(<Distribution {...props({ mac: { ...window.mac!, status: "partial" } })} />),
-    ).toContain("Partial Mac data");
+    expect(renderToStaticMarkup(view(props({ mac: { ...window.mac!, status: "partial" } })))).toContain(
+      "Partial Mac data",
+    );
     expect(
       distribution(props({ mac: { ...window.mac!, status: "pending", checkedAt: null } })).others,
     ).toBeNull();
@@ -124,7 +130,6 @@ describe("provider usage distribution", () => {
   });
   it("never subtracts local budgets or unreliable percentages from the subscription", () => {
     for (const override of [
-      { source: "budget" as const, budget: 10000 },
       { source: "unknown" as const },
       { total: 22 },
       { total: null },
@@ -135,17 +140,34 @@ describe("provider usage distribution", () => {
       { approximateStart: true },
       { incomplete: true },
       { personalUsed: null },
-      { total: 33.99 },
       { used: 24 },
-      {
-        weighted: 80,
-        estimate: { method: "plan" as const, reliable: false, samples: 0, points: 0, unitsPerPoint: 1 },
-      },
     ]) {
-      expect(render(override)).toContain("Me 4,000 tok Friend 8,000 tok Others —");
-      expect(renderToStaticMarkup(<Distribution {...props(override)} />)).not.toContain('class="track"');
+      const d = distribution(props(override));
+      expect(d).toMatchObject({ me: null, others: null, peers: [{ used: null }] });
+      expect(render(override)).toContain(
+        "Me 4,000 tok · quota 50% guest 8,000 tok · quota 50% Others —",
+      );
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
+    expect(distribution(props({ total: 33.99 }))).toMatchObject({ me: 23, others: null });
+  });
+  it("labels a local token budget instead of mixing it with the plan", () => {
+    const text = render({ source: "budget", budget: 10000 });
+    expect(text).toContain("Me 23% of 50% of my token budget");
+    expect(text).toContain("Others —");
+  });
+  it("shows the capped estimate used by auto-pause without inventing a remainder", () => {
+    const clipped = props({
+      weighted: 80,
+      estimate: { method: "plan", reliable: false, samples: 0, points: 0, unitsPerPoint: 1 },
+    });
+    expect(distribution(clipped)).toMatchObject({ me: 23, others: null, peers: [{ used: 11 }] });
+    expect(distribution(clipped).note).toContain("capped");
+  });
+  it("keeps a peer's measured share when this device has recorded nothing", () => {
+    const idle = { source: "unknown" as const, tokens: 0, used: 0, personalUsed: 0 };
+    expect(distribution(props(idle))).toMatchObject({ me: null, others: null, peers: [{ used: 11 }] });
+    expect(distribution(props({ ...idle, incomplete: true })).peers[0].used).toBeNull();
   });
   it("renders the selected period once both before and after opening details", async () => {
     const { DashboardView } = await import("../ui/Dashboard.js");
@@ -167,9 +189,9 @@ describe("provider usage distribution", () => {
         ),
       );
     for (const view of [page(), page("week")]) {
-      expect(view.match(/Me ≈23% Friend ≈11% Others ≈33%/g)).toHaveLength(1);
+      expect(view.match(/Me ≈23% of 50% guest ≈11% of 50% Others ≈33%/g)).toHaveLength(1);
       expect(view).not.toContain("Others ≈7%");
     }
-    expect(page("hours")).toContain("Me ≈5% Others ≈7%");
+    expect(page("hours")).toContain("Me ≈5% of 50% Others ≈7%");
   });
 });
