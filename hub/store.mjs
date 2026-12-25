@@ -7,6 +7,7 @@ import { identifier, requireThat, split, totalUsed, validatePlan, validateSync, 
 const digest = secret => createHash('sha256').update(secret).digest('hex')
 const secret = () => randomBytes(32).toString('base64url')
 const FRESH = 120_000
+const RESET_JITTER = 5_000
 
 export class Hub {
   constructor(dir = process.env.HUB_DATA_DIR || './data', clock = Date.now) {
@@ -39,6 +40,11 @@ export class Hub {
         seq=excluded.seq,tokens=excluded.tokens,used=excluded.used,seen=excluded.seen
       WHERE excluded.seq > counters.seq AND excluded.tokens >= counters.tokens
          OR (excluded.seq = counters.seq AND excluded.tokens = counters.tokens AND excluded.used IS counters.used)
+    `)
+    this.nearby = this.db.prepare(`
+      SELECT DISTINCT reset FROM allocations
+      WHERE pool=? AND label=? AND reset>? AND reset<?
+      LIMIT 2
     `)
   }
 
@@ -211,7 +217,7 @@ export class Hub {
     }
   }
 
-  snapshot(member, device, now) {
+  snapshot(member, device, now, requested = new Map()) {
     const active = this.db.prepare('SELECT pool,label,reset,state FROM allocations WHERE member=? AND reset>? ORDER BY reset,pool,label').all(member, now)
     const windows = []
     for (const {pool, label: window, reset: end, state} of active) {
@@ -220,7 +226,9 @@ export class Hub {
       const key = [pool, window, end]
       const members = this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=? ORDER BY member')
         .all(...key).map(r => this.summary(key, r.member, JSON.parse(r.state).cap))
-      windows.push({pool, window, end, members, cap, deviceShare: devices[device], allowance: grants[device], version})
+      // Peers match the response against their own exact provider timestamp.
+      const localEnd = requested.get(JSON.stringify(key)) ?? end
+      windows.push({pool, window, end: localEnd, members, cap, deviceShare: devices[device], allowance: grants[device], version})
     }
     return {member, device, windows}
   }
@@ -235,20 +243,40 @@ export class Hub {
       const now = this.now()
       const windows = new Map()
       const accepted = new Set()
+      const requested = new Map()
+      const resolved = new Map()
+      // Provider polling can shift a reset by a second. Pin each incoming
+      // key for the entire packet, including acknowledgements. Never round
+      // across pools, budget labels, closed windows or ambiguous neighbours.
+      const resolve = item => {
+        const key = windowKey(item)
+        const id = JSON.stringify(key)
+        if (!resolved.has(id)) {
+          const [pool, label, end] = key
+          const matches = this.nearby.all(pool, label, Math.max(now, end - RESET_JITTER), end + RESET_JITTER)
+          // Multiple candidates leave the exact key untouched.
+          if (matches.length === 1) key[2] = matches[0].reset
+          resolved.set(id, key)
+        }
+        return resolved.get(id)
+      }
       for (const r of payload.records) {
-        const key = windowKey(r)
+        if (r.end <= now) continue
+        const key = resolve(r)
         const id = JSON.stringify(key)
         if (!windows.has(id)) windows.set(id, this.open(key, member, device))
         const state = windows.get(id)
         if (!state || !Object.hasOwn(state.devices, device)) continue
+        if (!requested.has(id) || r.end === key[2]) requested.set(id, r.end)
         if (this.put.run(...key, member, device, r.model, r.seq, r.tokens, r.used, now).changes) accepted.add(id)
       }
       for (const ack of payload.ack ?? []) {
-        const key = windowKey(ack)
+        if (ack.end <= now) continue
+        const key = resolve(ack)
         if (accepted.has(JSON.stringify(key))) this.acknowledge(key, member, device, ack.version)
       }
       this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
-      return this.snapshot(member, device, now)
+      return this.snapshot(member, device, now, requested)
     })
   }
 

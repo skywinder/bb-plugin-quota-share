@@ -68,6 +68,66 @@ test('manual shares, independent budgets, stale and duplicate snapshots, restart
   assert.equal(JSON.stringify(state.hub.status()).includes(desktop),false)
 })
 
+test('reset jitter shares counters and acknowledgements across retries and restarts', t => {
+  const state = setup(t)
+  const {hub, desktop, laptop, mac} = state
+  const early = {...week, end:week.end-1000}
+  const late = {...week, end:week.end+4999}
+  const base = [record(40,400)]
+  const idle = [record(0,0,1,early)]
+  hub.sync(desktop,{records:base})
+  hub.sync(laptop,{records:idle})
+  const records = [record(20,200,1,late)]
+  const first = hub.sync(mac,{records})
+  assert.equal(first.windows.length,1)
+  assert.equal(find(first,late).members.find(m=>m.member==='me').tokens,400)
+  assert.deepEqual(hub.sync(mac,{records}),first)
+  assert.deepEqual(hub.status().windows.map(w=>w.end),[week.end,week.end])
+  const phase = hub.rebalance(week,'me')
+  hub.sync(desktop,{records:base,ack:receipt(phase.version)})
+  state.restart()
+  const result = state.hub.sync(laptop,{records:idle,ack:[{...early,version:phase.version}]})
+  assert.equal(find(result,early).allowance,2)
+  assert.equal(find(result,early).version,phase.version+1)
+  const peer = state.hub.sync(mac,{records:[record(19,190,2,early)]})
+  assert.equal(find(peer,early).members.find(m=>m.member==='friend').tokens,200)
+  const current = state.hub.sync(desktop,{records:base})
+  assert.equal(current.windows.length,1)
+  assert.equal(find(current).members.find(m=>m.member==='friend').used,20)
+  assert.equal(find(current).allowance,48)
+})
+
+test('jitter does not cross pools, budget labels, ambiguous matches or the 5 second boundary', t => {
+  const {hub, desktop} = setup(t)
+  const next = {...week,end:week.end+5000}
+  const between = {...week,end:week.end+2000}
+  const budget = {...between,window:'7d · T1000'}
+  const gemini = {...other,end:between.end}
+  const keys = [week,next,between,budget,gemini,short]
+  const records = keys.map((key,i)=>record(i+1,10+i,1,key))
+  const result = hub.sync(desktop,{records})
+  assert.equal(result.windows.length,keys.length)
+  for (const [i,key] of keys.entries()) {
+    assert.equal(find(result,key).members.find(m=>m.member==='me').tokens,10+i)
+  }
+  // An exact reset wins even when other windows are also within tolerance.
+  const second = hub.sync(desktop,{records:[record(4,30,2,between)]})
+  assert.equal(find(second,between).members.find(m=>m.member==='me').tokens,30)
+  assert.equal(find(second).members.find(m=>m.member==='me').tokens,10)
+  assert.equal(find(second,next).members.find(m=>m.member==='me').tokens,11)
+})
+
+test('late records never update a closed reset or leak into a nearby open one', t => {
+  const {hub, desktop, advance} = setup(t)
+  hub.sync(desktop,{records:[record(20,200,1,short)]})
+  advance(short.end-start)
+  const live = {...short,end:short.end+1000}
+  const current = hub.sync(desktop,{records:[record(1,10,1,live),record(25,250,2,short)]})
+  assert.equal(current.windows.length,1)
+  assert.equal(find(current,live).members.find(m=>m.member==='me').tokens,10)
+  assert.equal(hub.rows([short.pool,short.window,short.end],'me')[0].tokens,200)
+})
+
 test('80/20 from 10 remaining, two-phase acknowledgement, delayed delivery and rollover', t => {
   const state = setup(t)
   const {hub, desktop, laptop, mac} = state
