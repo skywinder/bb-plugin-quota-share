@@ -65,9 +65,18 @@ export function windowKey(item) {
 }
 
 export function validateSync(payload) {
-  fields(payload, ['records', ...['ack', 'reports', 'empty'].filter(k => Object.hasOwn(payload ?? {}, k))])
+  fields(payload, ['records', ...['ack', 'reports', 'empty','catalog'].filter(k => Object.hasOwn(payload ?? {}, k))])
   const {records, ack = []} = payload
   requireThat(Array.isArray(records) && records.length <= 2048 && Array.isArray(ack) && ack.length <= 2048, 'invalid_batch')
+  if (Object.hasOwn(payload, 'catalog')) {
+    requireThat(Array.isArray(payload.catalog) && payload.catalog.length <= 128)
+    for (const item of payload.catalog) {
+      fields(item, ['pool','provider',...(Object.hasOwn(item ?? {},'email') ? ['email'] : [])])
+      identifier(item.pool)
+      identifier(item.provider)
+      if (Object.hasOwn(item,'email')) requireThat(label(item.email,254) && /^[^\s@\p{C}]+@[^\s@\p{C}]+$/u.test(item.email))
+    }
+  }
   if (Object.hasOwn(payload, 'empty'))
     requireThat(!records.length && ['no-windows','share-off','no-reset','idle','consent','changed'].includes(payload.empty), 'invalid_reason')
   if (Object.hasOwn(payload, 'reports')) {

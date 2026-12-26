@@ -101,6 +101,17 @@ describe("usage", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
   });
+  it("shows usage against quotas without a pace or exhaustion prediction in Details", () => {
+    for (const forecast of [
+      { perHour: 4, projected: 120, exhaustion: now + 600000 },
+      { perHour: 1, projected: 80, exhaustion: null },
+    ]) {
+      const page = render({ hub, windows: [{ ...pooled, forecast }] });
+      expect(plain(page)).toContain("Me ≈24% of 50% friend ≈12% of 15%");
+      expect(page).not.toMatch(/At this pace|plan runs out|by reset/i);
+      expect(page).toMatch(/<details[^>]*><summary>Last reports<small> · Resets/);
+    }
+  });
   it("never offers weights, rates, budgets or a device split", () => {
     for (const settings of [false, true])
       expect(plain(render({ hub, windows: [pooled] }, settings))).not.toMatch(
@@ -235,11 +246,9 @@ describe("quota settings", () => {
       shareDesktop: true,
     });
     const html = plain(render({ windows: [{ ...sample, policy: { ...custom, pool: "" } }] }, true));
-    expect(html).toContain("Custom rules still apply · token budget");
-    expect(html).toContain("Use simple quota");
-    expect(plain(render({ windows: [{ ...sample, policy: simple }], hub }, true))).not.toContain(
-      "Custom rules",
-    );
+    expect(html).toContain("Rules");
+    expect(html).not.toMatch(/Custom rules still apply|Use simple quota|token budget/);
+    expect(plain(render({ windows: [{ ...sample, policy: simple }], hub }, true))).not.toContain("Rules");
   });
 });
 
@@ -427,10 +436,11 @@ it("shows remote usage, a visible endpoint and a sharing remedy even with no loc
   };
   const page = plain(render({ hub: view, windows: [] }));
   expect(page).toContain("https://example.org Online");
-  expect(page).toContain("Check Hub");
+  expect(page).not.toContain("Check Hub");
   expect(page).toContain("View only");
   expect(page).toContain("Sky · quota 15%");
-  expect(page).toContain("≈12% · 20,000 tokens");
+  expect(page).toContain("≈12%");
+  expect(page).not.toContain("20,000 tokens");
   expect(page).not.toContain("No subscription data");
   expect(plain(render({ hub: view, windows: [] }, true))).toContain("Sky Online");
   const offline = { ...view, reachable: false, checkedAt: now, error: "DNS lookup failed" };
@@ -449,7 +459,10 @@ it("distinguishes a saved key, accepted credentials, view-only uploads and rejec
     receipt: { accepted: 0, excluded: 0, expired: 0, outdated: 0 },
   };
   const guest = plain(render({ hub: online, keyStored: true }, true));
-  expect(guest).toContain("Device key stored · Key accepted");
+  expect(guest).toContain("Key accepted");
+  expect(plain(render({ hub: { ...online, keyStatus: undefined }, keyStored: true }, true))).toContain(
+    "Device key stored · Key unverified",
+  );
   expect(guest).toContain("View only");
   expect(guest).toContain("Share upload status with members");
   const refused = plain(
@@ -462,7 +475,94 @@ it("distinguishes a saved key, accepted credentials, view-only uploads and rejec
 it("requires a pool choice when an invitation has no mapping and more than one pool is free", () => {
   const roster = ["codex", "custom"].map((pool) => ({ pool, members: [member, friend] }));
   const screen = (pools: Record<string, string>) => plain(render({ hub: { ...hub, roster, pools } }, true));
-  expect(screen({})).toContain("match the subscription to a Hub pool");
+  expect(screen({})).toContain("Choose Share and a pool under Quotas");
   expect(screen({})).not.toContain("Share Codex · codex");
   expect(screen({ codex: "custom" })).toContain("Share Codex · custom");
+});
+
+it("keeps shared and unshared subscriptions out of the connection summary", () => {
+  const roster = ["codex", "claude-code", "antigravity-plus"].map((pool) => ({
+    pool,
+    members: [member, friend],
+  }));
+  const page = render(
+    {
+      hub: {
+        ...hub,
+        lastSync: now,
+        roster,
+        quotas: [plan],
+        receipt: { accepted: 4, excluded: 0, expired: 0, outdated: 0 },
+      },
+      windows: [pooled, { ...sample, id: "other", subscription: "other", provider: "claude-code" }],
+    },
+    true,
+  );
+  const top = page.split('aria-label="Hub connection"')[1].split("</section>")[0];
+  expect(plain(top)).toContain("4 records accepted");
+  expect(top).not.toMatch(/codex|claude-code|antigravity-plus|Share off|Share on/i);
+  expect(page).not.toContain("Pool · codex");
+  expect(page).toContain(">Codex</strong>");
+  expect(page).toContain(">Claude Code</strong>");
+});
+
+it("lets a guest rename both people and choose a shared account without administrator controls", () => {
+  const data = {
+    hub: {
+      ...hub,
+      catalogV1: true,
+      selfName: "Alex",
+      contacts: ["friend"],
+      people: [{ member: "friend", name: "Sky", color: 0 }],
+      roster: [
+        {
+          pool: "shared",
+          provider: "codex",
+          publisher: "friend",
+          email: "friend@example.org",
+          members: [member, friend],
+        },
+      ],
+    },
+    emails: { bb: "local@example.org" },
+  };
+  const page = render(data, true);
+  expect(page).toContain("Rename Sky");
+  expect(page).toContain("Rename Alex");
+  expect(page).not.toMatch(/Remove Sky|Reinvite|Add person|aria-label="Refresh"/);
+  expect(plain(page)).toContain("Sky · Codex · friend@example.org");
+  expect(plain(page)).toContain("local@example.org");
+  expect(plain(page)).toContain("Add subscription");
+  const usage = render({ ...data, windows: [pooled] });
+  expect(plain(usage)).toContain("Alex ≈24% of 50% Sky ≈12% of 15%");
+  expect(usage).not.toContain("friend@example.org");
+});
+
+it("keeps a dated complete split when a new reading has no breakdown, then clears it on reset", () => {
+  const waiting: QuotaWindow = {
+    ...pooled,
+    split: "waiting",
+    source: "unknown",
+    total: 62,
+    used: null,
+    personalUsed: null,
+    members: pooled.members.map((m) => ({ ...m, used: null })),
+    savedSplit: { at: now - 5000, total: 60, shares: [24, 12] },
+  };
+  const page = render({ hub, windows: [waiting] });
+  expect(plain(page)).toContain("Me ≈24% of 50% friend ≈12% of 15% Others ≈24%");
+  expect(plain(page)).toContain("Last reading");
+  expect(plain(page)).toContain("Plan now 62%");
+  expect(page).toContain(">Refresh</button>");
+  expect(page).toContain('aria-valuenow="60"');
+  expect(page).not.toContain('class="aq-unknown"');
+  for (const row of [
+    { ...waiting, end: now },
+    { ...waiting, total: 50 },
+  ]) {
+    expect(render({ hub, windows: [row] })).not.toContain("Last reading");
+  }
+  const current = render({ hub, windows: [{ ...pooled, savedSplit: waiting.savedSplit }] });
+  expect(current).not.toContain("Last reading");
+  expect(current).not.toContain(">Refresh</button>");
 });

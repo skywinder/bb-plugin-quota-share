@@ -143,7 +143,9 @@ describe("Mac usage dashboard", () => {
       expect(page).toContain("BB12,000—Codex outside BB——");
       expect(page).toContain("BB only");
     }
-    expect(render({ mac: { ...snapshot, status: "partial" } })).toContain("minimum usage shown");
+    const partial = render({ mac: { ...snapshot, status: "partial" } });
+    expect(partial).not.toMatch(/Partial Codex log|minimum usage shown/);
+    expect(partial).toContain("Codex outside BB13,000≈3%");
   });
   it("shows a capped estimate for me and leaves the remainder unknown", () => {
     const page = render({ weighted: 350, total: 7 });

@@ -6,6 +6,7 @@ import { basename, join, relative, sep } from "node:path";
 import { parseRollout, type RolloutStep } from "./rollout.js";
 import type { Ledger } from "./ledger.js";
 import type { MacUsage, Session, Stat } from "./types.js";
+import { weightedUnits } from "./weights.js";
 import { matchesModel } from "./collector.js";
 
 type Subscription = ReturnType<Ledger["subscriptions"]>[number];
@@ -26,7 +27,7 @@ type BBStep = Stat & {
 type Parsed = Awaited<ReturnType<typeof parseRollout>>;
 type FileData = { row: Native; data: Parsed };
 // Only counters and pseudonyms are persisted. No native paths, titles, account or turn IDs.
-type Entry = Stat & { at: number; key: string; uid: string; desktop: boolean };
+type Entry = Stat & { at: number; key: string; uid: string; desktop: boolean; meter?: number };
 type Snapshot = {
   start: number;
   end: number;
@@ -68,6 +69,19 @@ const origins = ["bb", "Codex Desktop", ...direct];
 const fields = ["tokens", "input", "output", "cacheRead", "cacheWrite", "reasoning"] as const;
 const sameCounts = (a: Stat, b: Stat) => fields.every((k) => a[k] === b[k]);
 const duration = (p: Period) => (p.end ? (p.end - p.start) / 60_000 : 0);
+// BB pins the first observed reset. Codex may settle a few seconds later.
+// Only tolerate that drift within the same plan, duration and active window.
+const resetTolerance = 10_000;
+function matchingReset(step: RolloutStep, p: Period) {
+  return step.resets.find(
+    (r) =>
+      r.minutes === duration(p) &&
+      step.at >= r.end - r.minutes * 60_000 &&
+      step.at < r.end &&
+      Math.abs(r.end - p.end!) < resetTolerance,
+  );
+}
+
 function verified(step: RolloutStep, p: Period, plan: string) {
   return (
     !!p.asOf &&
@@ -76,7 +90,7 @@ function verified(step: RolloutStep, p: Period, plan: string) {
     step.at <= p.asOf &&
     step.at < p.end &&
     step.plan === plan &&
-    step.resets.some((r) => r.minutes === duration(p) && Math.abs(r.end - p.end!) < 5000)
+    !!matchingReset(step, p)
   );
 }
 
@@ -119,8 +133,13 @@ function bbSteps(l: Ledger, sub: string, start: number, until: number) {
   return events;
 }
 
+// Only the current in-memory scan can confirm that a missing BB event
+// belongs to an excluded native step. Never persist failed matches.
+const exclusions = new WeakMap<Snapshot, { key: string | null; step: RolloutStep }[]>();
+
 function collect(files: FileData[], p: Period, plan: string, failed: boolean): Snapshot {
   const entries: Entry[] = [];
+  const omitted: { key: string | null; step: RolloutStep }[] = [];
   const seen = new Set<string>();
   let skipped = 0,
     skippedTokens = 0,
@@ -141,6 +160,7 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         continue;
       }
       if (!verified(step, p, plan)) {
+        omitted.push({ key: row.originator === "bb" ? key : null, step });
         skipped++;
         skippedTokens += step.tokens;
         continue;
@@ -156,9 +176,9 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         continue;
       }
       seen.add(fingerprint);
-      const desktop =
-        direct.has(row.originator) || (step.trigger !== null && clients.has(step.trigger));
+      const desktop = direct.has(row.originator) || (step.trigger !== null && clients.has(step.trigger));
       if (!desktop && (row.originator !== "bb" || step.trigger !== null)) {
+        omitted.push({ key: null, step });
         skipped++;
         skippedTokens += step.tokens;
         continue;
@@ -167,6 +187,7 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
       entries.push({
         key,
         uid: fingerprint,
+        meter: matchingReset(step, p)?.used,
         at,
         model,
         tokens,
@@ -179,7 +200,7 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
       });
     }
   }
-  return {
+  const snapshot = {
     start: p.start,
     end: p.end!,
     checkedAt: p.asOf!,
@@ -190,6 +211,8 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
     duplicates,
     partial,
   };
+  if (omitted.length) exclusions.set(snapshot, omitted);
+  return snapshot;
 }
 
 // A snapshot is replaced, never added to the BB journal. Rejoin on every
@@ -370,6 +393,7 @@ export class DesktopUsage {
                   prior.at === e.at &&
                   prior.key === e.key &&
                   prior.desktop === e.desktop &&
+                  prior.meter === e.meter &&
                   prior.model === e.model
                 );
               })
@@ -396,6 +420,7 @@ export class DesktopUsage {
     sessions: Session[],
     family: string | undefined,
     now: number,
+    meterCosts?: Map<number, number>,
   ): MacUsage | undefined {
     if (!s.policy.includeDesktop || s.provider !== "codex") return;
     const state = this.saved(s.key);
@@ -440,6 +465,15 @@ export class DesktopUsage {
       byTokens.set(e.tokens, list);
     }
     const grouped = new Map<string, Session>();
+    // Unattributed steps outside the verified account/window stay excluded.
+    // Their presence marks the report partial, but does not invalidate known bands.
+    let completeMeter =
+      win.checkedAt === p.asOf &&
+      (!win.skipped || !!s.policy.shareCalibrated) &&
+      !win.partial &&
+      !win.counterGaps &&
+      !state?.failed &&
+      now - win.checkedAt <= 180000;
     for (const e of win.entries) {
       if (family && !matchesModel(e.model, family)) continue;
       const candidates = byTokens.get(e.tokens);
@@ -449,16 +483,30 @@ export class DesktopUsage {
             Math.abs(r.at - e.at) <= 1000 &&
             (r.native ? digest(r.native).slice(0, 24) === e.key : sameCounts(r, e)),
         ) ?? -1;
-      if (match >= 0) {
-        candidates!.splice(match, 1);
-        mac.matchedTokens += e.tokens;
-        continue;
-      }
       // BB owns its post-install events even before its stream catches up.
-      if (!e.desktop && e.at >= installed) {
+      if (match < 0 && !e.desktop && e.at >= installed) {
         mac.skipped++;
         mac.skippedTokens += e.tokens;
         mac.status = "partial";
+        continue;
+      }
+      // Count the verified native step once, including steps matched to BB.
+      // Keep meter history local and aligned to the provider poll.
+      if (
+        meterCosts &&
+        completeMeter &&
+        (e.model !== "codex-auto-review" || s.policy.modelWeights?.[e.model])
+      ) {
+        const cost = weightedUnits(e, s.policy.weights, s.policy.modelWeights);
+        if (e.meter == null || cost == null || !Number.isFinite(cost)) completeMeter = false;
+        else if (cost > 0) {
+          const band = Math.floor(e.meter);
+          meterCosts.set(band, (meterCosts.get(band) ?? 0) + cost);
+        }
+      }
+      if (match >= 0) {
+        candidates!.splice(match, 1);
+        mac.matchedTokens += e.tokens;
         continue;
       }
       if (e.at < installed) mac.beforeInstall += e.tokens;
@@ -486,6 +534,37 @@ export class DesktopUsage {
       row.last = Math.max(e.at, row.last);
       row.eventCount = (row.eventCount ?? 0) + 1;
       grouped.set(key, row);
+    }
+    // Ignore an unmatched BB row only when it is the same excluded
+    // step. Consume each match once. It contributes nothing to the bands.
+    if (meterCosts) {
+      const skipped = (exclusions.get(win) ?? []).filter(
+        ({ step }) =>
+          (!family || matchesModel(step.model, family)) &&
+          (step.model !== "codex-auto-review" || s.policy.modelWeights?.[step.model]),
+      );
+      // A durable snapshot cannot prove exclusions until the next scan.
+      if (win.skipped && !exclusions.has(win)) completeMeter = false;
+      for (const rows of byTokens.values()) {
+        for (const r of rows) {
+          if (
+            r.at > win.checkedAt ||
+            (family && !matchesModel(r.model, family)) ||
+            (r.model === "codex-auto-review" && !s.policy.modelWeights?.[r.model])
+          )
+            continue;
+          const match = skipped.findIndex(
+            ({ key, step }) =>
+              r.native &&
+              digest(r.native).slice(0, 24) === key &&
+              Math.abs(r.at - step.at) <= 1000 &&
+              sameCounts(r, step),
+          );
+          if (match < 0) completeMeter = false;
+          else skipped.splice(match, 1);
+        }
+      }
+      if (!completeMeter || skipped.length || mac.skipped !== win.skipped) meterCosts.clear();
     }
     for (const row of grouped.values()) sessions.push(row);
     return mac;

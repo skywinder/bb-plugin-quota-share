@@ -8,7 +8,7 @@ export type RolloutStep = Stat & {
   trigger: string | null;
   turn: string;
   plan: string;
-  resets: { minutes: number; end: number }[];
+  resets: { minutes: number; end: number; used?: number }[];
 };
 
 type Identity = { id: string; account: string; originator: string };
@@ -36,9 +36,7 @@ async function readRecords(file: FileHandle, signal: AbortSignal, consume: (line
       if (!skipping) {
         if (pending.length + part.length > maxRecord) {
           // Do not carry a prior turn across an oversized context record.
-          if (
-            relevant(pending.length >= 256 ? pending : Buffer.concat([pending, part.subarray(0, 256)]))
-          )
+          if (relevant(pending.length >= 256 ? pending : Buffer.concat([pending, part.subarray(0, 256)])))
             consume("");
           skipping = true;
         } else if (newline === -1 && offset < size) {
@@ -115,8 +113,13 @@ function limits(value?: Record<string, unknown>) {
     for (const window of [value.primary, value.secondary] as Record<string, unknown>[]) {
       const minutes = window?.window_minutes;
       const seconds = window?.resets_at;
+      const used = window?.used_percent;
       if (count(minutes) && minutes && count(seconds) && seconds && count(seconds * 1000))
-        resets.push({ minutes, end: seconds * 1000 });
+        resets.push({
+          minutes,
+          end: seconds * 1000,
+          ...(typeof used === "number" && used >= 0 && used <= 100 && { used }),
+        });
     }
   }
   return { plan, resets };

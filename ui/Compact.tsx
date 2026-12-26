@@ -58,8 +58,7 @@ export function grouped(windows: readonly Row[]) {
     const peers = result.filter((g) => g.name.toLowerCase() === group.name.toLowerCase());
     if (peers.length > 1) {
       const w = group.rows[0];
-      group.hint =
-        "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
+      group.hint = "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
     }
     const families = new Map<string, Row[]>();
     for (const w of group.rows) {
@@ -91,12 +90,32 @@ const expired = (w: Row, now: number) => w.end !== null && w.end <= now;
 const old = (w: Row, now: number) => !!w.asOf && (w.stale || now - w.asOf > 180000 || expired(w, now));
 // The built-in calendar fallback isn't a provider reset.
 const isLocalMonth = (w: Row) => !w.asOf && w.label === "UTC month";
+const savedTime = (w: Row, now: number) => ("savedAt" in w && !expired(w, now) ? w.savedAt : undefined);
+function syncLabel(w: Row, now: number) {
+  const at = savedTime(w, now);
+  if (at) {
+    const time = new Date(now).toDateString() === new Date(at).toDateString() ? clock(at) : dateTime(at);
+    return (
+      "Last reading · " +
+      time +
+      ("latestTotal" in w && w.latestTotal != null ? " · Now " + percent(w.latestTotal) : "")
+    );
+  }
+  if (
+    old(w, now) ||
+    (w.shared && "me" in w && w.source !== "budget" && w.total !== 0 && (w.me == null || w.others == null))
+  )
+    return "Waiting for update";
+}
 const partial = (w: Row) =>
   "partial" in w ? w.partial : w.incomplete || (!!w.mac && w.mac.status !== "ready");
-const low = (w: Row) => ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
+const low = (w: Row) =>
+  w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
 const amount = (w: Row) =>
-  w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed;
+  "savedAt" in w && w.savedAt
+    ? w.me
+    : (w.localEstimate ?? (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed));
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
 const own = (w: Row) => percent(amount(w), w.source !== "budget");
 const goal = (w: Row) =>
@@ -120,6 +139,7 @@ function summary(w: Row, now: number, hint?: string) {
     if (w.total != null) parts.push("Plan " + percent(w.total));
     if (amount(w) == null && w.total == null) parts.push(w.tokens ? shortCount(w.tokens) + " tok" : "—");
   }
+  if (savedTime(w, now)) parts.push(syncLabel(w, now)!);
   return parts.filter(Boolean).join(" · ");
 }
 function description(w: Row, now: number) {
@@ -140,6 +160,7 @@ function description(w: Row, now: number) {
     w.allowance !== w.cap && "Device cap " + percent(w.allowance),
     count(w.tokens) + " tokens",
     w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset —",
+    syncLabel(w, now),
     old(w, now) && "Stale",
     partial(w) && "Partial data",
     low(w) && "Low confidence",
@@ -165,7 +186,8 @@ export function badge(data: CompactSnapshot) {
   const value = known ? amount(w) : w.total;
   if (!value && !w.blocked && !w.warning && !data.paused && !data.attention) return null;
   const critical = !!data.paused || w.blocked;
-  const warn = partial(w) || w.warning || old(w, data.now) || data.attention || (w.total ?? 0) >= 90;
+  const warn =
+    !!w.savedAt || partial(w) || w.warning || old(w, data.now) || data.attention || (w.total ?? 0) >= 90;
   const text =
     old(w, data.now) || value == null
       ? "!"
@@ -189,6 +211,7 @@ export type Part = { value: number | null; person?: Pick<Person, "name" | "color
 export function UsageBar({
   total,
   parts = [],
+  selfName = "Me",
   attributed = false,
   cap,
   tone = "good",
@@ -196,6 +219,7 @@ export function UsageBar({
 }: {
   total: number | null;
   parts?: Part[];
+  selfName?: string;
   attributed?: boolean;
   cap: number | null;
   tone?: string;
@@ -226,7 +250,7 @@ export function UsageBar({
               <i
                 key={i}
                 className={p.person ? personClass(p.person.color) : "aq-me"}
-                title={(p.person?.name ?? "Me") + " " + percent(p.value, true)}
+                title={(p.person?.name ?? selfName) + " " + percent(p.value, true)}
                 style={{ width: p.value + "%" }}
               />
             ))}
@@ -241,6 +265,34 @@ export function UsageBar({
       {known && cap != null && cap > 0 && cap < 100 && (
         <i aria-hidden="true" className="aq-mark" style={{ left: bounded(cap) + "%" }} />
       )}
+    </span>
+  );
+}
+
+function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
+  const plan = w.source !== "budget" && w.total != null;
+  const item = (key: string, color: string, name: string, used: number | null, cap?: number) => (
+    <span key={key}>
+      <i aria-hidden="true" className={"qs-dot " + color} />
+      <span className="clip">{name}</span>
+      <strong>
+        {percent(used, true)}
+        {!folded && cap != null && <span> of {percent(cap)}</span>}
+      </strong>
+    </span>
+  );
+  return (
+    <span className={"aq-people" + (folded ? " aq-folded" : "")}>
+      {plan &&
+        item(
+          "me",
+          "aq-me",
+          (w.selfName ?? "Me") + (w.localEstimate != null && !w.savedAt ? " (local)" : ""),
+          w.me,
+          w.cap,
+        )}
+      {!folded && w.peers?.map((p, i) => item("peer" + i, personClass(p.color), p.name, p.used, p.cap))}
+      {plan && item("rest", "aq-rest", "Others", w.others)}
     </span>
   );
 }
@@ -275,7 +327,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
             {g.rows.map((w, i) => {
               const { family, period } = periodName(w);
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
-              const stale = old(w, now);
+              const stale = old(w, now) && !savedTime(w, now);
+              const status = syncLabel(w, now);
               const value = expired(w, now) || stale ? null : w.total;
               const tone =
                 w.blocked || (value != null && value >= 100)
@@ -284,13 +337,21 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     ? "warn"
                     : "good";
               const detail = description(w, now);
+              const plan = w.source !== "budget" && value != null;
+              const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
+              const shares = shared
+                ? [
+                    ...(folded ? [] : (w.peers ?? [])).map((p) => p.name + " " + percent(p.used, true)),
+                    ...(plan ? ["Others " + percent(w.others, true)] : []),
+                  ]
+                : [];
               return (
                 <button
                   type="button"
                   key={w.id}
                   title={summary(w, now, g.hint)}
-                  aria-label={g.hint ? g.hint + " · " + detail : detail}
-                  className={"aq-line" + (stale ? " aq-old" : "")}
+                  aria-label={[...(g.hint ? [g.hint] : []), detail, ...shares].join(" · ")}
+                  className={"aq-line" + (stale ? " aq-old" : shared ? " aq-shared" : "")}
                   onClick={() => onSelect(w.id)}
                   onMouseEnter={() => highlight(w.id)}
                   onMouseLeave={() => highlight(undefined)}
@@ -317,6 +378,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   </span>
                   <span className="aq-period clip">{period}</span>
                   <UsageBar
+                    selfName={"selfName" in w ? w.selfName : undefined}
                     total={value}
                     parts={
                       w.source === "budget"
@@ -337,6 +399,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   <span className="aq-time">
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
+                  {shared && <SharedUsage w={w} folded={folded} />}
+                  {status && <span className="aq-stamp">{status}</span>}
                 </button>
               );
             })}
@@ -347,7 +411,9 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
         {reset && reset.end && !reset.approximateStart && !expired(reset, now) ? (
           <span className="clip" title={dateTime(reset.end)}>
             {isLocalMonth(reset) ? "UTC month" : "Reset"} ·{" "}
-            {periodName(reset).family || providerName(reset.provider)} {periodName(reset).period} ·{" "}
+            <span className={visible.length === 1 ? "aq-repeat" : ""}>
+              {periodName(reset).family || providerName(reset.provider)} {periodName(reset).period} ·{" "}
+            </span>
             {new Date(reset.end).toDateString() === new Date(now).toDateString()
               ? clock(reset.end)
               : dateTime(reset.end)}
@@ -356,8 +422,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
           <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
         )}
         <Info label="Reading the bars">
-          The whole bar is the subscription. Green is me, each person has their own color, grey is the
-          rest and the tick is my quota. A striped part can’t be attributed yet.
+          The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
+          and the tick is my quota. A striped part can’t be attributed yet.
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
         </Info>
       </div>
@@ -366,8 +432,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
 }
 
 const icons = {
-  refresh: "M20 5v5h-5M4 19v-5h5M5 9a7.5 7.5 0 0 1 13-2l2 3M4 14l2 3a7.5 7.5 0 0 0 13-2",
-  settings: "M4 7h16M4 17h16M9 4v6m6 4v6",
+  refresh: "M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 14-2l1 3M4 14l1 3a8 8 0 0 0 14-2",
   open: "M6 18 18 6M7 6h11v11",
   up: "m6 15 6-6 6 6",
   down: "m6 9 6 6 6-6",
@@ -414,25 +479,31 @@ export function IconButton({
 type MiniProps = {
   data: CompactSnapshot;
   open: (id?: string) => void;
-  refresh: () => void;
-  busy: boolean;
+
+  refresh?: () => Promise<void>;
   failed?: boolean;
   initialFold?: boolean;
   saveFold?: (folded: boolean) => void;
-  settings?: () => void;
 };
-export function Mini({
-  data,
-  open,
-  refresh,
-  busy,
-  failed,
-  initialFold = false,
-  saveFold,
-  settings,
-}: MiniProps) {
+export function Mini({ data, open, refresh, failed, initialFold = false, saveFold }: MiniProps) {
   const [folded, fold] = useState(initialFold);
   const focus = priority(data.windows, data.now);
+  const [updating, update] = useState(false);
+  const [retryAt, setRetryAt] = useState<number>();
+  const retry = retryAt === data.now;
+  const waiting = failed || data.attention || data.windows.some((w) => syncLabel(w, data.now));
+  async function reload() {
+    if (updating || !refresh) return;
+    update(true);
+    setRetryAt(undefined);
+    try {
+      await refresh();
+    } catch {
+      setRetryAt(data.now);
+    } finally {
+      update(false);
+    }
+  }
   return (
     <div className="aq-mini">
       <div className="aq-head">
@@ -441,9 +512,17 @@ export function Mini({
           <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
         )}
         <span className="aq-spacer" />
-        <IconButton icon="refresh" label={busy ? "Refreshing…" : "Refresh"} run={refresh} busy={busy} />
+
+        {refresh && (waiting || updating || retry) && (
+          <IconButton
+            icon="refresh"
+            label={updating ? "Updating…" : "Refresh"}
+            busy={updating}
+            run={reload}
+          />
+        )}
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
-        {settings && <IconButton icon="settings" label="Display settings" run={settings} />}
+
         <IconButton
           icon={folded ? "down" : "up"}
           expanded={!folded}
@@ -454,6 +533,7 @@ export function Mini({
           }}
         />
       </div>
+      {(updating || retry) && <small role="status">{updating ? "Updating…" : "Refresh failed"}</small>}
       {!failed && data.hubIssue ? (
         <button type="button" className="link" onClick={() => open()}>
           {data.hubIssue === "view"
@@ -465,7 +545,7 @@ export function Mini({
       ) : (
         (failed || data.attention) && (
           <div role="status" className="warn">
-            Refresh needed
+            Waiting for sync
           </div>
         )
       )}
@@ -476,34 +556,22 @@ export function Mini({
       ) : (
         <UsageGrid windows={data.windows} now={data.now} onSelect={open} folded={folded} />
       )}
-      {!folded && focus && amount(focus) != null && !old(focus, data.now) && (
-        <button type="button" className="aq-brief" onClick={() => open(focus.id)}>
-          <span className="clip">
-            My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
-            {focus.source === "budget" && " budget"}
-            {partial(focus) ? " *" : ""}
-          </span>
-          <strong className={focus.blocked ? "danger" : ""}>
-            {own(focus)} of {percent(focus.cap)}
-          </strong>
-        </button>
-      )}
-      {!folded && !!focus?.peers?.length && (
-        <div className="aq-people" role="group" aria-label="Other people in this period">
-          {focus.peers.map((p) => (
-            <span key={p.name}>
-              <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
-              <span className="clip">{p.name}</span>
-              <strong>
-                {p.used === null && p.tokens !== undefined
-                  ? shortCount(p.tokens) + " tok"
-                  : percent(p.used, true)}
-                {p.cap !== undefined && (p.used === null ? " · quota " : " / ") + percent(p.cap)}
-              </strong>
+      {!folded &&
+        focus &&
+        (!focus.shared || focus.source === "budget" || focus.total == null) &&
+        amount(focus) != null &&
+        !old(focus, data.now) && (
+          <button type="button" className="aq-brief" onClick={() => open(focus.id)}>
+            <span className="clip">
+              My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
+              {focus.source === "budget" && " budget"}
+              {partial(focus) ? " *" : ""}
             </span>
-          ))}
-        </div>
-      )}
+            <strong className={focus.blocked ? "danger" : ""}>
+              {own(focus)} of {percent(focus.cap)}
+            </strong>
+          </button>
+        )}
     </div>
   );
 }

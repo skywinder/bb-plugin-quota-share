@@ -101,8 +101,7 @@ export function tokenCounts(raw: Snapshot): Counts {
   const output = count(raw.outputTokens);
   const input = count(raw.inputTokens);
   const tokens =
-    count(raw.totalTokens) ||
-    input + output + (input < cacheRead + cacheWrite ? cacheRead + cacheWrite : 0);
+    count(raw.totalTokens) || input + output + (input < cacheRead + cacheWrite ? cacheRead + cacheWrite : 0);
   const remaining = Math.max(0, tokens - output);
   const write = Math.min(cacheWrite, remaining);
   const read = Math.min(cacheRead, remaining - write);
@@ -220,6 +219,7 @@ export function startCollector(
         });
       }
       if (!windows.length && !account) continue;
+      sink.accountLabel?.({ provider, host, account }, value.accountEmail);
       sink.limits({ provider, host, account, at, windows, planLabel: value.planLabel ?? null });
       if (!old || old.inactive || old.account !== account) {
         // Backlogged events between an old account and a newly observed one
@@ -234,9 +234,7 @@ export function startCollector(
     let ids: (string | undefined)[];
     try {
       const hosts = await bb.sdk.hosts.list({ signal });
-      ids = hosts.length
-        ? hosts.filter((h) => h.status !== "disconnected").map((h) => h.id)
-        : [undefined];
+      ids = hosts.length ? hosts.filter((h) => h.status !== "disconnected").map((h) => h.id) : [undefined];
     } catch {
       ids = [undefined]; // SDK can also address the primary host implicitly.
     }
@@ -453,9 +451,7 @@ export function startCollector(
             // Record only the last known step and disallow calibrating on it.
             const incomplete =
               cumulative.tokens !== last.tokens &&
-              (!before ||
-                before.tokens + delta.tokens !== cumulative.tokens ||
-                delta.tokens < last.tokens);
+              (!before || before.tokens + delta.tokens !== cumulative.tokens || delta.tokens < last.tokens);
             sink.usage({ ...event, ...delta, ...(incomplete && { incomplete }) });
           }
         }

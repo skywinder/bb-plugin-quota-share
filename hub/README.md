@@ -192,3 +192,9 @@ HUB_DOMAIN=quota.example.org docker compose -f compose.yaml -f compose.https.yam
 ```
 
 Tests require OpenSSL with `-addext` and an available loopback port. A temporary certificate exercises HTTPS verification without public DNS. The suite covers pairing, revocation, retries, reset timing, separate subscriptions, two-phase rebalancing and database restart.
+
+## Subscription discovery in 0.10.0
+
+With HUB_ADMIN configured, the administrator's updated plugin publishes its selected provider and pool IDs every sync. A subscription email is optional and explicitly enabled per account. The list replaces the previous publication. Other devices receive only published subscriptions in their plan after the first publication. Existing plans remain compatible before migration. Withdrawals hide even existing allocations from other members while retaining counters. Local device labels remain private.
+
+Connected members can issue a separate, one-use 15-minute subscription link for another member of an existing plan via authenticated /v1/offer and /v1/accept. A link creates a separate 50/50 pair and confers no management rights. A publisher's Codex meter can anchor nearby resets less than ten seconds apart. Matching retries replace cumulative counters without adding old windows.

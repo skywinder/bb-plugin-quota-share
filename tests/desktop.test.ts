@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { DEFAULT_POLICY, Ledger, subKey } from "../ledger.js";
 import { Guard } from "../guard.js";
@@ -50,7 +50,7 @@ function events(
   at: number,
   tokens: number,
   trigger: string | null,
-  opts: { model?: string; plan?: string; end?: number; total?: number; turn?: string } = {},
+  opts: { model?: string; plan?: string; end?: number; total?: number; turn?: string; meter?: number } = {},
 ) {
   const turn_id = opts.turn ?? "turn-" + at;
   const last = { input_tokens: tokens, output_tokens: 0, total_tokens: tokens };
@@ -72,7 +72,7 @@ function events(
         rate_limits: {
           limit_id: "codex",
           plan_type: opts.plan ?? "pro",
-          secondary: { window_minutes: 10080, resets_at: (opts.end ?? end) / 1000 },
+          secondary: { window_minutes: 10080, resets_at: (opts.end ?? end) / 1000, used_percent: opts.meter },
         },
       },
     },
@@ -620,8 +620,9 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const guest = new Ledger(db, root);
   const q = await peerFor(guest, "friend", "bb");
   await p.sync();
-  expect(render().text).toBe("Me 12M tok · quota 85% friend — of 15% Others — *");
-  expect(render().d).toMatchObject({ me: null, others: null, peers: [] });
+  expect(render().text).toBe("Me (local) ≈30% of 85% friend — of 15% Others ≈20% *");
+  expect(render().d).toMatchObject({ me: 30, localTokens: 12_000_000, others: 20, peers: [] });
+  expect(render().w).toMatchObject({ used: null, personalUsed: null, split: "waiting", blocked: false });
   const usage = (total: number) =>
     guest.limits({
       ...meta,
@@ -649,6 +650,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   await q.sync();
   await p.sync();
   expect(render().d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 5 }], others: 15 });
+  expect(render().w.localEstimate).toBeUndefined();
   poll(Date.now(), end, 70);
   usage(70);
   await ledger.desktop.refresh();
@@ -664,4 +666,193 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   expect(d).toMatchObject({ me: 30, peers: [{ member: "friend", used: 15 }], others: 25 });
   expect(w).toMatchObject({ blocked: false, tokens: 12e6, mac: { bbTokens: 10e6, desktopTokens: 2e6 } });
   expect(render().text).toBe("Me ≈30% of 85% friend ≈15% of 15% Others ≈25%");
+});
+
+async function sharedBands() {
+  const { ledger, file, poll, path, record, root } = setup();
+  // The same 10M BB tokens appear in the native log and the ledger.
+  const head = readFileSync(path, "utf8").split("\n")[0];
+  writeFileSync(path, head + "\n" + events(installed + 100, 10e6, null, { meter: 1, end: end + 8000 }));
+  file("desktop", events(now - 2000, 200000, "composer", { meter: 5, end: end + 8000 }));
+  file("review", events(now - 4000, 2e6, "composer", { meter: 4, model: "codex-auto-review" }));
+  file("open", events(now - 1000, 2e6, "composer", { meter: 6 }));
+  poll(now, end, 6);
+  const hub = new Hub(join(root, "bands"));
+  cleanup.unshift(() => hub.close());
+  hub.plan("codex", { owner: { cap: 1, devices: { mac: 100 } }, friend: { cap: 99, devices: { bb: 100 } } });
+  const friend = hub.join(hub.invite("friend", "bb")).token;
+  let secret: string | null = null;
+  const packets: unknown[] = [];
+  const peer = new Peer(
+    ledger,
+    {
+      read: async () => secret ?? "",
+      write: async (s) => {
+        secret = s;
+      },
+    },
+    async (_, route, body, token) => {
+      if (route === "/v1/join") return hub.join((body as { invite: string }).invite);
+      packets.push(body);
+      return hub.sync(token, body);
+    },
+  );
+  await peer.join("https://example.org", hub.invite("owner", "mac"));
+  peer.setReports(true);
+  ledger.configure(key, { ...base, personal: 1, shareDesktop: true, pool: "codex" });
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const read = (at: number) => withInsights(ledger, ledger.windows(at, "owner")[0]);
+  return { ledger, file, poll, path, record, packets, peer, hub, friend, read };
+}
+
+it.each([true, false])(
+  "checks excluded BB step identity before using verified bands (same session %s)",
+  async (same) => {
+    const { ledger, packets, peer, record, path, read } = await sharedBands();
+    const at = now - 1300;
+    appendFileSync(path, events(at, 1000, null, { meter: 4, plan: "different", total: 10e6 + 1000 }));
+    record(at, 1000, same ? "bb-sess" : "other");
+    await ledger.desktop.refresh();
+    expect(read(now).localEstimate).toBeUndefined();
+    ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+    await peer.sync();
+    expect(packets.at(-1)).toMatchObject({ reports: [{ points: same ? 1.5 : null, partial: true }] });
+  },
+);
+
+it.each(["desktop", "review"])(
+  "only ignores an unpriced skipped review, not billable gaps (%s)",
+  async (kind) => {
+    const { ledger, packets, peer, file, read } = await sharedBands();
+    file(
+      "gap",
+      events(now - 700, 1200, "composer", {
+        meter: 3,
+        plan: "different",
+        model: kind === "review" ? "codex-auto-review" : model,
+      }),
+    );
+    ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+    await ledger.desktop.refresh();
+    await peer.sync();
+    expect(packets.at(-1)).toMatchObject({
+      reports: [{ points: kind === "review" ? 1.5 : null, partial: true }],
+    });
+  },
+);
+
+it("keeps a partial local reading during a lagging scan without replacing a live report", async () => {
+  const { ledger, packets, peer, poll, path, read, record } = await sharedBands();
+  const at = now - 1300;
+  appendFileSync(path, events(at, 1000, null, { meter: 4, plan: "other", total: 10e6 + 1000 }));
+  record(at, 1000);
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const old = read(now);
+  expect(old.localEstimate).toBe(1.5);
+  const count = packets.length;
+  poll(now + 1, end, 7);
+  const updated = ledger.windows(now + 1, "owner")[0];
+  expect(withInsights(ledger, updated, false, old).localEstimate).toBe(1.5);
+  const scan = vi.spyOn(ledger.desktop, "refresh").mockResolvedValueOnce(undefined);
+  await peer.sync();
+  expect(scan).toHaveBeenCalledOnce();
+  scan.mockRestore();
+  expect(packets).toHaveLength(count);
+  await peer.sync();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: 2.5, meter: 7, partial: true }] });
+});
+
+it("shares only the opted-in percentage, preserves the remainder and prevents a calibrated pause", async () => {
+  const { ledger, packets, peer, hub, friend, read } = await sharedBands();
+  const w = read(now);
+  ledger.configure(key, { ...w.policy, shareCalibrated: true });
+  await peer.sync();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: 1.5, meter: 6, partial: false }] });
+  expect(JSON.stringify(packets)).not.toMatch(/meterCosts|localEstimate|entries|shareCalibrated/);
+  const { records, reports } = packets.at(-1) as { records: SharedRecord[]; reports: object[] };
+  expect(records.reduce((sum, r) => sum + r.used!, 0)).toBeCloseTo(1.5);
+  const other = hub.sync(friend, {
+    records: [{ ...records[0], tokens: 100, used: 1 }],
+    reports: [{ ...reports[0], tokens: 100, points: 1, partial: false }],
+  });
+  await peer.sync();
+  const at = Date.now();
+  const current = read(at);
+  expect(current).toMatchObject({ split: "weighted", personalUsed: 1.5, blocked: false });
+  const aligned = ledger.windows(at, "owner")[0];
+  expect(withInsights(ledger, aligned, false, { ...current, blocked: true }).blocked).toBe(true);
+  // A user who opts into rough pauses on raw estimates keeps that choice.
+  expect(withInsights(ledger, { ...aligned, split: "partial", policy: w.policy }).blocked).toBe(true);
+  expect(current.members.map((m) => m.used)).toEqual(
+    other.windows[0].members.map((m: { used: number }) => m.used),
+  );
+  expect(distribution({ w: current, now: at, hub: peer.connection() })).toMatchObject({
+    me: 1.5,
+    peers: [{ used: 1 }],
+    others: 3.5,
+  });
+  ledger.configure(key, w.policy);
+  await peer.sync();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: 30.5 }] });
+  expect(read(now).personalUsed).toBeNull();
+  ledger.configure(key, { ...w.policy, shareCalibrated: true });
+  await peer.disconnect();
+  expect(ledger.find(key)?.policy.shareCalibrated).toBeUndefined();
+});
+
+it("bounds local usage by the recorded Codex bands and never uploads or enforces the fallback", async () => {
+  const { ledger, file, poll, path, record, packets, peer, read } = await sharedBands();
+  const w = read(now);
+  // 1 point in the busy band, 0.5 in the light band, no carry into the gaps.
+  expect(w).toMatchObject({
+    split: "waiting",
+    localEstimate: 1.5,
+    personalUsed: null,
+    used: null,
+    blocked: false,
+    warning: false,
+  });
+  expect(distribution({ w, now, hub: peer.connection() })).toMatchObject({ me: 1.5, others: 4.5 });
+  expect(distribution({ w, now: now + 181000, hub: peer.connection() }).me).toBeNull();
+  record(now + 100, 1000);
+  expect(read(now + 100).localEstimate).toBe(1.5);
+  await peer.sync();
+  expect(JSON.stringify(packets)).not.toMatch(/meterCosts|localEstimate/);
+  expect(packets[0]).toMatchObject({ reports: [{ points: 30.5, meter: 6 }] });
+  poll(now + 60000, end, 6);
+  const next = ledger.windows(now + 60000, "owner")[0];
+  expect(withInsights(ledger, next, false, w)).toMatchObject({
+    localEstimate: 1.5,
+    blocked: false,
+    used: null,
+  });
+  const rising = withInsights(ledger, { ...next, total: 7 }, false, w);
+  expect(rising).toMatchObject({ localEstimate: 1.5, blocked: false, used: null });
+  expect(distribution({ w: rising, now: now + 60000, hub: peer.connection() })).toMatchObject({
+    me: 1.5,
+    others: 5.5,
+  });
+  expect(withInsights(ledger, { ...next, total: 5 }, false, w).localEstimate).toBeUndefined();
+  expect(withInsights(ledger, { ...next, asOf: now + 180000 }, false, w).localEstimate).toBeUndefined();
+  appendFileSync(path, events(now + 100, 1000, null, { meter: 7, total: 10e6 + 1000 }));
+  poll(now + 61000, end, 7);
+  await ledger.desktop.refresh();
+  expect(read(now + 61000).localEstimate).toBe(2.5);
+  file("no-meter", events(now - 600, 1000, "composer"));
+  await ledger.desktop.refresh();
+  expect(read(now + 61000).localEstimate).toBeUndefined();
+  expect(read(end + 1).localEstimate).toBeUndefined();
+});
+
+it("matches native reset drift in either direction but not another window", async () => {
+  const { ledger, file, view } = setup();
+  file("early", events(now - 1200, 100, "composer", { end: end - 8000 }));
+  file("late", events(now - 1000, 200, "composer", { end: end + 8000 }));
+  file("outside", events(now - 800, 400, "composer", { end: end + 10000 }));
+  file("before-start", events(end - week + 1000, 800, "composer", { end: end + 8000 }));
+  await ledger.desktop.refresh();
+  expect(view()).toMatchObject({ mac: { desktopTokens: 300, skipped: 2, matchedTokens: 10e6 } });
 });

@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Ledger, subKey } from "../ledger.js";
+import { Ledger, subKey, windowKey } from "../ledger.js";
 import { Peer } from "../sync.js";
-import { withInsights } from "../insights.js";
+import { panelReading, withInsights } from "../insights.js";
 import type { SharedRecord, SharedWindow } from "../types.js";
 // @ts-expect-error The standalone Hub runs as native ESM without TypeScript.
 import { Hub } from "../hub/store.mjs";
@@ -26,12 +26,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function group() {
+function group(env: Record<string, string> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(start);
   const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network I/O"));
   const dir = mkdtempSync(join(tmpdir(), "quota-peer-integration-"));
-  const hub = new Hub(join(dir, "hub"), () => Date.now());
+  const hub = new Hub(join(dir, "hub"), () => Date.now(), env);
   cleanup.push(() => {
     hub.close();
     rmSync(dir, { recursive: true, force: true });
@@ -88,6 +88,8 @@ function group() {
     const request = vi.fn(async (origin: string, path: string, payload: unknown, token?: string) => {
       if (origin !== endpoint) throw new Error("Unexpected origin");
       if (path === "/v1/join") return hub.join((payload as { invite: string }).invite);
+      if (path === "/v1/offer") return hub.offer(token, payload);
+      if (path === "/v1/accept") return hub.accept(token, payload);
       if (path !== "/v1/sync") throw new Error("Unexpected route");
       const packet = structuredClone(payload as Packet);
       packets.push(packet);
@@ -600,7 +602,7 @@ it("classifies transport failures safely and tests health independently of authe
   expect(client.pending()).toBe(0);
 });
 
-it("apportions one meter by uncapped model weights, never by quotas or clipped readings", async () => {
+it("preserves independent estimates from model weights, never by quotas or clipped readings", async () => {
   const { hub, computer } = group();
   hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
   const a = computer("alice", "mac", 100),
@@ -611,8 +613,8 @@ it("apportions one meter by uncapped model weights, never by quotas or clipped r
     await c.connect();
   }
   const read = (c: typeof a) => withInsights(c.ledger, c.window());
-  a.ingest("first", 6e6, "gpt-6.2-sol");
-  b.ingest("other", 1e6, "gpt-6.3-astra");
+  a.ingest("first", 1.8e6, "gpt-6.2-sol");
+  b.ingest("other", 300000, "gpt-6.3-astra");
   await a.peer.sync();
   expect(read(a)).toMatchObject({ used: null, personalUsed: null, blocked: false, split: "waiting" });
   await b.peer.sync();
@@ -634,8 +636,8 @@ it("apportions one meter by uncapped model weights, never by quotas or clipped r
       blocked: false,
     });
     expect(read(b).members).toEqual(read(a).members);
-    expect(a.packets.at(-1)).toMatchObject({ reports: [{ points: 30, meter: 15 }] });
-    expect(b.packets.at(-1)).toMatchObject({ reports: [{ points: 20, meter: 15 }] });
+    expect(a.packets.at(-1)).toMatchObject({ reports: [{ points: 9, meter: 15 }] });
+    expect(b.packets.at(-1)).toMatchObject({ reports: [{ points: 6, meter: 15 }] });
   }
   a.limits(start + week, 30);
   expect(read(a)).toMatchObject({ split: "waiting", personalUsed: null });
@@ -693,7 +695,7 @@ it("separates an explicit dated zero from an empty upload and keeps the last spl
     c.limits(start + week, 15);
     await c.connect();
   }
-  a.ingest("first", 6e6, "gpt-6.2-sol");
+  a.ingest("first", 3e6, "gpt-6.2-sol");
   await b.peer.sync();
   expect(b.packets.at(-1)).toMatchObject({ records: [{ tokens: 0 }], reports: [{ tokens: 0, points: 0 }] });
   await a.peer.sync();
@@ -708,4 +710,106 @@ it("separates an explicit dated zero from an empty upload and keeps the last spl
     members: [{ previousShare: 15, used: null }, { previousShare: 0 }],
   });
   expect(view.members[0].lastSeen).toBe(start + 2000);
+  const panel = panelReading(a.ledger, view, undefined, "alice");
+  expect(panel).toMatchObject({ split: "weighted", personalUsed: 15, members: [{ used: 15 }, { used: 0 }] });
+  expect(view.personalUsed).toBeNull();
+  vi.setSystemTime(start + 60000);
+  a.limits(start + week, 15);
+  const newer = withInsights(a.ledger, a.window());
+  expect(newer.personalUsed).toBeNull();
+  expect(panelReading(a.ledger, newer, panel, "alice")).toMatchObject({ personalUsed: 15, asOf: start });
+  a.limits(start + week, 16);
+  expect(panelReading(a.ledger, withInsights(a.ledger, a.window()), panel, "alice").personalUsed).toBeNull();
+  expect(panelReading(a.ledger, { ...view, total: 22 }, undefined, "alice").personalUsed).toBeNull();
+});
+
+it("lets guests share a separate account by link without disclosing unshared accounts, keys or local aliases", async () => {
+  const { computer, hub } = group({ HUB_ADMIN: "alice/mac" });
+  hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+  const owner = computer("alice", "mac", 100),
+    guest = computer("bob", "work", 100);
+  for (const client of [owner, guest]) {
+    client.configure(null);
+    await client.connect();
+    await client.peer.sync();
+  }
+  const ownerSub = owner.window().subscription;
+  owner.peer.emails.set(ownerSub, "one@example.org");
+  await owner.peer.sync();
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.roster?.[0]).toMatchObject({ publisher: "alice", provider: "codex" });
+  expect(JSON.stringify(guest.peer.connection())).not.toContain("one@example.org");
+  owner.peer.shareEmail(ownerSub, "one@example.org");
+  await owner.peer.sync();
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.roster?.[0].email).toBe("one@example.org");
+  owner.peer.emails.set(ownerSub, "changed@example.org");
+  await owner.peer.sync();
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.roster?.[0].email).toBeUndefined();
+  const ids = [guest.secret(), owner.secret()];
+  const add = (client: typeof owner) => {
+    const account = { provider: "codex", account: "another", host: "here" };
+    client.ledger.limits({ ...account, at: start, windows: [{ label: "7d", end: start + week, used: 15 }] });
+    const key = subKey(account);
+    client.peer.emails.set(key, "another@example.org");
+    return key;
+  };
+  const sub = add(guest);
+  await guest.peer.sync();
+  expect(JSON.stringify(guest.packets)).not.toContain("another");
+  const link = await guest.peer.offer(sub, "alice", false, "another@example.org");
+  const id = guest.ledger.find(sub)!.policy.pool;
+  expect(JSON.stringify(guest.peer.connection())).not.toContain(link.code);
+  await owner.peer.sync();
+  expect(JSON.stringify(owner.peer.connection())).not.toContain("another");
+  await owner.peer.accept(link.code);
+  await owner.peer.sync();
+  expect(owner.peer.connection()?.roster?.find((r) => r.pool === id)).toMatchObject({
+    publisher: "bob",
+    email: "another@example.org",
+  });
+  expect([guest.secret(), owner.secret()]).toEqual(ids);
+  const local = add(owner);
+  const opt = owner.ledger.find(local)!.policy;
+  owner.ledger.configure(local, { ...opt, pool: id });
+  await guest.peer.sync();
+  await owner.peer.sync();
+  await guest.peer.sync();
+  expect(guest.ledger.windows(start, "bob", sub)[0]).toMatchObject({ shared: true, cap: 50 });
+  expect(owner.ledger.windows(start, "alice", local)[0].members).toHaveLength(2);
+  guest.ledger.configure(sub, { ...guest.ledger.find(sub)!.policy, pool: "" });
+  await guest.peer.sync();
+  await owner.peer.sync();
+  expect(owner.ledger.find(local)!.policy.pool).toBe("");
+  expect(JSON.stringify(owner.peer.connection()?.roster)).not.toContain(id);
+  expect(owner.ledger.windows(start, "alice", local)[0].shared).toBe(false);
+});
+
+it("retains the last comparable report through missing peer updates without sending it back", async () => {
+  const { hub, computer } = group();
+  hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100),
+    b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    c.limits(start + week, 15);
+    await c.connect();
+  }
+  a.ingest("one", 1000000, "gpt-6.2-sol");
+  b.ingest("two", 100000, "gpt-6.3-astra");
+  await b.peer.sync();
+  await a.peer.sync();
+  const key = "hubwin:" + windowKey(pool, a.window().label, start + week);
+  const last = () => a.ledger.get<SharedWindow>(key)?.savedSplit;
+  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2] });
+  vi.setSystemTime(start + 121000);
+  a.limits(start + week, 16);
+  await a.peer.sync();
+  expect(a.window().split).toBe("waiting");
+  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2] });
+  expect(JSON.stringify(a.packets)).not.toContain("savedSplit");
+  a.limits(start + week, 10);
+  await a.peer.sync();
+  expect(last()).toBeUndefined();
 });

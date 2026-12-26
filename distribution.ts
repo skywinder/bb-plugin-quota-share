@@ -6,6 +6,15 @@ export function person(hub: Dashboard["hub"], member: string): Person {
   return hub?.people?.find((p) => p.member === member) ?? { member, name: member, color: 0 };
 }
 
+// An allocated seat without reports has a quota but no known usage.
+// Include it in both legends without treating it as a zero in the split.
+export function waitingPeers(w: QuotaWindow, hub: Dashboard["hub"]) {
+  if (!w.shared || !hub) return [];
+  return w.members
+    .filter((m) => m.member !== hub.member && m.lastSeen === null)
+    .map((m) => ({ ...person(hub, m.member), cap: m.cap, used: null }));
+}
+
 // A clipped local estimate does not prove everyone else spent zero.
 export function clippedEstimate(w: QuotaWindow) {
   return !!(
@@ -50,7 +59,32 @@ export function distribution({ w, now, hub }: Props) {
     others: null as number | null,
     note,
   });
-  if (w.split === "waiting") return missing("Waiting for matching usage reports", null, false);
+  if (w.split === "waiting") {
+    const local = w.localEstimate;
+    if (
+      local != null &&
+      local > 0 &&
+      total != null &&
+      local <= total &&
+      total <= 100 &&
+      hub &&
+      w.shared &&
+      currentPeriod &&
+      !w.stale &&
+      !w.incomplete &&
+      asOf &&
+      asOf >= w.start &&
+      asOf <= now &&
+      now - asOf <= 180_000 &&
+      !peers.some(known)
+    ) {
+      return {
+        ...missing("Local estimate · waiting for peer reports", local, false),
+        others: total - local,
+      };
+    }
+    return missing("Waiting for matching usage reports", null, false);
+  }
   if (w.split === "incompatible") return missing("Check plan and model weights on both devices", null, false);
   if (w.source === "budget" || (w.budget ?? w.policy.budget))
     return missing("Local budget only", null, false);
@@ -122,5 +156,46 @@ export function distribution({ w, now, hub }: Props) {
     peers,
     others: Math.abs(rest) < 1e-9 ? 0 : rest,
     note: w.split === "partial" ? "Partial shared data" : "",
+  };
+}
+
+// A dated bar must use its own total and every share from the same poll.
+// Never derive today's remainder by subtracting yesterday's estimates.
+export function panelUsage(props: Props) {
+  const { w, now, hub } = props;
+  const d = distribution(props);
+  const saved = w.savedSplit;
+  if (
+    !saved ||
+    !hub ||
+    !w.shared ||
+    !w.end ||
+    now >= w.end ||
+    saved.at > now ||
+    saved.at < w.start ||
+    (w.total != null && w.total < saved.total) ||
+    (d.me != null && d.others != null && w.localEstimate == null && !hub.error)
+  )
+    return { d };
+  const me = w.members.findIndex((m) => m.member === hub.member);
+  if (me < 0 || saved.shares.length !== w.members.length) return { d };
+  const peers = w.members
+    .flatMap((m, i) =>
+      i === me
+        ? []
+        : [
+            {
+              ...m,
+              ...person(hub, m.member),
+              used: saved.shares[i],
+            },
+          ],
+    )
+    .sort((a, b) => a.color - b.color);
+  const others = saved.total - saved.shares.reduce((sum, n) => sum + n, 0);
+  if (others < -1e-9) return { d };
+  return {
+    saved,
+    d: { ...d, me: saved.shares[me], peers, others: Math.max(0, others), note: "Last shared reading" },
   };
 }

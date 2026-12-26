@@ -63,12 +63,18 @@ class TestAudit(unittest.TestCase):
     def test_account_and_window(self):
         self.add_session("other", [self.event(77, 77)], account="someone-else")
         self.add_session("archived", [self.event(7, 7)], model="codex-auto-review", folder="archived_sessions")
-        self.add_session("local", [self.event(3, 3), self.event(7, 4, plan="plus"), self.event(8, 1, end=END+9000)])
+        self.add_session("local", [self.event(3, 3), self.event(7, 4, plan="plus"), self.event(8, 1, end=END+10000)])
         r = audit(self.home, NOW)
         self.assertEqual((r["bb_tokens"], r["bb_matched_tokens"], r["local_other_tokens"]), (12, 12, 10))
         self.assertEqual((r["before_install_tokens"], r["auto_review_tokens"]), (1, 7))
         self.assertEqual(r["excluded_or_partial"], {"unverified_steps": 2})
         self.assertNotIn("private", json.dumps(r))
+
+    def test_reset_drift(self):
+        self.add_session("shifted", [self.event(8, 8, end=END+8000), self.event(12, 4, end=END-8000)])
+        result = audit(self.home, NOW)
+        self.assertEqual(result["local_other_tokens"], 12)
+        self.assertEqual(result["excluded_or_partial"], {})
 
     def test_foreign_files_and_ambiguity(self):
         file = self.add_session("bad", [self.event(500,500)])

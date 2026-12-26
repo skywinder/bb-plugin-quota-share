@@ -1,7 +1,7 @@
 import type { QuotaWindow, Stat } from "./types.js";
-import { units, type Ledger, type LocalWindow } from "./ledger.js";
+import { STALE_MS, units, type Ledger, type LocalWindow } from "./ledger.js";
 import { personalForecast } from "./personal.js";
-import { autoEstimate, weightedUnits } from "./estimate.js";
+import { autoEstimate, localShare, weightedUnits } from "./estimate.js";
 
 // A linear projection of provider-wide consumption. Only the provider's clock
 // and a dated, recognizable window are suitable for this calculation.
@@ -28,6 +28,93 @@ export function forecast(w: QuotaWindow): QuotaWindow["forecast"] {
   };
 }
 
+function samePartialScan(w: LocalWindow, prior?: LocalWindow) {
+  return (
+    w.mac?.status === "partial" &&
+    prior?.mac?.status === "partial" &&
+    !!w.mac.checkedAt &&
+    prior.mac.checkedAt === w.mac.checkedAt &&
+    prior.mac.skipped === w.mac.skipped &&
+    prior.mac.skippedTokens === w.mac.skippedTokens &&
+    prior.mac.counterGaps === w.mac.counterGaps
+  );
+}
+
+// Use one coherent reading for the two usage panels while BB is ahead
+// of the provider. Never pass the display snapshot to dispatch or sync.
+export function displayAtPoll(w: LocalWindow, prior?: LocalWindow): LocalWindow {
+  if (
+    prior?.source !== "automatic" ||
+    prior.personalUsed == null ||
+    prior.stale ||
+    !w.asOf ||
+    (!w.shared && !w.sessions.some((s) => s.last > w.asOf!)) ||
+    w.stale ||
+    w.incomplete ||
+    w.inactive ||
+    w.calibrating ||
+    w.localEstimate != null ||
+    prior.id !== w.id ||
+    prior.end !== w.end ||
+    !prior.asOf ||
+    prior.asOf > w.asOf ||
+    w.asOf - prior.asOf >= 120_000 ||
+    (!w.shared && prior.asOf !== w.asOf) ||
+    prior.total !== w.total ||
+    prior.cap !== w.cap ||
+    prior.allowance !== w.allowance ||
+    prior.shared !== w.shared ||
+    prior.mac?.status !== w.mac?.status ||
+    (!w.shared && prior.mac?.checkedAt !== w.mac?.checkedAt) ||
+    (w.shared && w.mac && w.mac.status !== "ready" && !samePartialScan(w, prior)) ||
+    JSON.stringify(prior.policy) !== JSON.stringify(w.policy)
+  )
+    return w;
+  if (
+    w.shared &&
+    (w.split !== "waiting" ||
+      prior.reportRate !== w.reportRate ||
+      prior.members.length !== w.members.length ||
+      prior.members.some((m, i) => {
+        const next = w.members[i];
+        return (
+          m.member !== next.member ||
+          m.cap !== next.cap ||
+          m.tokens !== next.tokens ||
+          (m.lastSeen !== next.lastSeen &&
+            (m.lastSeen == null || next.lastSeen == null || next.lastSeen < m.lastSeen)) ||
+          m.used !== (next.previousShare ?? null)
+        );
+      }))
+  )
+    return w;
+  // Preserve the original asOf and member receipt times. The UI expires
+  // this reading even if the provider polls again before the next upload.
+  return { ...prior, blocked: w.blocked, warning: w.warning };
+}
+
+// The first matching Hub split can arrive after a new turn has already
+// started. Rebuild that exact poll just as Peer.align does for uploads.
+// A fresh heartbeat can also change lastSeen without changing token totals.
+export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow, member?: string) {
+  const cached = displayAtPoll(w, prior);
+  if (
+    cached !== w ||
+    !member ||
+    !w.shared ||
+    !w.asOf ||
+    w.stale ||
+    w.incomplete ||
+    w.split !== "waiting" ||
+    !w.members.some((m) => m.previousShare != null) ||
+    !w.sessions.some((s) => s.last > w.asOf!)
+  )
+    return cached;
+  const poll = ledger.windows(w.asOf, member, w.subscription).find((p) => p.id === w.id);
+  if (!poll || poll.reported == null) return w;
+  return displayAtPoll(w, withInsights(ledger, poll));
+}
+
 export function withInsights(
   ledger: Ledger,
   w: LocalWindow,
@@ -47,13 +134,9 @@ export function withInsights(
     w.source === "unknown" &&
     !w.calibrating &&
     !Object.values(w.contributions).some((x) => x != null);
+  const plan = canEstimate ? (ledger.find(w.subscription)?.planLabel ?? "") : "";
   let estimate = canEstimate
-    ? autoEstimate(
-        ledger,
-        w,
-        ledger.find(w.subscription)?.planLabel ?? null,
-        learn && !inPool && (!w.mac || !!w.mac.checkedAt),
-      )
+    ? autoEstimate(ledger, w, plan, learn && !inPool && (!w.mac || !!w.mac.checkedAt))
     : null;
   // Upload the raw local model contributions, never feed an allocation back
   // into the next round. Only a matching Hub result can drive a shared hold.
@@ -68,9 +151,41 @@ export function withInsights(
       for (const model of Object.keys(estimate.byModel)) estimate.byModel[model] *= factor;
       estimate = { ...estimate, used: w.reported, reliable: false };
     } else {
+      let local = w.waitingAlone ? localShare(w, plan, estimate) : undefined;
+      // A BB turn may land between polls, or the native scan may still be
+      // catching up to a rising meter. Keep the last local estimate for
+      // display only until the scan completes, not after a meter decrease.
+      if (
+        local == null &&
+        w.waitingAlone &&
+        w.meterCosts &&
+        (!w.mac || w.mac.status === "ready" || samePartialScan(w, previous)) &&
+        !w.stale &&
+        !w.inactive &&
+        !w.incomplete &&
+        w.asOf &&
+        previous?.localEstimate != null &&
+        previous.id === w.id &&
+        previous.total != null &&
+        w.total != null &&
+        previous.total <= w.total &&
+        previous.end === w.end &&
+        previous.cap === w.cap &&
+        JSON.stringify(previous.policy) === JSON.stringify(w.policy) &&
+        ((previous.asOf === w.asOf &&
+          previous.total === w.total &&
+          w.sessions.some((s) => s.last > w.asOf!)) ||
+          (w.mac?.checkedAt &&
+            w.mac.checkedAt < w.asOf &&
+            w.asOf - w.mac.checkedAt < STALE_MS &&
+            previous.mac?.checkedAt === w.mac.checkedAt))
+      ) {
+        local = previous.localEstimate;
+      }
       estimate = null;
       w = {
         ...w,
+        ...(local != null && { localEstimate: local }),
         used: null,
         personalUsed: null,
         split: w.split === "incompatible" ? w.split : "waiting",
@@ -94,7 +209,10 @@ export function withInsights(
   ) {
     const { method, used, samples, points, reliable } = estimate;
     const pause = w.policy.autoPause ?? "observed";
-    const stop = w.policy.enabled && (pause === "always" || (pause === "observed" && reliable));
+    const stop =
+      w.policy.enabled &&
+      !(w.policy.shareCalibrated && w.shared) &&
+      (pause === "always" || (pause === "observed" && reliable));
     info = {
       ...info,
       source: "automatic",
@@ -116,7 +234,7 @@ export function withInsights(
   if (
     inPool &&
     !forUpload &&
-    (!estimate || w.split === "partial") &&
+    (!estimate || w.split === "partial" || w.policy.shareCalibrated) &&
     canEstimate &&
     !w.inactive &&
     previous?.id === w.id &&

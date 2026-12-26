@@ -46,6 +46,9 @@ export type LocalWindow = QuotaWindow & {
   personalMinimum?: number;
   reported?: number | null;
   reportRate?: number;
+  waitingAlone?: boolean;
+  // Never exposed through the dashboard or sent to the Hub.
+  meterCosts?: Map<number, number>;
   contributions: Record<string, number | null>;
 };
 const DAY = 86_400_000;
@@ -324,6 +327,10 @@ export class Ledger {
       throw Error("Connect a Codex account to include Desktop.");
     if (!!policy.shareDesktop !== !!(policy.includeDesktop && policy.pool))
       throw Error("Confirm sharing combined Mac usage with this pool.");
+    if (!policy.shareDesktop || s.policy.pool !== policy.pool) {
+      policy = { ...policy };
+      delete policy.shareCalibrated;
+    }
     const changedSource = !!s.policy.includeDesktop !== !!policy.includeDesktop;
     if (s.policy.pool && changedSource) throw Error("Leave the pool before changing sources.");
     if (s.policy.pool !== policy.pool) {
@@ -345,6 +352,7 @@ export class Ledger {
     if (reweight) s.weightRevision = (s.weightRevision ?? 0) + 1;
     if (
       changedSource ||
+      !!s.policy.shareCalibrated !== !!policy.shareCalibrated ||
       s.policy.pool !== policy.pool ||
       s.policy.budget !== policy.budget ||
       reweight ||
@@ -465,7 +473,21 @@ export class Ledger {
           .all(s.key, start, until) as Session[];
         const incomplete = gap || (!!family && rows.some((r) => r.model === "unknown"));
         const sessions = rows.filter((r) => matches(r.model, family));
-        const mac = this.desktop.append(s, p, sessions, family, now);
+        const sw =
+          member && policy.pool && p.end
+            ? this.get<SharedWindow>("hubwin:" + windowKey(policy.pool, label, p.end))
+            : undefined;
+        const me = sw?.members.find((x) => x.member === member);
+        const waitingAlone =
+          sw?.split === "waiting" &&
+          me &&
+          sw.members.length > 1 &&
+          sw.members.every((m) => m === me || m.lastSeen === null || now - m.lastSeen > 120_000);
+        const meterCosts =
+          (waitingAlone || policy.shareCalibrated) && policy.automatic !== false && !budget
+            ? new Map<number, number>()
+            : undefined;
+        const mac = this.desktop.append(s, p, sessions, family, now, meterCosts);
         const models = summarize(sessions),
           tokens = models.reduce((n, r) => n + r.tokens, 0);
         const contributions: Record<string, number | null> = Object.create(null);
@@ -484,11 +506,6 @@ export class Ledger {
         const known = Object.values(contributions).every((x) => x !== null);
         const minimum = Object.values(contributions).reduce<number>((n, v) => n + (v ?? 0), 0);
         const used = known ? minimum : null;
-        const sw =
-          member && policy.pool && p.end
-            ? this.get<SharedWindow>("hubwin:" + windowKey(policy.pool, label, p.end))
-            : undefined;
-        const me = sw?.members.find((x) => x.member === member);
         const synced = this.get<number | null>("synced:" + id);
         const personalUsed = !sw
           ? used
@@ -506,6 +523,8 @@ export class Ledger {
         result.push({
           id,
           ...(mac && { mac }),
+          ...(meterCosts && { meterCosts }),
+          ...(waitingAlone && { waitingAlone }),
           subscription: s.key,
           provider: s.provider,
           host: s.host,

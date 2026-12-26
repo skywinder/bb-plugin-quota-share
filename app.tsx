@@ -9,7 +9,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.js";
 import type { CompactSnapshot, Dashboard } from "./types.js";
-import { Join, HubStatus } from "./ui/Settings.js";
+
 import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
@@ -92,6 +92,14 @@ function Panel({ subPath }: PluginNavPanelProps) {
       loadHistory={readHistory}
       issueInvite={(target) => rpc.call("issueInvite", target)}
       preview={(subscription, windowId) => rpc.call("preview", { subscription, windowId })}
+      offer={async (input) => {
+        try {
+          return await rpc.call("offer", input);
+        } finally {
+          await snap.reload();
+        }
+      }}
+      placement={<DisplaySettings />}
       startSettings={subPath === "settings"}
       detailId={subPath.startsWith("window/") ? subPath.slice(7) : undefined}
       data={data}
@@ -203,35 +211,16 @@ function writeFlag(key: string, value: boolean) {
 function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const nav = useBbNavigate();
   const snap = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
-  const [refreshing, setRefreshing] = useState(false);
-  const [failed, setFailed] = useState(false);
   if (!snap.data) return <Status {...snap} />;
-  async function refresh() {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      await snap.act({ type: "refresh" });
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }
   return (
     <div className="aqs" lang="en" style={{ width: "100%", minWidth: 0 }}>
       <Styles />
       <Mini
         data={snap.data}
-        busy={refreshing}
-        failed={failed || snap.failed}
+        failed={snap.failed}
+        refresh={() => snap.act({ type: "refresh" })}
         initialFold={readFlag(foldKey)}
         saveFold={(value) => writeFlag(foldKey, value)}
-        settings={() => {
-          dismiss();
-          nav.experimental_toSettings();
-        }}
-        refresh={() => void refresh()}
         open={(id) => {
           dismiss();
           nav.toPluginPanel(path, id ? { subPath: "window/" + id } : undefined);
@@ -242,55 +231,19 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
 }
 function PluginSettings() {
   const nav = useBbNavigate();
+  return (
+    <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
+      Open Quota Share settings
+    </button>
+  );
+}
+function DisplaySettings() {
   const [initial] = useState(readPlacement);
   const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
   const changed = placement.footer !== initial.footer || placement.navigation !== initial.navigation;
-  const snap = useSnapshot<Dashboard>("dashboard", (rpc) => rpc.call("dashboard"));
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState("");
-  const act: Act = async (action) => {
-    if (busy) return;
-    setBusy(true);
-    setFailure("");
-    try {
-      await snap.act(action);
-    } catch (e) {
-      setFailure(e instanceof Error ? e.message : "Could not connect.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const open = () => nav.toPluginPanel(path, { subPath: "settings" });
-  const data = snap.data;
   return (
-    <div className="aqs flow" lang="en">
-      <Styles />
-      {failure && (
-        <small role="alert" className="warn">
-          {failure}
-        </small>
-      )}
-      {!data || snap.failed ? (
-        <Status {...snap} />
-      ) : data.hub ? (
-        <HubStatus data={data} hub={data.hub} settings openSettings={open} act={act} busy={busy} />
-      ) : (
-        <>
-          <strong>Join a Hub</strong>
-          {data.keyStored && (
-            <small className="warn">
-              Device key stored · No Hub connected. A new invitation will replace it.
-            </small>
-          )}
-          <Join data={data} act={act} busy={busy} />
-        </>
-      )}
-      <div>
-        <button type="button" onClick={open}>
-          Quotas &amp; friends
-        </button>
-      </div>
+    <div className="box flow">
       <strong>Display</strong>
       <form
         className="aqs flow"

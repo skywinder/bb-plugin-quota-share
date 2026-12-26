@@ -1,16 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect } from "vitest";
 import type { CompactWindow, CompactSnapshot } from "../types.js";
-import {
-  Mini,
-  UsageBar,
-  UsageGrid,
-  grouped,
-  periodName,
-  remaining,
-  badge,
-  priority,
-} from "../ui/Compact.js";
+import { Mini, UsageBar, UsageGrid, grouped, periodName, remaining, badge, priority } from "../ui/Compact.js";
 
 const now = Date.UTC(2026, 11, 25, 9);
 const peer = (color: number, used: number | null) => ({ name: "P" + color, color, used });
@@ -112,9 +103,7 @@ it("keeps one urgent row and its own reset when folded, preserves every row in t
   const html = render(many, true);
   expect(html.match(/<button [^>]*class="aq-line/g)).toHaveLength(1);
   expect(text(html)).toContain("Reset · Codex 7d");
-  const mini = renderToStaticMarkup(
-    <Mini data={data(many)} open={() => {}} refresh={() => {}} busy={false} />,
-  );
+  const mini = renderToStaticMarkup(<Mini data={data(many)} open={() => {}} />);
   expect(text(mini)).toContain("≈71.9% of 50%");
   expect(mini).toContain('aria-label="Collapse"');
   expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
@@ -157,9 +146,7 @@ it("keeps the BB rail and meter hovers short without discarding accessible detai
   expect(badge(data([w]))).toMatchObject({ label, tone: "warning" });
   expect(render([w])).toContain('title="' + label + '"');
   expect(render([w])).toContain("903,395,468 tokens");
-  const mini = renderToStaticMarkup(
-    <Mini data={data([w])} open={() => {}} refresh={() => {}} busy={false} />,
-  );
+  const mini = renderToStaticMarkup(<Mini data={data([w])} open={() => {}} />);
   for (const [, value] of mini.matchAll(/title="([^"]*)"/g)) {
     expect(value.length).toBeLessThan(48);
     expect(value).not.toMatch(/Checked|903,395,468|confidence|of my cap|Weekly limit/);
@@ -237,16 +224,12 @@ it("names every person with their own color in the sidebar", () => {
       <Mini
         data={{ now, attention: false, paused: 0, windows: [window] }}
         open={() => {}}
-        refresh={() => {}}
-        busy={false}
         initialFold={folded}
       />,
     );
   const html = mini(false);
   expect(html).toContain('class="qs-dot aq-p4"></i><span class="clip">P4</span><strong>≈5%</strong>');
-  expect(html).toContain(
-    'class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>—</strong>',
-  );
+  expect(html).toContain('class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>—</strong>');
   expect(mini(true)).not.toContain("Последний");
 });
 
@@ -255,9 +238,56 @@ it("never mixes token budgets with plan ticks or assigns usage to missing data",
   expect(render([{ ...codex, source: "budget" }])).not.toContain('class="aq-me');
   expect(render([{ ...codex, stale: true }])).not.toContain('class="aq-mark');
   expect(render([{ ...codex, total: null }])).not.toContain('class="aq-mark');
-  expect(
+  expect(renderToStaticMarkup(<Mini data={{ ...data([]), hasHidden: true }} open={() => {}} />)).toContain(
+    "Manage subscriptions",
+  );
+});
+
+it("keeps the shared legend visible with no report and separates my local share from Others", () => {
+  const row: CompactWindow = {
+    ...codex,
+    blocked: false,
+    partial: false,
+    shared: true,
+    source: "unknown",
+    used: null,
+    personalUsed: null,
+    cap: 85,
+    total: 6,
+    localEstimate: 1.61,
+    me: 1.61,
+    others: 4.39,
+    peers: [{ name: "Sam", used: null, cap: 15, color: 0 }],
+  };
+  const html = render([row]);
+  expect(text(html)).toContain("Me (local) ≈1.6% of 85% Sam — of 15% Others ≈4.4%");
+  expect(html).toContain('class="aq-rest" style="width:4.39%"');
+  expect(text(render([row], true))).toContain("Me (local) ≈1.6% Others ≈4.4%");
+  expect(text(render([{ ...row, stale: true }]))).not.toContain("≈1.6%");
+});
+
+it("shows saved shares and a refresh control only while waiting, even in the folded rail", () => {
+  const row: CompactWindow = {
+    ...codex,
+    shared: true,
+    blocked: false,
+    me: 5,
+    peers: [peer(0, 1)],
+    others: 5,
+    total: 11,
+  };
+  const view = (w: CompactWindow, folded = false) =>
     renderToStaticMarkup(
-      <Mini data={{ ...data([]), hasHidden: true }} open={() => {}} refresh={() => {}} busy={false} />,
-    ),
-  ).toContain("Manage subscriptions");
+      <Mini data={data([w])} initialFold={folded} open={() => {}} refresh={async () => {}} />,
+    );
+  for (const folded of [false, true]) {
+    const html = view({ ...row, stale: true, savedAt: now - 1000 }, folded);
+    expect(text(html)).toContain("Last reading");
+    expect(html).toContain('aria-label="Refresh"');
+    expect(html).toContain('class="aq-me" title="Me ≈5%"');
+    expect(html).toContain('class="aq-p0" title="P0 ≈1%"');
+    expect(html).not.toContain("aq-missing");
+  }
+  expect(view(row)).not.toContain('aria-label="Refresh"');
+  expect(view({ ...row, me: null, others: null })).toContain("Waiting for update");
 });

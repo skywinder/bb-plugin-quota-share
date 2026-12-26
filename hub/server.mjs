@@ -11,9 +11,14 @@ const COPY = `
 const element = id => document.getElementById(id)
 const url = new URL(location.href)
 const params = new URLSearchParams(url.hash.slice(1))
-const code = params.get('invite') || ''
+const share = params.has('subscription')
+const code = params.get(share ? 'subscription' : 'invite') || ''
 element('origin').textContent = url.origin
-if (/^[a-zA-Z0-9_-]{43}$/.test(code) && params.getAll('invite').length === 1 && !url.search) {
+if (/^[a-zA-Z0-9_-]{43}$/.test(code) && params.getAll(share ? 'subscription' : 'invite').length === 1 && !url.search) {
+  if (share) {
+    document.querySelector('ol').textContent = 'In BB, open Quota Share → Settings → Add subscription. Paste the link, then choose the matching account under Quotas.'
+    document.querySelector('details').hidden = true
+  }
   element('instructions').hidden = false
   element('absent').hidden = true
   element('code').value = code
@@ -94,7 +99,7 @@ export function createHubServer(hub) {
         })
         return res.end(LANDING)
       }
-      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite', '/v1/quota', '/v1/member', '/v1/member/remove'].includes(req.url), 'not_found', 404)
+      requireThat(req.method === 'POST' && ['/v1/join', '/v1/sync', '/v1/invite', '/v1/quota', '/v1/member', '/v1/member/remove','/v1/offer','/v1/accept'].includes(req.url), 'not_found', 404)
       if (req.url === '/v1/join') {
         const payload = await readJSON(req)
         fields(payload, ['invite'])
@@ -103,6 +108,8 @@ export function createHubServer(hub) {
       const auth = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')
       requireThat(auth, 'unauthorized', 401)
       const payload = await readJSON(req)
+      if (req.url === '/v1/offer') return send(200, hub.offer(auth[1],payload))
+      if (req.url === '/v1/accept') return send(200, hub.accept(auth[1],payload))
       if (req.url === '/v1/invite') return send(200, hub.issueInvite(auth[1], payload))
       if (req.url === '/v1/quota') return send(200, hub.setQuota(auth[1], payload))
       if (req.url === '/v1/member') return send(200, hub.addMember(auth[1], payload))

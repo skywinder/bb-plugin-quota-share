@@ -7,14 +7,16 @@ type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import type { Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
 import { count, dateTime, percent } from "./format.js";
-import { UsageBar, remaining, grouped, priority, periodName, providerName, IconButton } from "./Compact.js";
+import { UsageBar, remaining, grouped, priority, periodName, providerName } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
-import { distribution, person } from "../distribution.js";
+import { panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
 
 type Props = {
+  offer?: import("../types.js").Offer;
+  placement?: ReactNode;
   issueInvite?: (target: InviteTarget) => Promise<IssuedInvite>;
   loadHistory?: ReadHistory;
   preview?: (subscription: string, windowId: string) => Promise<EarlierUsage>;
@@ -127,7 +129,7 @@ function HistoryView({
   if (failed)
     return (
       <div role="alert" className="notice">
-        History unavailable. Try Refresh.
+        History unavailable. Try again later.
       </div>
     );
   return data ? (
@@ -157,13 +159,9 @@ function MacUsage({ w }: { w: QuotaWindow }) {
           {row("Codex outside BB", snapshot ? mac.desktopTokens : null, snapshot ? mac.desktopUsed : null)}
         </tbody>
       </table>
-      {mac.status !== "ready" && (
+      {(mac.status === "pending" || mac.status === "unavailable") && (
         <small role="status" className="warn">
-          {mac.status === "pending"
-            ? "Checking Codex · BB only"
-            : mac.status === "unavailable"
-              ? "Codex unavailable · BB only"
-              : "Partial Codex log · minimum usage shown"}
+          {mac.status === "pending" ? "Checking Codex · BB only" : "Codex unavailable · BB only"}
         </small>
       )}
     </div>
@@ -183,31 +181,20 @@ function Details({
   openThread,
 }: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "preview" | "openThread">) {
   const [period, setPeriod] = useState<Period>();
-  const pace = !w.stale && w.end && w.end > data.now ? w.forecast : undefined;
   const reports = w.shared && data.hub ? w.members : [];
   return (
     <div className="qs-detail flow">
       {w.incomplete && <small className="warn">Incomplete data · actual usage may be higher</small>}
-      <div className="line note">
-        <span>Resets {dateTime(w.end)}</span>
-        {pace && (
-          <span className={pace.exhaustion !== null ? "warn" : ""}>
-            {w.total === 100
-              ? "Limit reached"
-              : pace.exhaustion !== null
-                ? "At this pace the plan runs out " + dateTime(pace.exhaustion)
-                : "At this pace " + percent(pace.projected, true) + " by reset"}
-          </span>
-        )}
-      </div>
       {!!reports.length && (
-        <div className="flow close" aria-label="Last reports for this period">
-          <h2>Last reports · {w.policy.pool}</h2>
+        <details className="flow close">
+          <summary>Last reports{w.end && <small> · Resets {dateTime(w.end)}</small>}</summary>
           {reports.map((m) => (
             <div className="line note" key={m.member}>
               <span>
-                {m.member === data.hub?.member ? "Me" : person(data.hub, m.member).name} · quota{" "}
-                {percent(m.cap)}
+                {m.member === data.hub?.member
+                  ? (data.hub.selfName ?? "Me")
+                  : person(data.hub, m.member).name}{" "}
+                · quota {percent(m.cap)}
               </span>
               {m.lastSeen === null ? (
                 <small className="warn">No report this period</small>
@@ -230,7 +217,7 @@ function Details({
               )}
             </div>
           ))}
-        </div>
+        </details>
       )}
       {loadHistory && (
         <div className="line">
@@ -298,6 +285,9 @@ function SubscriptionRow({
   data,
   open,
   pick,
+  refresh,
+  busy,
+  refreshing,
   select,
   children,
 }: {
@@ -307,6 +297,9 @@ function SubscriptionRow({
   data: Dashboard;
   open: boolean;
   pick?: string;
+  refresh: () => void;
+  busy: boolean;
+  refreshing: boolean;
   select: (id: string, expanded: boolean) => void;
   children: (w: QuotaWindow) => ReactNode;
 }) {
@@ -318,8 +311,12 @@ function SubscriptionRow({
     windows[0];
   const title = hint ? name + " · " + hint : name;
   const stale = (!!w.asOf && (w.stale || now - w.asOf > 180000)) || (w.end !== null && w.end <= now);
-  const total = stale ? null : w.total;
-  const d = distribution({ w, now, hub });
+  const { d, saved } = panelUsage({ w, now, hub });
+  const total = saved?.total ?? (stale ? null : w.total);
+  const waiting =
+    !!saved ||
+    stale ||
+    (!!w.policy.pool && w.source !== "budget" && (d.me == null || d.others == null) && w.total !== 0);
   const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
   const tone = blocked || (total ?? 0) >= 100 ? "danger" : w.warning || (total ?? 0) >= 85 ? "warn" : "good";
   const reset = !w.asOf && w.label === "UTC month" ? "UTC month ends" : "Reset";
@@ -352,7 +349,7 @@ function SubscriptionRow({
               {blocked !== w && " · " + periodLabel(blocked)}
             </b>
           )}
-          {stale && <b className="warn">Stale</b>}
+          {stale && !saved && <b className="warn">Stale</b>}
         </div>
         <div className="row">
           <small title={reset + " · " + dateTime(w.end)}>
@@ -364,6 +361,7 @@ function SubscriptionRow({
       </div>
       <UsageBar
         total={total}
+        selfName={hub?.selfName}
         parts={[{ value: d.me }, ...d.peers.map((p) => ({ value: p.used, person: p }))]}
         attributed={d.others !== null}
         cap={w.source === "budget" ? null : w.cap}
@@ -371,7 +369,7 @@ function SubscriptionRow({
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
       <div className="line">
-        <Distribution d={d} w={w} hub={hub} />
+        <Distribution d={d} w={w} hub={hub} saved={!!saved} />
         <button
           className="link"
           type="button"
@@ -382,6 +380,26 @@ function SubscriptionRow({
           {open ? "Hide" : "Details"}
         </button>
       </div>
+      {waiting && (
+        <div className="row aq-sync">
+          <small role="status">
+            {saved && <>Last reading · {dateTime(saved.at)} · </>}
+            {saved && !stale && w.total != null && w.total !== saved.total && (
+              <>Plan now {percent(w.total)} · </>
+            )}
+            {refreshing
+              ? "Updating…"
+              : hub?.error
+                ? "Sync unavailable"
+                : w.split === "incompatible"
+                  ? "Check plan settings"
+                  : "Waiting for update"}
+          </small>
+          <button type="button" className="link" disabled={busy} onClick={refresh}>
+            Refresh
+          </button>
+        </div>
+      )}
       {open && children(w)}
     </section>
   );
@@ -394,6 +412,8 @@ export function DashboardView({
   loadHistory,
   issueInvite,
   preview,
+  placement,
+  offer,
   startSettings = false,
   detailId,
 }: Props) {
@@ -404,6 +424,7 @@ export function DashboardView({
   );
   const [settings, showSettings] = useState(startSettings);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState("");
   const rows = data.windows.filter((row) => isVisible(row, data.display));
   const hub = data.hub;
@@ -411,12 +432,14 @@ export function DashboardView({
   const execute: Act = async (action) => {
     if (busy) return;
     setFailure("");
+    setRefreshing(action.type === "refresh");
     setBusy(true);
     try {
       await act(action);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : "Action failed");
     } finally {
+      setRefreshing(false);
       setBusy(false);
     }
   };
@@ -440,12 +463,6 @@ export function DashboardView({
           </div>
           <div className="row">
             {checked > 0 && <small title="Checked">{dateTime(checked).split(", ").at(-1)}</small>}
-            <IconButton
-              icon="refresh"
-              label={busy ? "Working…" : "Refresh"}
-              busy={busy}
-              run={() => void execute({ type: "refresh" })}
-            />
           </div>
         </div>
         {hub && (
@@ -464,15 +481,16 @@ export function DashboardView({
           </div>
         )}
         {!settings && data.unassigned > 0 && (
-          <small className="warn">
-            {count(data.unassigned)} tokens without a known subscription or model
-          </small>
+          <small className="warn">Some usage has no matching subscription or model.</small>
         )}
         {data.paused.map((p) => (
           <PauseCard key={p.threadId} pause={p} busy={busy} act={execute} openThread={openThread} />
         ))}
         {settings ? (
-          <Settings data={data} busy={busy} act={execute} issueInvite={issueInvite} />
+          <>
+            <Settings data={data} busy={busy} act={execute} issueInvite={issueInvite} offer={offer} />
+            {placement}
+          </>
         ) : rows.length ? (
           <div className="qs-rows">
             {grouped(rows).map(({ id, name, hint, rows: windows }) => (
@@ -484,6 +502,9 @@ export function DashboardView({
                 data={data}
                 open={open === id}
                 pick={picks[id]}
+                busy={busy}
+                refreshing={refreshing}
+                refresh={() => void execute({ type: "refresh" })}
                 select={(windowId, expanded) => {
                   setPicks((prev) => ({ ...prev, [id]: windowId }));
                   setOpen(expanded ? id : open === id ? undefined : open);

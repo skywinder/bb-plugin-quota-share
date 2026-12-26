@@ -56,6 +56,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               end: w.end,
               total: w.total,
               personalUsed: w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed,
+              ...(!w.stale && w.localEstimate != null && { localEstimate: w.localEstimate }),
               cap: w.cap,
               allowance: w.allowance,
               tokens: w.tokens,
@@ -99,8 +100,12 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 w.plan,
                 w.label,
                 "plan " + percent(w.total),
-                (w.source === "budget" ? "my budget " : "my usage ") +
-                  percent(w.personalUsed, w.source !== "budget") +
+                (w.localEstimate != null
+                  ? "local estimate "
+                  : w.source === "budget"
+                    ? "my budget "
+                    : "my usage ") +
+                  percent(w.localEstimate ?? w.personalUsed, w.source !== "budget") +
                   " of " +
                   percent(w.cap),
                 w.estimate?.method === "plan"

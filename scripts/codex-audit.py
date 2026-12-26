@@ -48,12 +48,16 @@ def session_file(root, row):
         os.close(directory)
 
 
-def same_window(limits, plan, end):
+def same_window(limits, plan, end, at):
     if limits.get("limit_id") != "codex" or str(limits.get("plan_type")).lower() != plan:
         return False
     for label in ("primary", "secondary"):
         value = limits.get(label) or {}
-        if value.get("window_minutes") == 10080 and abs(value.get("resets_at", 0)*1000 - end) < 5000:
+        seconds = value.get("resets_at")
+        if value.get("window_minutes") != 10080 or type(seconds) is not int:
+            continue
+        reset = seconds * 1000
+        if abs(reset - end) < 10_000 and reset - WEEK <= at < reset:
             return True
     return False
 
@@ -85,7 +89,7 @@ def steps(stream, start, now, plan, end, issues):
             watermark = total
             if not start <= at <= now:
                 continue
-            if not same_window(payload.get("rate_limits") or {}, plan, end):
+            if not same_window(payload.get("rate_limits") or {}, plan, end, at):
                 issues["unverified_steps"] += 1
                 continue
             last = info["last_token_usage"]["total_tokens"]

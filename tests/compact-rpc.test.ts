@@ -383,7 +383,9 @@ it("shows named member shares without IDs and drops saved manual calibration on 
     harness.callRpc("action", { type: "rename", member, name }) as Promise<Dashboard>;
   const renamed = await rename(" Аня ");
   expect(renamed.hub?.people).toEqual([{ member: "private-friend", name: "Аня", color: 0 }]);
-  for (const bad of [rename("x".repeat(41)), rename("a\nb"), rename("Me", "owner"), rename("X", "nobody")])
+  expect((await rename("Alex", "owner")).hub?.selfName).toBe("Alex");
+  expect((await read()).windows.find((x) => x.id === w.id)?.selfName).toBe("Alex");
+  for (const bad of [rename("x".repeat(41)), rename("a\nb"), rename("Аня", "owner"), rename("X", "nobody")])
     await expect(bad).rejects.toThrow();
   const row = (await read()).windows.find((x) => x.id === w.id)!;
   expect(row).toMatchObject({ shared: true, peers: [{ name: "Аня", color: 0, used: 20 }] });
@@ -423,4 +425,92 @@ it("does not change Hub-wide reporting consent when sharing another subscription
     await harness.callRpc("action", { type: "reports", enabled });
     expect((await save()).hub?.reportsEnabled).toBe(enabled);
   }
+});
+
+it("includes missing seats and the same provisional balance in the rail and dashboard", async () => {
+  const { bb, ledger, read, now, harness } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    error: null,
+    lastSync: now,
+  });
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team",
+    window: w.label,
+    end: w.end,
+    cap: 85,
+    deviceShare: 100,
+    allowance: 85,
+    version: 1,
+    split: "waiting",
+    members: [
+      { member: "owner", cap: 85, tokens: 100000, used: null, lastSeen: now, models: [] },
+      { member: "private-friend", cap: 15, tokens: 0, used: null, lastSeen: null, models: [] },
+    ],
+  });
+  await plugin(bb);
+  const dash = (await harness.callRpc("dashboard")) as Dashboard;
+  const row = (await read()).windows[0];
+  expect(row).toMatchObject({ me: 0.25, others: 77.75, peers: [{ cap: 15, used: null }] });
+  expect(row.me).toBe(dash.windows[0].localEstimate);
+  expect(row.peers?.[0]).not.toHaveProperty("member");
+  expect(JSON.stringify(dash)).not.toContain("meterCosts");
+});
+
+it("recovers the last shared bar after restart without reusing it for pauses or leaking IDs", async () => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    lastSync: now,
+    reportsEnabled: true,
+    names: { "private-friend": "Alex" },
+    error: null,
+  });
+  const seat = { cap: 50, tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team",
+    window: w.label,
+    end: w.end,
+    cap: 50,
+    deviceShare: 100,
+    allowance: 50,
+    version: 1,
+    split: "waiting",
+    members: [
+      { ...seat, member: "owner" },
+      { ...seat, member: "private-friend" },
+    ],
+    savedSplit: { at: now - 40000, total: 75, shares: [55, 5] },
+  });
+  await plugin(bb);
+  const dash = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(dash.windows[0]).toMatchObject({
+    total: 78,
+    personalUsed: null,
+    blocked: false,
+    savedSplit: { total: 75 },
+  });
+  const rail = (await read()).windows[0];
+  expect(rail).toMatchObject({
+    total: 75,
+    latestTotal: 78,
+    me: 55,
+    peers: [{ used: 5 }],
+    others: 15,
+    savedAt: now - 40000,
+    blocked: false,
+  });
+  expect(JSON.stringify(rail)).not.toMatch(/private-|savedSplit/);
+  vi.setSystemTime(now + STALE_MS + 1);
+  expect((await read()).windows[0]).toMatchObject({ me: 55, others: 15, stale: true });
+  vi.setSystemTime(w.end!);
+  expect((await read()).windows[0].savedAt).toBeUndefined();
 });

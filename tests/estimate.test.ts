@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
-import { autoEstimate, weightedUnits } from "../estimate.js";
+import { autoEstimate, localShare, weightedUnits } from "../estimate.js";
+import { displayAtPoll, withInsights } from "../insights.js";
 import { Ledger, type LocalWindow } from "../ledger.js";
 import type { Stat } from "../types.js";
 
@@ -213,8 +214,7 @@ it("pairs all local activity through unchanged percentages and a delayed tick af
     const step = observe(i * 3 + 3, 11 + i);
     const learned = autoEstimate(new Ledger(l.db), step, null, true);
     expect(learned?.samples).toBe(i + 1);
-    if (i === 2)
-      expect(learned).toMatchObject({ method: "observed", points: 3, used: 3, reliable: true });
+    if (i === 2) expect(learned).toMatchObject({ method: "observed", points: 3, used: 3, reliable: true });
   }
 });
 
@@ -313,4 +313,57 @@ it("does not extrapolate a learned pause threshold onto a model without samples"
   expect(learn({ ...w, models: [...w.models, { ...raw(10), model: "gpt-6.1-terra" }] })?.reliable).toBe(
     false,
   );
+});
+
+it("calibrates only from adjacent completed bands, with the plan rate as a floor", () => {
+  const { observe } = setup();
+  const w = observe(1, 31, 1e6);
+  const local = (bands: number[], extra = {}) =>
+    localShare({ ...w, meterCosts: new Map(bands.map((n, k) => [k + 1, n])), ...extra }, "Pro", null);
+  expect(local([8], { total: 1 })).toBeUndefined();
+  expect(local([4, 8, 8, 8, 100, 8, 2])).toBe(5.75);
+  expect(local([1, 1, 1, 1, 1, 1, 1])).toBe(1.75);
+  expect(local([8, 8, 8, 8, 8, 2])).toBe(5.5);
+  expect(local([4, 4, 4], { total: 2 })).toBeUndefined();
+  expect(local([1], { stale: true })).toBeUndefined();
+  expect(local([1], { total: 0 })).toBeUndefined();
+  expect(local([1], { incomplete: true })).toBeUndefined();
+});
+
+it.each([false, true])("keeps the same poll on display during a turn, shared=%s", (shared) => {
+  const { l, observe } = setup();
+  const at = observe(1, 60, 200000);
+  const w = shared
+    ? {
+        ...at,
+        shared,
+        policy: { ...at.policy, pool: "p" },
+        split: "weighted" as const,
+        reportRate: autoEstimate(l, at, "", false)!.unitsPerPoint,
+        reported: 2,
+        members: ["me", "friend"].map((member) => ({
+          member,
+          tokens: at.tokens,
+          cap: 50,
+          used: 2,
+          lastSeen: at.asOf,
+          models: [],
+        })),
+      }
+    : at;
+  const prior = withInsights(l, w);
+  const current = withInsights(l, { ...w, sessions: w.sessions.map((s) => ({ ...s, last: at.asOf! + 1 })) });
+  expect(prior.personalUsed).toBeGreaterThan(0);
+  expect(displayAtPoll(current, prior).personalUsed).toBe(prior.personalUsed);
+  expect(current.personalUsed).toBeNull();
+  for (const changed of [
+    { total: 61 },
+    { asOf: at.asOf! + (shared ? 120000 : 10) },
+    { stale: true },
+    { policy: { ...w.policy, enabled: !w.policy.enabled } },
+    ...(shared ? [{ members: [] }] : []),
+  ]) {
+    const next = { ...current, ...changed };
+    expect(displayAtPoll(next, prior)).toBe(next);
+  }
 });

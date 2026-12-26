@@ -2,7 +2,7 @@
   "name": "quota-share-hub",
   "private": true,
   "type": "module",
-  "version": "0.9.1",
+  "version": "0.10.2",
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server.mjs",

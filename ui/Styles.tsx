@@ -18,7 +18,7 @@ export function Styles() {
   --p3:color-mix(in oklch, #d9508c 95%, var(--ink));
   --p4:color-mix(in oklch, #c48a00 96%, var(--ink));
   --p5:color-mix(in srgb,var(--ink) 62%,transparent);
-  --rest:color-mix(in srgb,var(--ink) 30%,transparent);
+  --rest:color-mix(in srgb,var(--ink) 48%,transparent);
   --stop:color-mix(in oklch, #ef4c53 76%, var(--ink));
   color:var(--ink); font:inherit; font-size:13px; line-height:1.46;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
@@ -54,6 +54,8 @@ export function Styles() {
 .aqs button.primary {background:var(--ink); color:var(--panel); border-color:var(--ink)}
 .aqs button.primary:hover:not(:disabled) {background:color-mix(in srgb,var(--ink) 84%,var(--panel))}
 .aqs button.compact {padding:3px 7px}
+.aqs summary {cursor:pointer; color:var(--brand); font-weight:600}
+.aqs .qs-setup {width:fit-content; border:1px solid var(--line); border-radius:8px; padding:5px 10px}
 .aqs button.link {padding:0; border:none; color:var(--brand); background:transparent}
 .aqs .switch {display:inline-flex; border-radius:9px; background:var(--tint); padding:3px; gap:2px; flex-wrap:wrap}
 .aqs .switch button {color:var(--soft); padding:4px 9px; background:transparent; border-color:transparent}
@@ -120,7 +122,7 @@ export function Styles() {
 .aqs .aq-old .aq-track {color:var(--soft)}
 .aqs .aq-reset,.aqs .aq-brief,.aqs .aq-head {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
 .aqs .aq-reset {padding:6px 3px 2px; margin-top:4px; border-top:1px solid var(--line); font-weight:400}
-.aqs .aq-mini {font-size:11.5px; line-height:1.25; padding:6px 8px 7px; display:flex; flex-direction:column; min-width:0}
+.aqs .aq-mini {container-type:inline-size; font-size:11.5px; line-height:1.25; padding:6px 8px 7px; display:flex; flex-direction:column; min-width:0}
 .aqs .aq-mini .aq-grid {font-size:inherit}
 .aqs .aq-head {gap:2px; margin-bottom:3px; padding-left:3px}
 .aqs .aq-head strong {font-size:12.5px; margin-right:3px; font-weight:620}
@@ -128,12 +130,20 @@ export function Styles() {
 .aqs .aq-spacer {flex:1}
 .aqs button.aq-icon {width:22px;height:22px; display:inline-grid;place-items:center; padding:0;flex-shrink:0}
 .aqs button.aq-brief {width:100%; padding:2px 3px; margin-top:2px}
-.aqs .aq-people {display:flex; flex-wrap:wrap; gap:2px 12px; padding:2px 3px; color:var(--soft)}
-.aqs .aq-people > span {display:inline-flex; align-items:center; gap:3px; min-width:0; max-width:100%}
-.aqs .aq-people .qs-dot {margin:0; flex:none}
-.aqs .aq-people strong {color:var(--ink); white-space:nowrap}
+.aqs .aq-line.aq-shared {grid-template-columns:minmax(0,max-content) minmax(22px,1fr) auto auto; gap:5px 7px; padding-block:4px}
+.aqs .aq-shared > .aq-track {grid-column:1/-1; grid-row:2; width:100%; height:6px}
+.aqs .aq-shared > .aq-value {font-weight:650; grid-column:4; grid-row:1}
+.aqs .aq-shared > .aq-time {grid-column:3; grid-row:1}
+.aqs .aq-stamp {grid-column:1/-1; color:var(--soft); font-size:11px; white-space:normal; text-align:left}
+.aqs .aq-sync {gap:8px; margin-top:2px}
+.aqs .aq-people {grid-column:1/-1; display:grid; gap:3px; color:var(--ink)}
+.aqs .aq-people > span {display:flex; align-items:center; gap:5px; min-width:0}
+.aqs .aq-people .qs-dot {margin:0; flex:none; width:7px; height:7px}
+.aqs .aq-people strong {margin-left:auto; white-space:nowrap}
+.aqs .aq-people strong span {color:var(--soft); font-weight:400}
+.aqs .aq-people.aq-folded {display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
-.aqs.aq-main .pad {max-width:940px; padding:14px 18px;gap:10px}
+.aqs.aq-main .pad {container-type:inline-size; max-width:940px; padding:14px 18px;gap:10px}
 .aqs :is(.aq-line,.aq-icon,.aq-brief):focus-visible {outline-offset:-1px}
 @container (max-width:525px) {
  .aqs.aq-main .pad {padding:9px;gap:8px}
@@ -145,11 +155,13 @@ export function Styles() {
  .aqs .aq-mini .aq-time {font-size:10px}
 }
 @container (max-width:246px) {
+ .aqs .aq-reset .aq-repeat {display:none}
+ .aqs .aq-reset .clip {white-space:normal}
  .aqs .aq-head .danger {display:none}
 }
 @container (max-width:226px) {
  .aqs .aq-line {grid-template-columns:minmax(0,1.5fr) 21px minmax(12px,1fr) 42px}
- .aqs .aq-line .aq-time,.aqs .aq-head .aq-refresh {display:none}
+ .aqs .aq-line .aq-time {display:none}
  .aqs .aq-head {flex-wrap:wrap}
 }
 .aqs .aq-fill {display:flex; gap:1px; height:100%; overflow:hidden; border-radius:inherit}
@@ -175,7 +187,9 @@ export function Styles() {
 .aqs .qs-who select {width:auto; margin:0; padding:1px 3px; color:var(--soft); background:var(--tint); border-color:transparent; border-radius:5px}
 .aqs .qs-total {font-size:17px; min-width:44px; text-align:right}
 .aqs .qs-stats {display:flex; flex-wrap:wrap; align-items:center; gap:3px 14px; font-size:12px; color:var(--soft)}
-.aqs .qs-stats strong {color:var(--ink)}
+.aqs .qs-rest {display:inline-flex; gap:6px; align-items:center}
+.aqs .qs-stats strong {color:var(--ink); font-size:13px}
+.aqs .qs-stats > span:has(.qs-dot) {max-width:100%; text-wrap:balance}
 .aqs .qs-dot {display:inline-block; width:8px; height:8px; border-radius:3px; margin-right:3px}
 .aqs .qs-sub > .line > button {flex:none; white-space:nowrap}
 .aqs .qs-detail {padding-top:8px}
@@ -189,7 +203,12 @@ export function Styles() {
 .aqs input.qs-name {width:180px; margin:0; padding:4px 6px}
 .aqs input.qs-pool {width:150px; margin:0; padding:4px 6px}
 .aqs .qs-percent input {width:62px; margin:0; padding:4px 6px; text-align:right}
-@container (max-width:620px) {
+@container (max-width:435px) {
+ .aqs .qs-sub > .line:has(.qs-stats) {align-items:flex-start}
+ .aqs .qs-stats {display:grid; gap:4px}
+ .aqs .qs-set .qs-toggles {gap:6px 12px}
+}
+@container (max-width:720px) {
  .aqs .qs-set {grid-template-columns:minmax(0,1fr)}
 }
 `}</style>

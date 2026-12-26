@@ -42,6 +42,49 @@ function prior(w: LocalWindow, plan: string) {
   }
 }
 
+// Independent local estimate. Only the aggregate can be shared with consent.
+// A shared meter is not a training target for the plan rate or the guard.
+export function localShare(w: LocalWindow, plan: string, fallback: AutoEstimate | null) {
+  const { meterCosts, total, asOf, end, mac } = w;
+  if (
+    !meterCosts ||
+    !asOf ||
+    !end ||
+    asOf < w.start ||
+    asOf >= end ||
+    !total ||
+    total > 100 ||
+    total < 0 ||
+    w.stale ||
+    w.inactive ||
+    w.incomplete ||
+    w.approximateStart ||
+    !w.tokens ||
+    (mac && (!mac.checkedAt || mac.checkedAt !== asOf))
+  )
+    return;
+  if (!meterCosts.size) {
+    // Without per-step readings, only show an unclipped plan estimate.
+    if (fallback && fallback.used > 0 && fallback.used < total) return fallback.used;
+    return;
+  }
+  const allowance = prior(w, plan);
+  if (!allowance) return;
+  // A step recorded at k% is evidence for the band [k, k+1). Never carry
+  // excess work across a tick or assign a gap to the first step after idle.
+  // Use only interior, completed bands for a robust local rate. Concurrent
+  // usage can lower observed cost per point, so keep the plan rate as a floor.
+  const samples: number[] = [];
+  for (const [k, cost] of meterCosts) {
+    if (k > total) return;
+    if (k + 1 <= total && meterCosts.has(k - 1) && meterCosts.has(k + 1)) samples.push(cost);
+  }
+  const rate = Math.max(allowance / 100, samples.length >= 5 ? median(samples) : 0);
+  let used = 0;
+  for (const [k, cost] of meterCosts) used += Math.min(1, total - k, cost / rate);
+  if (used > 0 && used <= total) return used;
+}
+
 type Pair = {
   at: number;
   cost: number;

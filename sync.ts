@@ -3,10 +3,11 @@ import { originOnly } from "./invite.js";
 import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
+import { localShare } from "./estimate.js";
 import { withInsights } from "./insights.js";
 import { weightSignature } from "./weights.js";
 import { z } from "zod";
-import { Ledger, windowKey, type LocalWindow } from "./ledger.js";
+import { Ledger, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
 import type { Dashboard, InviteTarget, IssuedInvite, Person, SharedRecord, SharedWindow } from "./types.js";
 import { createHash } from "node:crypto";
 
@@ -39,22 +40,39 @@ const joinResponse = identity.extend({
 export const issue = z.enum(reasons);
 export const split = z.enum(splits);
 const seatSummary = z.object({ issue: issue.optional(), member: id, cap: pct, lastSeen: counter.nullable() });
-export const roster = z.array(z.object({ pool: id, members: z.array(seatSummary) }));
+export const emailLabel = z
+  .string()
+  .max(254)
+  .regex(/^[^\s@\p{C}]+@[^\s@\p{C}]+$/u);
+export const roster = z.array(
+  z.object({
+    pool: id,
+    members: z.array(seatSummary),
+    provider: id.optional(),
+    publisher: id.optional(),
+    email: emailLabel.optional(),
+    pendingFor: id.optional(),
+  }),
+);
 export const receipt = z.object({
   accepted: counter,
   expired: counter,
   excluded: counter,
   outdated: counter,
 });
+const overview = { meter: pct.optional(), preview: z.object({ member: id, used: pct }).optional() };
 export const remote = z.array(
   z.object({
     pool: id,
     window: z.string().min(1).max(100),
     end: counter,
+    ...overview,
     members: z.array(seatSummary.extend({ used: pct.nullable(), tokens: counter })),
   }),
 );
 const response = identity.extend({
+  catalogV1: z.boolean().optional(),
+  contacts: z.array(id).optional(),
   weightedV1: z.boolean().optional(),
   roster: roster.optional(),
   receipt: receipt.optional(),
@@ -68,6 +86,7 @@ const response = identity.extend({
       pool: id,
       window: z.string().min(1).max(100),
       end: counter,
+      ...overview,
       split: split.optional(),
       version: counter,
       allowance: pct,
@@ -96,7 +115,13 @@ type Report = Pick<SharedRecord, "pool" | "window" | "end" | "tokens"> & {
   points: number | null;
   partial: boolean;
 };
-type Packet = { records: SharedRecord[]; ack: Ack[]; reports?: Report[]; empty?: UploadIssue };
+type Packet = {
+  catalog?: { pool: string; provider: string; email?: string }[];
+  records: SharedRecord[];
+  ack: Ack[];
+  reports?: Report[];
+  empty?: UploadIssue;
+};
 
 function explainEmpty(windows: LocalWindow[]): UploadIssue {
   if (!windows.length) return "no-windows";
@@ -108,6 +133,23 @@ function explainEmpty(windows: LocalWindow[]): UploadIssue {
   if (dated.some((w) => w.mac || w.policy.includeDesktop || w.sessions.some((r) => r.origin)))
     return "consent";
   return "changed";
+}
+
+// Read the last complete set as one unit. Pre-upgrade windows only
+// carry the Hub receipt time, so use that until the next successful upload.
+export function savedSplit(sw: SharedWindow, member: string) {
+  if (sw.savedSplit) return sw.savedSplit;
+  if (
+    (sw.split !== "weighted" && sw.split !== "partial") ||
+    sw.reading == null ||
+    sw.members.length < 2 ||
+    sw.members.some((m) => m.used == null || !m.lastSeen)
+  )
+    return;
+  const at = sw.members.find((m) => m.member === member)?.lastSeen;
+  const shares = sw.members.map((m) => m.used!);
+  if (at && shares.reduce((sum, n) => sum + n, 0) <= sw.reading + 1e-9)
+    return { at, total: sw.reading, shares };
 }
 
 function uploadView(ledger: Ledger, w: LocalWindow) {
@@ -275,6 +317,26 @@ export class Peer {
     private secrets: TokenStore,
     private request: typeof post = post,
   ) {}
+  // Unpublished provider emails stay in RAM. Consent is bound to this subscription,
+  // address, Hub and pool. A changed address needs a new confirmation.
+  readonly emails = new Map<string, string>();
+  private consentKey(sub: string) {
+    return "email:" + sub;
+  }
+  private consent(sub: string, pool: string, email: string) {
+    return createHash("sha256")
+      .update(JSON.stringify([this.connection()?.url, sub, pool, email]))
+      .digest("hex");
+  }
+  shareEmail(sub: string, email: string | null) {
+    const pool = this.ledger.find(sub)?.policy.pool;
+    if (!pool || (email && email !== this.emails.get(sub))) throw Error("Check the current account first.");
+    this.invalidate();
+    this.ledger.set(this.consentKey(sub), email ? this.consent(sub, pool, email) : undefined);
+  }
+  selfName(c: Connection) {
+    return this.labels(c).names[c.member] ?? "Me";
+  }
   connection(): Connection | null {
     return this.ledger.get<Connection>("connection") ?? null;
   }
@@ -326,6 +388,7 @@ export class Peer {
     const present = new Set(
       [
         ...members,
+        ...(c.contacts ?? []),
         ...(c.roster ?? []).flatMap((p) => p.members.map((m) => m.member)),
         ...(c.remote ?? []).flatMap((w) => w.members.map((m) => m.member)),
         ...(c.quotas ?? []).flatMap((q) => Object.keys(q.caps)),
@@ -362,7 +425,7 @@ export class Peer {
     const { names, slots } = this.labels(c);
     const { [person.member]: _, ...rest } = names;
     const original = c.names?.[person.member] ?? person.member;
-    if (name && name !== original) rest[person.member] = name;
+    if (name && name !== (person.member === c.member ? "Me" : original)) rest[person.member] = name;
     this.ledger.set("people:" + c.url, { names: rest, slots });
   }
   // The Hub sends quotas and the admin flag only to a device allowed to use them.
@@ -370,7 +433,12 @@ export class Peer {
     const epoch = this.epoch;
     if (this.pending) await this.pending;
     const c = this.connection();
-    if (!c?.quotas || epoch !== this.epoch) throw Error("Refresh the Hub connection and try again.");
+    if (
+      !c ||
+      (path === "/v1/offer" || path === "/v1/accept" ? !c.catalogV1 : !c.quotas) ||
+      epoch !== this.epoch
+    )
+      throw Error("Refresh the Hub connection and try again.");
     try {
       const token = await this.secrets.read();
       if (!token || epoch !== this.epoch) throw Error();
@@ -380,6 +448,42 @@ export class Peer {
     } catch {
       throw Error(failure);
     }
+  }
+  async offer(sub: string, member: string, desktop: boolean, email?: string) {
+    const s = this.ledger.find(sub),
+      c = this.connection();
+    const pool = s?.policy.pool || null;
+    if (
+      !s?.active ||
+      !c?.contacts?.includes(member) ||
+      !!s.policy.includeDesktop !== desktop ||
+      (email && email !== this.emails.get(sub)) ||
+      (pool && !c.roster?.some((r) => r.pool === pool && r.pendingFor === member))
+    )
+      throw Error("Check the subscription and recipient.");
+    const { result } = await this.manage(
+      "/v1/offer",
+      { member, pool },
+      issuedInvite.extend({ pool: id }),
+      "Could not create a link for this friend.",
+    );
+    if (!/^s\.[a-f0-9]{24}$/.test(result.pool) || (pool && result.pool !== pool))
+      throw Error("Subscription changed.");
+    this.invalidate();
+    this.ledger.configure(sub, { ...s.policy, pool: result.pool, shareDesktop: desktop });
+    this.shareEmail(sub, email ?? null);
+    await this.sync();
+    if (!this.connection()?.roster?.some((r) => r.pool === result.pool && r.pendingFor === member))
+      throw Error("Pending sync. Try creating the link again.");
+    return { code: result.code, expiresAt: result.expiresAt };
+  }
+  async accept(code: string) {
+    await this.manage(
+      "/v1/accept",
+      { code },
+      z.object({ pool: id }),
+      "Link expired, already used or meant for another member.",
+    );
   }
   private requireAdmin() {
     if (!this.connection()?.admin) throw Error("Refresh the Hub connection and try again.");
@@ -449,9 +553,21 @@ export class Peer {
     }
   }
   async disconnect() {
+    const connection = this.connection();
     this.epoch++;
+    if (
+      connection?.catalogV1 &&
+      (connection.admin || connection.roster?.some((r) => r.publisher === connection.member))
+    ) {
+      // Withdraw the published list before forgetting our credential.
+      if (this.pending) await this.pending;
+      const token = await this.secrets.read();
+      if (token)
+        await this.request(connection.url, "/v1/sync", { records: [], catalog: [] }, token).catch(() => null);
+    }
     this.ledger.db.transaction(() => {
       this.ledger.set("connection", undefined);
+      for (const s of this.ledger.subscriptions()) this.ledger.set(this.consentKey(s.key), undefined);
       for (const s of this.ledger.subscriptions())
         if (s.policy.pool)
           this.ledger.configure(s.key, {
@@ -499,7 +615,13 @@ export class Peer {
       let seq = this.ledger.get<number>("seq") ?? 0;
       for (let w of windows) {
         const pool = w.policy.pool;
-        if (!pool || !w.end || waitingForUsage(w)) continue;
+        if (
+          !pool ||
+          !w.end ||
+          waitingForUsage(w) ||
+          (pool.startsWith("s.") && !c.roster?.some((r) => r.pool === pool && !r.pendingFor))
+        )
+          continue;
         // Reject stale views even after a change of pool or withdrawal of consent.
         const saved = this.ledger.find(w.subscription)?.policy;
         if (saved?.pool !== pool || !!saved.includeDesktop !== !!w.policy.includeDesktop) continue;
@@ -588,19 +710,76 @@ export class Peer {
       if (epoch !== this.epoch) return;
       if (!token) throw Error("secret");
       const db = this.ledger.db;
-      const all = this.ledger.windows(Date.now(), c.member);
+      let all = this.ledger.windows(Date.now(), c.member);
+      const behind = (w: LocalWindow) =>
+        c.weightedV1 &&
+        c.reportsEnabled &&
+        w.policy.shareCalibrated &&
+        w.policy.automatic !== false &&
+        !w.budget &&
+        !w.stale &&
+        !!w.asOf &&
+        !!w.mac?.checkedAt &&
+        w.mac.checkedAt < w.asOf &&
+        w.asOf - w.mac.checkedAt < STALE_MS;
+      if (all.some(behind)) {
+        await this.ledger.desktop.refresh();
+        if (epoch !== this.epoch) return;
+        all = this.ledger.windows(Date.now(), c.member);
+      }
       const windows = all
-        .filter((w) => w.policy.pool && w.end && !waitingForUsage(w))
+        .filter(
+          (w) =>
+            w.policy.pool &&
+            w.end &&
+            !waitingForUsage(w) &&
+            (!w.policy.pool.startsWith("s.") ||
+              c.roster?.some((r) => r.pool === w.policy.pool && !r.pendingFor)),
+        )
         .map((w) => this.align(uploadView(this.ledger, w), c.member));
+      // A concurrent scan can finish on the previous poll. Even a bare
+      // heartbeat would invalidate the last report. Leave it to expire normally.
+      const deferred = new Set(
+        windows.filter(behind).map((w) => windowKey(w.policy.pool, wireLabel(w), w.end!)),
+      );
       this.stage(windows, true);
-      const queued = db.prepare("SELECT k,body FROM aq_pending ORDER BY rowid LIMIT 512").all() as {
+      const pending = db.prepare("SELECT k,body FROM aq_pending ORDER BY rowid LIMIT 512").all() as {
         k: string;
         body: string;
       }[];
+      const queued = deferred.size
+        ? pending.filter((row) => {
+            const r: SharedRecord = JSON.parse(row.body);
+            return !deferred.has(windowKey(r.pool, r.window, r.end));
+          })
+        : pending;
+      if (deferred.size && !queued.length) return;
       const packet: Packet = {
         records: queued.map((r) => JSON.parse(r.body)),
         ack: [],
       };
+      if (
+        c.catalogV1 &&
+        (c.admin ||
+          this.ledger.subscriptions().some((s) => s.policy.pool.startsWith("s.")) ||
+          c.roster?.some((r) => r.publisher === c.member || r.pendingFor))
+      ) {
+        packet.catalog = this.ledger.subscriptions().flatMap((s) => {
+          const pool = s.policy.pool;
+          if (
+            !s.active ||
+            !pool ||
+            c.roster?.some((r) => r.pool === pool && r.publisher && r.publisher !== c.member) ||
+            (s.policy.includeDesktop && !s.policy.shareDesktop) ||
+            !id.safeParse(s.provider).success
+          )
+            return [];
+          const email = this.emails.get(s.key);
+          const allowed =
+            email && this.ledger.get<string>(this.consentKey(s.key)) === this.consent(s.key, pool, email);
+          return [{ pool, provider: s.provider, ...(allowed && { email }) }];
+        });
+      }
       const empty = packet.records.length ? undefined : explainEmpty(all);
       if (empty && c.weightedV1 && c.reportsEnabled) packet.empty = empty;
       const ids = new Set(packet.records.map((r) => windowKey(r.pool, r.window, r.end)));
@@ -619,6 +798,30 @@ export class Peer {
             (w.source === "unknown" && !Object.values(w.contributions).some((x) => x != null)))
         ) {
           const rate = w.estimate?.unitsPerPoint;
+          const sub = this.ledger.find(w.subscription);
+          const calibrated =
+            w.provider === "codex" &&
+            w.policy.shareDesktop &&
+            w.policy.shareCalibrated &&
+            sub?.policy.pool === w.policy.pool &&
+            sub.policy.shareDesktop &&
+            sub.policy.shareCalibrated;
+          // Never switch back to raw weights during a scan. The next aligned
+          // poll will supply the independent estimate for this window.
+          const points =
+            rate && w.weighted != null
+              ? calibrated && w.tokens > 0
+                ? (localShare(w, sub.planLabel ?? "", null) ?? null)
+                : w.weighted / rate
+              : null;
+          // Only adjust this outgoing report. Keep staged records independent
+          // of consent, including retries against a legacy Hub.
+          if (calibrated && w.tokens > 0) {
+            for (const r of packet.records) {
+              if (r.pool !== w.policy.pool || r.window !== label || r.end !== w.end) continue;
+              r.used = r.used != null && points != null && w.used ? (r.used / w.used) * points : null;
+            }
+          }
           const scale = createHash("sha256")
             .update(JSON.stringify([weightSignature(w.policy), rate]))
             .digest("hex")
@@ -631,7 +834,7 @@ export class Peer {
             scale,
             at: w.asOf ?? 0,
             meter: w.total,
-            points: rate && w.weighted != null ? w.weighted / rate : null,
+            points,
             partial: !!w.mac && (w.mac.status !== "ready" || !!w.mac.skipped),
           });
         }
@@ -654,7 +857,12 @@ export class Peer {
           this.epoch !== epoch
         )
           throw e;
-        raw = await this.request(c.url, "/v1/sync", { records: packet.records, ack: packet.ack }, token);
+        raw = await this.request(
+          c.url,
+          "/v1/sync",
+          { records: queued.map((r) => JSON.parse(r.body)), ack: packet.ack },
+          token,
+        );
       }
       const result = response.parse(raw);
       if (this.epoch !== epoch) return;
@@ -678,6 +886,19 @@ export class Peer {
       }
       this.verified = createHash("sha256").update(token).digest("hex");
       db.transaction(() => {
+        // A withdrawn subscription must not leave a stale local allocation
+        // or continue sending usage when it later becomes visible again.
+        if (result.catalogV1 && result.roster)
+          for (const sub of this.ledger.subscriptions()) {
+            const pool = sub.policy.pool;
+            if (
+              pool &&
+              c.roster?.some((r) => r.pool === pool && r.publisher && r.publisher !== c.member) &&
+              !result.roster.some((r) => r.pool === pool && r.provider === sub.provider)
+            ) {
+              this.ledger.configure(sub.key, { ...sub.policy, pool: "", shareDesktop: false });
+            }
+          }
         const remove = db.prepare("DELETE FROM aq_pending WHERE k=? AND body=?");
         for (const r of queued) remove.run(r.k, r.body);
         // Unmatched reports are read-only. Never use a peer's other reset,
@@ -687,6 +908,7 @@ export class Peer {
           conflict = false;
         for (const sw of result.windows) {
           const key = windowKey(sw.pool, sw.window, sw.end);
+          if (deferred.has(key)) continue;
           const w = local.get(key);
           if (!w || !ids.has(key)) {
             if (sw.members.some((m) => m.member !== c.member && m.lastSeen !== null))
@@ -694,6 +916,8 @@ export class Peer {
                 pool: sw.pool,
                 window: sw.window,
                 end: sw.end,
+                ...(sw.meter != null && { meter: sw.meter }),
+                ...(sw.preview && { preview: sw.preview }),
                 members: sw.members.map(({ models, ...summary }) => summary),
               });
             if (
@@ -708,17 +932,39 @@ export class Peer {
             continue;
           }
           const slot = "hubwin:" + windowKey(sw.pool, w.label, w.end!);
-          if ((this.ledger.get<SharedWindow>(slot)?.version ?? 0) > sw.version) continue;
-          this.ledger.set(slot, {
-            ...sw,
+          const previous = this.ledger.get<SharedWindow>(slot);
+          if ((previous?.version ?? 0) > sw.version) continue;
+          const { meter, preview, ...matched } = sw;
+          const next: SharedWindow = {
+            ...matched,
             window: w.label,
             ...(sw.split &&
               !rejected.has(key) &&
+              w.total != null &&
               w.estimate && {
                 reading: w.total,
                 rate: w.estimate.unitsPerPoint,
               }),
-          });
+          };
+          // A missing heartbeat or a scan gap must not overwrite the last
+          // usable split. Never carry it across changes of seat or quota.
+          if (c.reportsEnabled && sw.split && sw.split !== "incompatible" && !rejected.has(key)) {
+            const fresh = savedSplit(next, c.member);
+            if (fresh && w.asOf) next.savedSplit = { ...fresh, at: w.asOf };
+            else if (
+              previous &&
+              previous.members.length === sw.members.length &&
+              previous.members.every(
+                (m, i) => m.member === sw.members[i].member && m.cap === sw.members[i].cap,
+              ) &&
+              previous.deviceShare === sw.deviceShare &&
+              previous.allowance === sw.allowance
+            ) {
+              const last = savedSplit(previous, c.member);
+              if (last && (w.total == null || w.total >= last.total)) next.savedSplit = last;
+            }
+          }
+          this.ledger.set(slot, next);
           if (!rejected.has(key)) {
             this.ledger.set("synced:" + w.id, w.used);
             this.ledger.set("tokensSynced:" + w.id, w.tokens);
@@ -731,6 +977,8 @@ export class Peer {
           checkedAt: Date.now(),
           reachable: true,
           keyStatus: "accepted",
+          catalogV1: !!result.catalogV1,
+          contacts: result.contacts,
           weightedV1: !!result.weightedV1,
           issue: empty,
           roster: result.roster,

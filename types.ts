@@ -35,6 +35,7 @@ export type Limits = {
   }[];
 };
 export type CollectorSink = {
+  accountLabel?: (meta: Pick<Limits, "host" | "account" | "provider">, email: string | null) => void;
   prepare?: (signal: AbortSignal) => Promise<void>;
   reconciled?: (complete: boolean) => void | Promise<void>;
   usage: (event: UsageEvent) => void;
@@ -63,7 +64,10 @@ export type Member = {
   models: { model: string; tokens: number }[];
   lastSeen: number | null;
 };
+// Ordered like the matching Hub roster. For display only.
+export type SavedSplit = { at: number; total: number; shares: number[] };
 export type SharedWindow = {
+  savedSplit?: SavedSplit;
   reading?: number;
   rate?: number;
   split?: Split;
@@ -98,6 +102,7 @@ export type Policy = {
   action?: "wait" | "reject" | "notify";
   includeDesktop?: boolean;
   shareDesktop?: boolean;
+  shareCalibrated?: boolean;
   automatic?: boolean;
   autoPause?: "observed" | "never" | "always";
   warnAt?: number;
@@ -146,6 +151,7 @@ export type MacUsage = {
   status: "ready" | "pending" | "partial" | "unavailable";
 };
 export type QuotaWindow = {
+  savedSplit?: SavedSplit;
   mac?: MacUsage;
   id: string;
   subscription: string;
@@ -179,6 +185,8 @@ export type QuotaWindow = {
     points: number;
     reliable: boolean;
   };
+  // Display only, never reported or used for enforcement.
+  localEstimate?: number;
   personalForecast?: QuotaWindow["forecast"];
   forecast?: { perHour: number; projected: number; exhaustion: number | null };
   warning?: boolean;
@@ -219,7 +227,14 @@ export type InviteTarget = {
 // color slot stays with the person when others come and go.
 export type Person = { member: string; name: string; color: number };
 export type IssuedInvite = { code: string; expiresAt: number };
+export type Offer = (input: {
+  subscription: string;
+  member: string;
+  email?: string;
+  desktop: boolean;
+}) => Promise<IssuedInvite>;
 export type Dashboard = {
+  emails?: Record<string, string>;
   keyStored?: boolean;
   display?: { sharedOnly: boolean; hidden: string[] };
   since?: number;
@@ -239,11 +254,25 @@ export type Dashboard = {
     weightedV1?: boolean;
     reportsEnabled?: boolean;
     issue?: UploadIssue;
+    selfName?: string;
+    catalogV1?: boolean;
+    contacts?: string[];
     roster?: {
+      publisher?: string;
+      provider?: string;
+      email?: string;
+      pendingFor?: string;
       pool: string;
       members: (Pick<Member, "member" | "cap" | "lastSeen"> & { issue?: UploadIssue })[];
     }[];
-    remote?: { pool: string; window: string; end: number; members: Omit<Member, "models">[] }[];
+    remote?: {
+      pool: string;
+      window: string;
+      end: number;
+      meter?: number;
+      preview?: { member: string; used: number };
+      members: Omit<Member, "models">[];
+    }[];
     inviteTargets?: InviteTarget[];
     quotas?: { pool: string; caps: Record<string, number> }[];
     pools?: Record<string, string>;
@@ -275,6 +304,7 @@ export type CompactWindow = Pick<
   | "total"
   | "used"
   | "personalUsed"
+  | "localEstimate"
   | "cap"
   | "allowance"
   | "source"
@@ -289,9 +319,12 @@ export type CompactWindow = Pick<
   estimated: boolean;
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
+  selfName?: string;
+  savedAt?: number;
+  latestTotal?: number;
   me: number | null;
   peers?: (Pick<Person, "name" | "color"> & { used: number | null; tokens?: number; cap?: number })[];
-  // The confirmed remainder, or null when it cannot be attributed.
+  // Unattributed usage after the displayed shares, including local estimates.
   others: number | null;
 };
 export type CompactSnapshot = {
@@ -306,6 +339,8 @@ export type Action =
   | { type: "visibility"; subscription: string; visible: boolean }
   | { type: "sharedOnly"; enabled: boolean }
   | { type: "reports"; enabled: boolean }
+  | { type: "accept"; code: string }
+  | { type: "email"; subscription: string; email: string | null }
   | {
       type: "save";
       subscription: string;

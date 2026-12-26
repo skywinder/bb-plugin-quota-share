@@ -72,6 +72,12 @@ export class Hub {
         tokens INTEGER, points REAL, scale TEXT, meter REAL, at INTEGER, partial INTEGER, seen INTEGER,
         PRIMARY KEY(pool,label,reset,member,device)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS publications (
+        pool TEXT PRIMARY KEY, member TEXT, device TEXT, provider TEXT, email TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS links (
+        pool TEXT PRIMARY KEY, member TEXT, device TEXT, recipient TEXT, code TEXT UNIQUE, expires INTEGER
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS names (member TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS allocations (
@@ -130,7 +136,7 @@ export class Hub {
   seats(caller) {
     const seats = []
     const add = seat => { if (!seats.some(s => sameDevice(s, seat))) seats.push(seat) }
-    const plans = this.db.prepare('SELECT config FROM plans ORDER BY pool').all()
+    const plans = this.db.prepare('SELECT config FROM plans WHERE pool NOT IN (SELECT pool FROM links) ORDER BY pool').all()
       .map(row => JSON.parse(row.config)).filter(plan => inPlan(plan, caller))
     const grant = this.grant && sameDevice(caller, this.grant.owner)
     const admin = this.isAdmin(caller)
@@ -162,6 +168,84 @@ export class Hub {
     return !!this.admin && sameDevice(caller, this.admin)
   }
 
+  // A connected member can offer a separate subscription without receiving
+  // any invite, device management or quota rights on the existing plans.
+  contacts(caller) {
+    const result = new Set()
+    for (const {config} of this.db.prepare('SELECT config FROM plans WHERE pool NOT IN (SELECT pool FROM links)').all()) {
+      const plan = JSON.parse(config)
+      if (inPlan(plan, caller)) for (const m of Object.keys(plan)) if (m !== caller.member) result.add(m)
+    }
+    return [...result]
+  }
+
+  offer(token, payload) {
+    return this.atomic(() => {
+      const sender = this.authenticate(token)
+      fields(payload, ['member','pool'])
+      const recipient = identifier(payload.member)
+      requireThat(this.contacts(sender).includes(recipient), 'forbidden', 403)
+      const pool = payload.pool === null ? 's.' + randomBytes(12).toString('hex') : identifier(payload.pool)
+      const code = secret(), expiresAt = this.now() + 900000
+      if (payload.pool === null) {
+        // Discard unredeemed drafts whose link was explicitly cancelled.
+        for (const row of this.db.prepare('SELECT pool FROM links WHERE member=? AND device=? AND code IS NULL AND expires IS NOT NULL').all(sender.member,sender.device)){
+          for(const table of ['links','plans','publications']) this.db.prepare('DELETE FROM '+table+' WHERE pool=?').run(row.pool)
+        }
+        requireThat(this.db.prepare('SELECT count(*) n FROM links WHERE member=? AND device=?').get(sender.member,sender.device).n < 64)
+        this.plan(pool, {[sender.member]:{cap:50,devices:{[sender.device]:100}}})
+        this.db.prepare('INSERT INTO links VALUES (?,?,?,?,?,?)').run(pool,sender.member,sender.device,recipient,issuedDigest(digest(token),code),expiresAt)
+      } else {
+        const link = this.db.prepare('SELECT * FROM links WHERE pool=?').get(pool)
+        requireThat(link && sameDevice(link,sender) && link.recipient === recipient && link.expires !== null,'forbidden',403)
+        this.db.prepare('UPDATE links SET code=?,expires=? WHERE pool=?').run(issuedDigest(digest(token),code),expiresAt,pool)
+      }
+      return {pool, code, expiresAt}
+    })
+  }
+
+  accept(token, payload) {
+    return this.atomic(() => {
+      const caller = this.authenticate(token)
+      fields(payload,['code'])
+      requireThat(typeof payload.code === 'string' && payload.code.length === 43)
+      const link = this.db.prepare(`SELECT l.*,d.token FROM links l JOIN devices d USING(member,device)
+        JOIN publications p USING(pool,member,device)
+        WHERE recipient=? AND l.expires>? AND d.revoked=0 AND d.token IS NOT NULL AND p.provider IS NOT NULL`)
+        .all(caller.member,this.now()).find(row => row.code === issuedDigest(row.token,payload.code))
+      requireThat(link && this.contacts(caller).includes(link.member) && this.contacts(link).includes(caller.member),'invalid_link',403)
+      const plan = this.config(link.pool)
+      plan[caller.member] = {cap:50,devices:{[caller.device]:100}}
+      this.plan(link.pool,plan)
+      this.db.prepare('UPDATE links SET code=NULL,expires=NULL WHERE pool=?').run(link.pool)
+      return {pool:link.pool}
+    })
+  }
+
+  // The complete list replaces the previous one, including on a heartbeat
+  // with zero usage. Legacy installations keep working until first publication.
+  publish(caller, list) {
+    const items = new Map(list.map(item => [item.pool,item]))
+    const save = this.db.prepare('INSERT OR REPLACE INTO publications VALUES (?,?,?,?,?)')
+    for (const row of this.db.prepare('SELECT pool,config FROM plans').all()) {
+      if (!inPlan(JSON.parse(row.config),caller)) continue
+      const link = this.db.prepare('SELECT * FROM links WHERE pool=?').get(row.pool)
+      if (!(link ? sameDevice(link,caller) : this.isAdmin(caller))) continue
+      const item = items.get(row.pool)
+      save.run(row.pool,caller.member,caller.device,item?.provider ?? null,item?.email ?? null)
+      if (link && !item) this.db.prepare('UPDATE links SET code=NULL WHERE pool=?').run(row.pool)
+    }
+  }
+
+  visible(pool, caller) {
+    const plan = this.db.prepare('SELECT config FROM plans WHERE pool=?').get(pool)
+    if (!plan || !inPlan(JSON.parse(plan.config),caller)) return false
+    const pub = this.db.prepare('SELECT * FROM publications WHERE pool=?').get(pool)
+    if (!pub) return !this.db.prepare('SELECT 1 FROM links WHERE pool=?').get(pool)
+    if (!pub.provider || this.db.prepare('SELECT 1 FROM links WHERE pool=? AND expires IS NOT NULL').get(pool)) return false
+    return !!this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0').get(pub.member,pub.device)
+  }
+
   // Presence is independent of usage. Only include devices in a plan shared
   // with this installation. Peers see one timestamp per person, never keys,
   // device names, private plans or management capabilities.
@@ -185,7 +269,13 @@ export class Hub {
         }
         return {member, cap, lastSeen, ...(issue && Object.keys(devices).length === 1 && {issue})}
       })
-      pools.push({pool, members})
+      const pub = this.db.prepare('SELECT * FROM publications WHERE pool=?').get(pool)
+      const link = this.db.prepare('SELECT * FROM links WHERE pool=?').get(pool)
+      const mine = link ? sameDevice(link,caller) : this.isAdmin(caller)
+      if (!mine && !this.visible(pool,caller)) continue
+      if (mine && link && !pub?.provider) continue
+      pools.push({pool, members, ...(pub?.provider && {publisher:pub.member,provider:pub.provider,...(pub.email && {email:pub.email})}),
+        ...(link && mine && link.expires !== null && {pendingFor:link.recipient})})
     }
     return pools
   }
@@ -195,7 +285,8 @@ export class Hub {
     if (!this.isAdmin(caller) && !(this.editor && sameDevice(caller, this.editor))) return undefined
     return this.db.prepare('SELECT pool,config FROM plans ORDER BY pool').all()
       .map(row => ({pool: row.pool, plan: JSON.parse(row.config)}))
-      .filter(({plan}) => inPlan(plan, caller))
+      .filter(({plan,pool}) => inPlan(plan, caller) && !this.db.prepare('SELECT 1 FROM links WHERE pool=?').get(pool) &&
+        (this.isAdmin(caller) || this.visible(pool,caller)))
       .map(({pool, plan}) => ({pool, caps: Object.fromEntries(Object.entries(plan).map(([m, {cap}]) => [m, cap]))}))
   }
 
@@ -286,6 +377,11 @@ export class Hub {
         const plan = this.config(pool)
         delete plan[member]
         this.plan(pool, plan)
+      }
+      for (const row of this.db.prepare('SELECT pool FROM links WHERE member=? OR recipient=?').all(member,member)) {
+        this.db.prepare('DELETE FROM publications WHERE pool=?').run(row.pool)
+        this.db.prepare('DELETE FROM plans WHERE pool=?').run(row.pool)
+        this.db.prepare('DELETE FROM links WHERE pool=?').run(row.pool)
       }
       const remains = this.db.prepare('SELECT config FROM plans').all().some(r => Object.hasOwn(JSON.parse(r.config), member))
       if (!remains) this.db.prepare('UPDATE devices SET revoked=1,token=NULL,invite=NULL,expires=NULL WHERE member=?').run(member)
@@ -597,9 +693,16 @@ export class Hub {
       partial = true
       sum += old.points
     }
-    if (sum && !meter) return missing('waiting')
-    const factor = sum ? Math.min(1, meter / sum) : 1
-    for (const m of active) m.used = byMember.get(m.member).points * factor
+    // A peer arriving cannot change another member's estimate. Conflicting
+    // reports have no defensible remainder and must not authorize grants.
+    if (sum > meter + 1e-9) {
+      for (const m of active) {
+        const points = byMember.get(m.member).points
+        if (points <= meter) m.independent = points
+      }
+      return missing('waiting')
+    }
+    for (const m of active) m.used = byMember.get(m.member).points
     return {split: partial ? 'partial' : 'weighted'}
   }
 
@@ -609,18 +712,63 @@ export class Hub {
     return {members, ...this.apportion(key, members, now)}
   }
 
+  // BB and native Codex may disagree by a few seconds even on the same
+  // weekly meter. Two existing rows can predate publication. Route the next
+  // cumulative report to the publisher's window, never sum old counters.
+  publishedReset(pool, label, end, now) {
+    if (/ · [TW]\d+/.test(label)) return
+    const pub = this.db.prepare("SELECT member,device FROM publications WHERE pool=? AND provider='codex'").get(pool)
+    if (!pub) return
+    const nearby = this.db.prepare(`SELECT DISTINCT reset FROM allocations
+      WHERE pool=? AND label=? AND reset>? AND reset<? ORDER BY reset LIMIT 3`)
+      .all(pool,label,Math.max(now,end-10000),end+10000)
+    if (!nearby.length || nearby.length>2) return
+    const anchor = this.db.prepare(`SELECT reset FROM estimates
+      WHERE pool=? AND label=? AND reset>? AND reset<? AND member=? AND device=?`)
+      .all(pool,label,Math.max(now,end-10000),end+10000,pub.member,pub.device)
+    if (anchor.length!==1) return
+    if (nearby.length===2) {
+      if (!nearby.some(r=>r.reset===end)) return
+      const states = nearby.map(row=>this.db.prepare('SELECT member,state FROM allocations WHERE pool=? AND label=? AND reset=? ORDER BY member').all(pool,label,row.reset))
+      if (JSON.stringify(states[0])!==JSON.stringify(states[1]) || states[0].some(row=>{
+        const state=JSON.parse(row.state)
+        return state.version!==1 || state.waiting || Object.keys(state.devices).length!==1
+      })) return
+    }
+    return anchor[0].reset
+  }
+
   snapshot(member, device, now, requested = new Map()) {
     const active = this.db.prepare('SELECT pool,label,reset,state FROM allocations WHERE member=? AND reset>? ORDER BY reset,pool,label').all(member, now)
     const windows = []
     for (const {pool, label: window, reset: end, state} of active) {
       const {cap, devices, grants, version} = JSON.parse(state)
-      if (!Object.hasOwn(devices, device)) continue
+      if (!Object.hasOwn(devices, device) || !this.visible(pool,{member,device})) continue
       const key = [pool, window, end]
       // Peers match the response against their own exact provider timestamp.
+      const canonical = this.publishedReset(pool,window,end,now)
+      if (canonical && canonical !== end) continue
       const localEnd = requested.get(JSON.stringify(key)) ?? end
-      windows.push({pool, window, end: localEnd, ...this.usage(key, now), cap, deviceShare: devices[device], allowance: grants[device], version})
+      const usage = this.usage(key, now)
+      // An unmatched viewer may still see the provider meter. Never add
+      // individual estimates to this reading or use it to grant quota.
+      const readings = this.db.prepare(`SELECT member,meter,points,partial,seen,tokens FROM estimates
+        WHERE pool=? AND label=? AND reset=? AND meter IS NOT NULL AND seen>=? AND at BETWEEN ? AND ?`)
+        .all(...key,now-FRESH,now-180000,now+RESET_JITTER)
+        .filter(r=>usage.members.some(m=>m.member===r.member && r.seen===m.lastSeen && r.tokens===m.tokens))
+      const latest = readings.sort((a,b)=>b.seen-a.seen)[0]
+      const preview = latest && usage.split === 'waiting' && readings.length === 1 &&
+        !latest.partial && latest.points > 0 && latest.points < latest.meter &&
+        usage.members.every(m=>m.member===latest.member || !m.lastSeen || m.lastSeen<now-FRESH)
+      windows.push({pool, window, end: localEnd, ...usage,
+        ...(latest && {meter:latest.meter}), ...(preview && {preview:{member:latest.member,used:latest.points}}),
+        cap, deviceShare: devices[device], allowance: grants[device], version})
     }
-    return {member, device, windows}
+    // An earlier rolling provider reset is not another subscription. Keep
+    // dated history in the ledger but omit superseded readings from sync.
+    const fresh = new Set(windows.filter(w=>w.meter!=null).map(w=>JSON.stringify([w.pool,w.window])))
+    return {member, device, windows:windows.filter(w=>w.meter!=null ||
+      requested.has(JSON.stringify([w.pool,w.window,w.end])) || !fresh.has(JSON.stringify([w.pool,w.window])))}
   }
 
   sync(token, payload) {
@@ -628,6 +776,7 @@ export class Hub {
       const owner = this.authenticate(token)
       const {member, device} = owner
       validateSync(payload)
+      if (payload.catalog) this.publish(owner,payload.catalog)
       const now = this.now()
       const windows = new Map()
       const accepted = new Set()
@@ -644,8 +793,9 @@ export class Hub {
         if (!resolved.has(id)) {
           const [pool, label, end] = key
           const matches = this.nearby.all(pool, label, Math.max(now, end - RESET_JITTER), end + RESET_JITTER)
-          // Multiple candidates leave the exact key untouched.
-          if (matches.length === 1) key[2] = matches[0].reset
+          const published = this.publishedReset(pool,label,end,now)
+          if (published) key[2] = published
+          else if (matches.length === 1) key[2] = matches[0].reset
           resolved.set(id, key)
         }
         return resolved.get(id)
@@ -654,7 +804,7 @@ export class Hub {
         if (r.end <= now) { receipt.expired++; continue }
         const key = resolve(r)
         const id = JSON.stringify(key)
-        if (!windows.has(id)) windows.set(id, this.open(key, member, device))
+        if (!windows.has(id)) windows.set(id, this.visible(r.pool,owner) && this.open(key, member, device))
         const state = windows.get(id)
         if (!state || !Object.hasOwn(state.devices, device)) { rejected.push(index); receipt.excluded++; continue }
         if (!requested.has(id) || r.end === key[2]) requested.set(id, r.end)
@@ -700,6 +850,8 @@ export class Hub {
       }
       this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
       const result = this.snapshot(member, device, now, requested)
+      result.catalogV1 = true
+      result.contacts = this.contacts(owner)
       // Keep only the latest packet counts for the local operator. No request
       // bodies, unknown pool names or other devices' diagnostics go to peers.
       this.db.prepare('INSERT OR REPLACE INTO sync_status VALUES (?,?,?,?,?,?,?,?)')
@@ -715,6 +867,7 @@ export class Hub {
       if (this.isAdmin({member, device})) result.admin = true
       const names = this.names([
         member,
+        ...result.contacts,
         ...result.roster.flatMap(p => p.members.map(m => m.member)),
         ...result.windows.flatMap(w => w.members.map(m => m.member)),
         ...(quotas ?? []).flatMap(q => Object.keys(q.caps)),

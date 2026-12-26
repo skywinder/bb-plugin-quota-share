@@ -1,14 +1,22 @@
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { isVisible, type CompactSnapshot, type Dashboard, type QuotaWindow } from "./types.js";
+import {
+  isVisible,
+  type CompactSnapshot,
+  type Dashboard,
+  type QuotaWindow,
+  type SharedWindow,
+} from "./types.js";
 import { recoverQueuedModels } from "./recovery.js";
 import { startCollector } from "./collector.js";
-import { displayLabel, Ledger, STALE_MS, subKey } from "./ledger.js";
+import { displayLabel, Ledger, STALE_MS, subKey, windowKey } from "./ledger.js";
 import {
   Peer,
+  savedSplit,
   issue,
   split,
   displayName,
+  emailLabel,
   inviteTarget,
   issuedInvite,
   quotaPlan,
@@ -17,8 +25,8 @@ import {
   receipt,
 } from "./sync.js";
 import { Guard } from "./guard.js";
-import { withInsights } from "./insights.js";
-import { distribution } from "./distribution.js";
+import { panelReading, withInsights } from "./insights.js";
+import { panelUsage, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -54,6 +62,7 @@ const policy = z.strictObject({
     .optional(),
   includeDesktop: z.boolean().optional(),
   shareDesktop: z.boolean().optional(),
+  shareCalibrated: z.boolean().optional(),
   automatic: z.boolean().optional(),
   autoPause: z.enum(["never", "observed", "always"]).optional(),
   warnAt: z.number().int().min(1).max(100).optional(),
@@ -82,6 +91,8 @@ const displaySchema = z.strictObject({
   hidden: z.array(subscriptionId),
 });
 const action = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("email"), subscription: subscriptionId, email: emailLabel.nullable() }),
+  z.strictObject({ type: z.literal("accept"), code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
   z.strictObject({
     type: z.literal("visibility"),
     subscription: subscriptionId,
@@ -182,6 +193,7 @@ const windowSummary = z.object({
   total: nullable,
   used: nullable,
   personalUsed: nullable,
+  localEstimate: amount.max(100).optional(),
   cap: amount,
   allowance: amount,
   source: z.enum(["calibrated", "budget", "unknown", "automatic"]),
@@ -204,6 +216,9 @@ const compact = z.strictObject({
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
+        selfName: z.string().optional(),
+        savedAt: amount.optional(),
+        latestTotal: amount.optional(),
         me: nullable,
         peers: z
           .array(
@@ -219,11 +234,15 @@ const compact = z.strictObject({
   ),
 });
 const dashboard = z.object({
+  emails: z.record(subscriptionId, emailLabel).optional(),
   keyStored: z.boolean().optional(),
   display: displaySchema.optional(),
   since: amount.optional(),
   windows: z.array(
     windowSummary.extend({
+      savedSplit: z
+        .object({ at: amount, total: amount.max(100), shares: z.array(amount.max(100)) })
+        .optional(),
       inactive: z.boolean().optional(),
       host: z.string(),
       account: z.string().nullable(),
@@ -283,6 +302,9 @@ const dashboard = z.object({
       keyStatus: z.enum(["accepted", "missing", "rejected", "unverified"]).optional(),
       weightedV1: z.boolean().optional(),
       reportsEnabled: z.boolean().optional(),
+      selfName: z.string().optional(),
+      catalogV1: z.boolean().optional(),
+      contacts: z.array(poolId).optional(),
       roster: roster.optional(),
       remote: remote.optional(),
       receipt: receipt.optional(),
@@ -297,6 +319,15 @@ const dashboard = z.object({
 });
 export const rpcContract = defineRpcContract({
   dashboard: { input: z.null(), output: dashboard },
+  offer: {
+    input: z.strictObject({
+      subscription: subscriptionId,
+      member: poolId,
+      desktop: z.boolean(),
+      email: emailLabel.optional(),
+    }),
+    output: issuedInvite,
+  },
   issueInvite: { input: inviteTarget, output: issuedInvite },
   compact: { input: z.null(), output: compact },
   preview: {
@@ -401,6 +432,45 @@ export default async function plugin(bb: BbPluginApi) {
       ),
     );
   let windows = evaluate();
+  const panelWindows = (previous: typeof windows = []) => {
+    const connection = peer.connection();
+    return windows.map((w) => {
+      // Only the two usage views can access the dated split. The CLI, sync,
+      // historical accounting and guard continue to receive live windows.
+      if (
+        connection?.reportsEnabled &&
+        w.shared &&
+        w.policy.pool &&
+        w.end &&
+        w.split &&
+        w.split !== "incompatible" &&
+        !w.inactive &&
+        !w.calibrating &&
+        !w.budget &&
+        w.policy.automatic !== false &&
+        w.deviceShare === 100 &&
+        w.source !== "calibrated"
+      ) {
+        const stored = ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end));
+        const last = stored && savedSplit(stored, connection.member);
+        if (
+          last &&
+          last.at >= w.start &&
+          last.at < w.end &&
+          last.shares.length === w.members.length &&
+          (w.total == null || w.total >= last.total)
+        )
+          return { ...w, savedSplit: last };
+      }
+      return panelReading(
+        ledger,
+        w,
+        previous.find((p) => p.id === w.id),
+        connection?.member,
+      );
+    });
+  };
+  let displayed = panelWindows();
   guard.refresh(windows);
 
   const isStale = (w: QuotaWindow, now: number) =>
@@ -409,13 +479,17 @@ export default async function plugin(bb: BbPluginApi) {
     const c = peer.connection();
     if (!c) return null;
     const { names, ...hub } = c;
-    return { ...hub, people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member))) };
+    return {
+      ...hub,
+      selfName: peer.selfName(c),
+      people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member))),
+    };
   };
   // The rail is always mounted. Read only cached totals and project an
   // explicit allowlist, without copying sessions, user policy or identities.
   const compactSnapshot = (): CompactSnapshot => {
     const now = Date.now();
-    const visible = windows.filter((w) => isVisible(w, display));
+    const visible = displayed.filter((w) => isVisible(w, display));
     const hub = hubView();
     return {
       now,
@@ -428,35 +502,56 @@ export default async function plugin(bb: BbPluginApi) {
           : {}),
       paused: guard.paused.length,
       windows: visible.map((w) => {
-        const { me, peers, others } = distribution({ w, now, hub });
+        const {
+          d: { me, peers, others },
+          saved,
+        } = panelUsage({ w, now, hub });
+        const people = [
+          ...peers.map(({ name, color, used, tokens, cap }) => ({ name, color, used, tokens, cap })),
+          ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
+            name,
+            color,
+            used,
+            cap,
+          })),
+        ];
         return {
           ...windowSummary.parse(w),
+          ...(saved && {
+            savedAt: saved.at,
+            total: saved.total,
+            ...(w.total != null && w.total !== saved.total && !isStale(w, now) && { latestTotal: w.total }),
+          }),
+          ...(hub?.selfName && hub.selfName !== "Me" && { selfName: hub.selfName }),
           label: displayLabel(w.label),
           stale: isStale(w, now),
           action: w.policy.action ?? "wait",
           partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
-          estimated: w.estimate?.reliable === false,
-          ...(peers.length && {
-            peers: peers.map(({ name, color, used, tokens, cap }) => ({
-              name,
-              color,
-              used,
-              tokens,
-              cap,
-            })),
-          }),
+          estimated: w.localEstimate != null || w.estimate?.reliable === false,
+          ...(people.length && { peers: people }),
           me,
           others,
         };
       }),
     };
   };
-  const snapshot = (): Dashboard => ({
+  const snapshot = (view = displayed): Dashboard => ({
     display,
+    ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
     since,
-    windows: windows.map(
-      ({ group, contributions, minimum, personalMinimum, reported, reportRate, ...w }) => ({
+    windows: view.map(
+      ({
+        group,
+        contributions,
+        minimum,
+        personalMinimum,
+        reported,
+        reportRate,
+        meterCosts,
+        waitingAlone,
+        ...w
+      }) => ({
         ...w,
         label: displayLabel(w.label),
         stale: isStale(w, Date.now()),
@@ -475,11 +570,12 @@ export default async function plugin(bb: BbPluginApi) {
     notify();
     return snapshot();
   }
-  registerCli(bb, ledger, snapshot);
+  registerCli(bb, ledger, () => snapshot(windows));
   const recompute = (stage = false, learn = false) => {
     if (disposed) return;
     const previous = windows.filter((w) => w.blocked);
     windows = evaluate(learn, windows);
+    displayed = panelWindows(displayed);
     guard.refresh(windows);
     if (stage) peer.stage(windows);
     if (
@@ -513,6 +609,11 @@ export default async function plugin(bb: BbPluginApi) {
       async reconciled(complete) {
         await ledger.desktop.refresh();
         recompute(false, complete);
+      },
+      accountLabel(meta, email) {
+        const parsed = emailLabel.safeParse(email);
+        if (parsed.success) peer.emails.set(subKey(meta), parsed.data);
+        else peer.emails.delete(subKey(meta));
       },
       limits(data) {
         if (!disposed) {
@@ -554,6 +655,17 @@ export default async function plugin(bb: BbPluginApi) {
         return compactSnapshot();
       },
       // Never place the one-time code in a dashboard, published event or CLI result.
+      offer: async (input, ctx) => {
+        clientOnly(ctx);
+        if (disposed || busy) throw Error("Operation in progress.");
+        busy = true;
+        try {
+          return await peer.offer(input.subscription, input.member, input.desktop, input.email);
+        } finally {
+          busy = false;
+          recompute();
+        }
+      },
       issueInvite: async (target, ctx) => {
         clientOnly(ctx);
         if (disposed || busy) throw Error("Operation in progress.");
@@ -608,6 +720,12 @@ export default async function plugin(bb: BbPluginApi) {
         busy = true;
         try {
           switch (input.type) {
+            case "accept":
+              await peer.accept(input.code);
+              break;
+            case "email":
+              peer.shareEmail(input.subscription, input.email);
+              break;
             case "reports":
               peer.setReports(input.enabled);
               break;
@@ -626,6 +744,13 @@ export default async function plugin(bb: BbPluginApi) {
               if (!sub) throw Error("Subscription not found");
               if (input.policy.pool && !hub) throw Error("Connect Hub first.");
               const next = { ...input.policy };
+              if (
+                next.pool &&
+                next.pool !== sub.policy.pool &&
+                hub?.catalogV1 &&
+                !hub.roster?.some((r) => r.pool === next.pool && (!r.provider || r.provider === sub.provider))
+              )
+                throw Error("Choose an available subscription for this provider.");
               if (input.caps) {
                 // The Hub owns shared quotas. Save there first, then keep the
                 // same number locally for the time before the next sync.
@@ -635,6 +760,7 @@ export default async function plugin(bb: BbPluginApi) {
               }
               peer.invalidate();
               ledger.configure(input.subscription, next, input.simple);
+              if (sub.policy.pool !== next.pool) ledger.set("email:" + input.subscription, undefined);
               if (sub.policy.pool && !next.pool) peer.rememberPool(input.subscription, sub.policy.pool);
               if (next.includeDesktop) await refresh();
               break;
@@ -671,7 +797,13 @@ export default async function plugin(bb: BbPluginApi) {
             }
             // A private label. Nothing to recompute or send.
             case "rename": {
-              const found = hubView()?.people ?? [];
+              const current = hubView();
+              const found = current
+                ? [
+                    ...(current.people ?? []),
+                    { member: current.member, name: current.selfName ?? "Me", color: 0 },
+                  ]
+                : [];
               const person = found.find((p) => p.member === input.member);
               if (!person) throw Error("Refresh and try again.");
               if (found.some((p) => p !== person && p.name.toLowerCase() === input.name.toLowerCase()))

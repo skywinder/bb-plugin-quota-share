@@ -65,8 +65,7 @@ const text = (html: string) =>
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-const render = (override: Partial<QuotaWindow> = {}) =>
-  text(renderToStaticMarkup(view(props(override))));
+const render = (override: Partial<QuotaWindow> = {}) => text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
   it("attributes current personal usage once, ignoring the owner's earlier Hub amount and token shares", () => {
@@ -94,10 +93,31 @@ describe("provider usage distribution", () => {
       { ...peer, lastSeen: now - 121000 },
       { ...peer, lastSeen: now + 5000 },
     ]) {
-      expect(render({ members: [me, missing] })).toContain(
-        "Me ≈23% of 50% guest 8,000 tok · quota 50% Others —",
-      );
+      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest — of 50% Others —");
     }
+  });
+  it("keeps a local remainder separate from reported, expired or incompatible shares", () => {
+    const local: Partial<QuotaWindow> = {
+      split: "waiting",
+      localEstimate: 15.49,
+      total: 31,
+      used: null,
+      personalUsed: null,
+      source: "unknown",
+      members: [me, { ...peer, used: null, lastSeen: null }],
+    };
+    expect(render(local)).toContain("Me (local) ≈15.5% of 50% guest — of 50% Others ≈15.5%");
+    const { me: mine, others } = distribution(props(local));
+    expect(mine! + others!).toBe(31);
+    for (const override of [
+      { split: "incompatible" as const },
+      { stale: true },
+      { end: now },
+      { total: 12 },
+      { members: [me, peer] },
+      { asOf: now - 180001 },
+    ])
+      expect(distribution(props({ ...local, ...override })).others).toBeNull();
   });
   it("marks a partial Mac estimate as uncertain and excludes missing Desktop data", () => {
     const partial = render({ mac: { ...window.mac!, status: "partial", skipped: 5 } });
@@ -146,7 +166,7 @@ describe("provider usage distribution", () => {
       const validPeer = !("end" in override || "approximateStart" in override);
       expect(d).toMatchObject({ me: null, others: null, peers: [{ used: validPeer ? 11 : null }] });
       expect(render(override)).toContain(
-        validPeer ? "guest ≈11% of 50% Others —" : "guest 8,000 tok · quota 50% Others —",
+        validPeer ? "guest ≈11% of 50% Others —" : "guest — of 50% Others —",
       );
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
