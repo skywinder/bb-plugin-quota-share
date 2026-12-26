@@ -552,18 +552,33 @@ export class Peer {
       throw Error("Invite unavailable. Refresh and try again.");
     }
   }
-  async disconnect() {
+  async disconnect(forgetLocally = false) {
     const connection = this.connection();
     this.epoch++;
     if (
       connection?.catalogV1 &&
-      (connection.admin || connection.roster?.some((r) => r.publisher === connection.member))
+      !(forgetLocally && connection.withdrawing) &&
+      (connection.admin ||
+        connection.withdrawing ||
+        connection.roster?.some((r) => r.publisher === connection.member) ||
+        this.ledger.subscriptions().some((s) => s.policy.pool.startsWith("s.")))
     ) {
-      // Withdraw the published list before forgetting our credential.
-      if (this.pending) await this.pending;
-      const token = await this.secrets.read();
-      if (token)
-        await this.request(connection.url, "/v1/sync", { records: [], catalog: [] }, token).catch(() => null);
+      // Stop uploads even across a restart or a lost withdrawal response.
+      // Keep the device key for an idempotent retry until the Hub acknowledges.
+      const error = "Uploads stopped. The Hub may still show your subscriptions and email. Retry Disconnect.";
+      this.ledger.set("connection", { ...connection, withdrawing: true, error });
+      try {
+        if (this.pending) await this.pending;
+        const token = await this.secrets.read();
+        if (!token) throw Error();
+        const reply = response.parse(
+          await this.request(connection.url, "/v1/sync", { records: [], catalog: [] }, token),
+        );
+        if (!reply.catalogV1 || reply.member !== connection.member || reply.device !== connection.device ||
+            !reply.roster || reply.roster.some((r) => r.publisher === connection.member)) throw Error();
+      } catch {
+        throw Error(error);
+      }
     }
     this.ledger.db.transaction(() => {
       this.ledger.set("connection", undefined);
@@ -689,6 +704,7 @@ export class Peer {
       this.ledger.set("connection", { ...this.connection(), probe: { at: Date.now(), error } });
   }
   sync(): Promise<void> {
+    if (this.connection()?.withdrawing) return Promise.resolve();
     if (this.pending && this.pendingEpoch !== this.epoch) return this.pending.then(() => this.sync());
     if (!this.pending) {
       this.pendingEpoch = this.epoch;
@@ -998,7 +1014,7 @@ export class Peer {
               ? "Hub has newer or higher counters. Check for a reused device key or a restored ledger."
               : conflict
                 ? "Pool budgets or units differ."
-                : !empty && count < windows.length
+                : !empty && count < windows.length - deferred.size
                   ? "Check pool ID and device allocation. Local limits apply to unmatched periods."
                   : null,
         });

@@ -136,7 +136,7 @@ const action = z.discriminatedUnion("type", [
     id: z.string().min(1),
     mode: z.enum(["start", "finish", "cancel"]),
   }),
-  z.strictObject({ type: z.literal("disconnect") }),
+  z.strictObject({ type: z.literal("disconnect"), forgetLocally: z.boolean().optional() }),
   z.strictObject({ type: z.literal("refresh") }),
   z.strictObject({ type: z.literal("checkHub") }),
 ]);
@@ -304,6 +304,7 @@ const dashboard = z.object({
       reportsEnabled: z.boolean().optional(),
       selfName: z.string().optional(),
       catalogV1: z.boolean().optional(),
+      withdrawing: z.boolean().optional(),
       contacts: z.array(poolId).optional(),
       roster: roster.optional(),
       remote: remote.optional(),
@@ -435,6 +436,12 @@ export default async function plugin(bb: BbPluginApi) {
   const panelWindows = (previous: typeof windows = []) => {
     const connection = peer.connection();
     return windows.map((w) => {
+      const aligned = panelReading(
+        ledger,
+        w,
+        previous.find((p) => p.id === w.id),
+        connection?.member,
+      );
       // Only the two usage views can access the dated split. The CLI, sync,
       // historical accounting and guard continue to receive live windows.
       if (
@@ -460,14 +467,9 @@ export default async function plugin(bb: BbPluginApi) {
           last.shares.length === w.members.length &&
           (w.total == null || w.total >= last.total)
         )
-          return { ...w, savedSplit: last };
+          return { ...aligned, savedSplit: last };
       }
-      return panelReading(
-        ledger,
-        w,
-        previous.find((p) => p.id === w.id),
-        connection?.member,
-      );
+      return aligned.savedSplit ? { ...aligned, savedSplit: undefined } : aligned;
     });
   };
   let displayed = panelWindows();
@@ -819,7 +821,7 @@ export default async function plugin(bb: BbPluginApi) {
               await peer.removePerson(input.member);
               break;
             case "disconnect":
-              await peer.disconnect();
+              await peer.disconnect(input.forgetLocally);
               break;
             case "checkHub":
               await refresh();

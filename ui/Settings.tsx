@@ -134,17 +134,15 @@ function SubscriptionForm({
       (waiting && !shared.length && !!hub?.lastSync));
 
   const pauseChanged = paused !== pausing(policy);
-  const changed =
-    sharing !== wasShared ||
-    (sharing ? capsChanged || pool !== savedPool : +mine !== policy.personal) ||
-    simple ||
-    rough ||
-    pauseChanged ||
-    calibrated !== !!policy.shareCalibrated ||
-    desktop !== !!policy.includeDesktop;
+  const linkOnly = sharing && hub?.catalogV1 && !choices?.length && !wasShared;
+  const localChanged =
+    simple || rough || pauseChanged || calibrated !== !!policy.shareCalibrated ||
+    desktop !== !!policy.includeDesktop || (!wasShared && +mine !== policy.personal);
+  const changed = localChanged || sharing !== wasShared ||
+    (sharing ? capsChanged || pool !== savedPool : +mine !== policy.personal);
   const valid =
-    !clash &&
-    (sharing
+    (linkOnly || !clash) &&
+    (sharing && !linkOnly
       ? !unmatched &&
         validPool(pool) &&
         members.every((m) => validQuota(quota(m), least(m))) &&
@@ -202,7 +200,7 @@ function SubscriptionForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || !changed || !valid) return;
-        const share = sharing && !!hub;
+        const share = sharing && !!hub && !linkOnly;
         void act({
           type: "save",
           subscription: w.subscription,
@@ -214,7 +212,7 @@ function SubscriptionForm({
             }),
             ...(rough && { autoPause: "always" as const }),
             // Without a connection the Hub's number for me applies locally.
-            personal: !sharing
+            personal: !share
               ? +mine
               : plan && hub && !wasShared
                 ? Math.max(1, +quota(hub.member))
@@ -476,6 +474,7 @@ function SubscriptionForm({
           offer &&
           (!wasShared || published?.pendingFor) && (
             <OfferLink
+              key={JSON.stringify([hub.url, w.subscription, w.policy.pool, localEmail])}
               hub={hub}
               offer={offer}
               w={w}
@@ -485,10 +484,10 @@ function SubscriptionForm({
               direct={!choices?.length || !!published?.pendingFor}
             />
           )}
-        {changed && !(sharing && hub?.catalogV1 && !choices?.length && !wasShared) && (
+        {changed && (!linkOnly || localChanged) && (
           <div className="row">
             <button type="submit" className="primary" disabled={busy || !valid}>
-              {sharing && !wasShared ? "Save and share" : "Save"}
+              {linkOnly ? "Save locally" : sharing && !wasShared ? "Save and share" : "Save"}
             </button>
             <button type="button" disabled={busy} onClick={reset}>
               Cancel
@@ -1189,7 +1188,17 @@ function Connected({
         <AddPerson key={people.map((p) => p.member).join()} data={data} hub={hub} act={act} busy={busy} />
         {confirm ? (
           <span className="row">
-            <small>Sharing stops. The Hub keeps past totals.</small>
+            <small>
+              {hub.withdrawing
+                ? "Forgetting locally can leave subscriptions and email visible on the Hub."
+                : "Sharing stops. The Hub keeps past totals."}
+            </small>
+            {hub.withdrawing && (
+              <button type="button" className="danger" disabled={busy}
+                onClick={() => void act({ type: "disconnect", forgetLocally: true })}>
+                Forget locally
+              </button>
+            )}
             <button
               type="button"
               className="danger"
@@ -1501,7 +1510,7 @@ export function HubStatus({
           <small className="warn">
             View only · No usage sent.{" "}
             {data.windows.length
-              ? settings && !candidates.length && hub.roster?.length
+              ? settings && !candidates.length && (hub.catalogV1 ? availableAccounts(hub, data).length : hub.roster?.length)
                 ? hub.catalogV1
                   ? "Choose your account under Shared with me."
                   : "Choose Share and a pool under Quotas."
@@ -1680,13 +1689,16 @@ function OfferLink({
   );
 }
 
+function availableAccounts(hub: Hub, data: Dashboard) {
+  return hub.roster?.filter(
+    (r) => r.publisher && r.publisher !== hub.member && !data.windows.some((w) => w.policy.pool === r.pool),
+  ) ?? [];
+}
+
 function SharedAccounts({ hub, data, act, busy }: Controls & { hub: Hub; data: Dashboard }) {
   const [text, paste] = useState("");
   const [selected, select] = useState<Record<string, string>>({});
-  const available =
-    hub.roster?.filter(
-      (r) => r.publisher && r.publisher !== hub.member && !data.windows.some((w) => w.policy.pool === r.pool),
-    ) ?? [];
+  const available = availableAccounts(hub, data);
   let token = "";
   try {
     const link = new URL(text.trim());

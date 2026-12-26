@@ -256,6 +256,7 @@ export type Dashboard = {
     issue?: UploadIssue;
     selfName?: string;
     catalogV1?: boolean;
+    withdrawing?: boolean;
     contacts?: string[];
     roster?: {
       publisher?: string;
@@ -360,7 +361,8 @@ export type Action =
   | { type: "rename"; member: string; name: string }
   | { type: "addPerson"; name: string; cap: number; pools: string[] }
   | { type: "removePerson"; member: string }
-  | { type: "disconnect" | "refresh" | "checkHub" }
+  | { type: "disconnect"; forgetLocally?: boolean }
+  | { type: "refresh" | "checkHub" }
   | { type: "continue"; threadId: string }
   | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };
 

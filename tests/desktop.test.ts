@@ -856,3 +856,18 @@ it("matches native reset drift in either direction but not another window", asyn
   await ledger.desktop.refresh();
   expect(view()).toMatchObject({ mac: { desktopTokens: 300, skipped: 2, matchedTokens: 10e6 } });
 });
+
+it("does not flag a deferred Codex scan as a failure for a second shared plan", async () => {
+  const { ledger, peer, hub, poll, read, packets } = await sharedBands();
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  hub.plan("other", { owner: { cap: 100, devices: { mac: 100 } } });
+  const second = { provider: "claude-code", account: "second", host: "local" };
+  ledger.limits({ ...second, at: now, windows: [{ label: "7d", end, used: 0 }] });
+  ledger.configure(subKey(second), { ...DEFAULT_POLICY, pool: "other" });
+  poll(now + 1, end, 7);
+  const scan = vi.spyOn(ledger.desktop, "refresh").mockResolvedValueOnce(undefined);
+  await peer.sync();
+  scan.mockRestore();
+  expect(packets.at(-1)).toMatchObject({ records: [{ pool: "other" }] });
+  expect(peer.connection()?.error).toBeNull();
+});

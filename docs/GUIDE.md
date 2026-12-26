@@ -106,6 +106,8 @@ The one-time code sits after the `#` in the link, so browsers do not send it to 
 
 During a connection loss, the device keeps its last confirmed allowance for that window. Check the last sync time before relying on a peer's totals. Turn off **Share** and save to leave one subscription, or select **Disconnect** to leave all of them.
 
+If the Hub cannot confirm removal of your published subscriptions, uploads stop and your device keeps its key. Retry **Disconnect** once the Hub is reachable. **Forget locally** discards the key without confirmation. Your subscriptions and email may remain visible until a Hub administrator withdraws access.
+
 Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. With shared estimates enabled it also receives weighted estimates, a scale identifier, meter readings and timestamps, partial coverage flags and upload status. Members may see why an upload was empty. It does not send thread names or IDs, text, project paths or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
 
 ## Check shared usage

@@ -761,6 +761,9 @@ it("lets guests share a separate account by link without disclosing unshared acc
   const link = await guest.peer.offer(sub, "alice", false, "another@example.org");
   const id = guest.ledger.find(sub)!.policy.pool;
   expect(JSON.stringify(guest.peer.connection())).not.toContain(link.code);
+  guest.peer.emails.set(sub, "changed@example.org");
+  await expect(guest.peer.offer(sub, "alice", false, "another@example.org")).rejects.toThrow("Check the subscription");
+  guest.peer.emails.set(sub, "another@example.org");
   await owner.peer.sync();
   expect(JSON.stringify(owner.peer.connection())).not.toContain("another");
   await owner.peer.accept(link.code);
@@ -812,4 +815,40 @@ it("retains the last comparable report through missing peer updates without send
   a.limits(start + week, 10);
   await a.peer.sync();
   expect(last()).toBeUndefined();
+});
+
+it.each(["offline", "loseReply"] as const)("retains the publisher key and stops uploads on %s during disconnect", async (failure) => {
+  const { computer, hub } = group({ HUB_ADMIN: "alice/mac" });
+  const owner = computer("alice", "mac", 80);
+  await owner.connect();
+  await owner.peer.sync();
+  const key = owner.secret()!;
+  const sub = owner.window().subscription;
+  owner.peer.emails.set(sub, "one@example.org");
+  owner.peer.shareEmail(sub, "one@example.org");
+  await owner.peer.sync();
+  expect(hub.sync(key, { records: [] }).roster[0].email).toBe("one@example.org");
+  owner.transport[failure] = true;
+  await expect(owner.peer.disconnect()).rejects.toThrow("Retry Disconnect");
+  expect(owner.secret()).toBe(key);
+  expect(owner.peer.connection()?.withdrawing).toBe(true);
+  const packets = owner.packets.length;
+  owner.transport[failure] = false;
+  await owner.peer.sync();
+  expect(owner.packets).toHaveLength(packets);
+  await owner.peer.disconnect();
+  expect(owner.peer.connection()).toBeNull();
+  expect(owner.secret()).toBeNull();
+  expect(hub.sync(key, { records: [] }).roster[0].email).toBeUndefined();
+});
+
+it("allows explicit local removal after a publisher cannot withdraw", async () => {
+  const owner = group({ HUB_ADMIN: "alice/mac" }).computer("alice", "mac", 80);
+  await owner.connect();
+  await owner.peer.sync();
+  owner.transport.offline = true;
+  await expect(owner.peer.disconnect(true)).rejects.toThrow("Retry Disconnect");
+  await owner.peer.disconnect(true);
+  expect(owner.secret()).toBeNull();
+  expect(owner.peer.connection()).toBeNull();
 });

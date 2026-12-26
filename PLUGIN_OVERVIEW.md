@@ -22,25 +22,16 @@ Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-qu
 
 ## Compare usage
 
-Set up a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/main/hub/README.md). In **Settings → Friends** select **Invite** and send the message. The other person pastes it into the same place in their BB and selects **Connect and share**. Use 0.10.2 on both devices and the Hub for weighted estimates. After updating, enable **Share weighted estimates and upload status** in Settings. The link works once for 15 minutes and already names the Hub and the shared subscriptions. Rename people privately in your own BB. With Hub 0.8 and `HUB_ADMIN`, the designated device can add, invite and remove people in Friends.
+Upgrade your [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.10.2/hub/README.md) first, then update both installations. In **Settings → Friends**, invite a friend privately. They paste the invitation in Quota Share settings and choose an account. Links expire after 15 minutes and work once. They grant no provider access.
 
-**Others** is the estimated remainder, which can include your own untracked usage. On a Mac, enable **Count Codex outside BB on this Mac** before sharing Codex to include the Codex app, the terminal, VS Code and the SDK. Matching steps count once. The per-app breakdown stays on the Mac, and pausing applies only in BB.
+**Share** publishes a subscription. **Show** changes your local display. Use **Rename** for local names. To share another account with a connected friend, choose **Share my own account by link** under **Quotas**. They paste the link in **Add subscription** and choose a matching account.
 
-Hub receives aliases, window labels, model names, cumulative tokens and available percentages plus, when enabled, weighted estimates, scale identifiers, meter readings, times, partial coverage flags and upload status for the selected pools, including usage already recorded this period. Thread names, messages and provider credentials stay local. Hub does not grant access to a subscription.
+Enable **Share weighted estimates and upload status** on both devices for automatic percentages. **Others** includes usage not attributed to a member. When sync is delayed, check the timestamp under **Last reading** or select **Refresh**. Saved readings never trigger a pause.
+
+On a Mac, enable **Count Codex outside BB on this Mac** before sharing to include Codex app and CLI usage. The optional **Share calibrated percentage** replaces your weighted estimate with an estimate from local steps. It cannot trigger a new pause on your device.
+
+## Privacy
+
+Hub receives shared pool and provider IDs, member and device aliases, period labels, model names, cumulative tokens and available percentages, including earlier usage this period. Optional reports include estimates, weight scale IDs, meter readings, timestamps, coverage and upload status. **Show my email** shares the selected address with the Hub and current and future members of that subscription. Turning off sharing removes the listing after a successful sync. Past records can remain. Messages, session logs, thread names and provider credentials stay local.
 
 [User guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.10.2/docs/GUIDE.md) · [Budgets and estimates](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.10.2/docs/MEASUREMENT.md)
-
-## Updates in 0.10.2
-
-Upgrade your Hub first, then update both installations. Your connection and quota settings carry over. When the shared breakdown is delayed, **Last reading** shows the time of the last complete split for the same period. Select **Refresh** to retry. Saved shares never trigger a pause.
-
-Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
-
-For an existing connection, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. Missing data appears as a dash. The provider total and any local estimate are separate from the matched split.
-
-To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Accepting the link does not enable uploads. A subscription link grants no provider access.
-
-
-### Independent estimates
-
-For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a dash. Calibrated reports are approximate and cannot start an automatic pause on this device.

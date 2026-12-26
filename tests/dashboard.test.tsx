@@ -566,3 +566,13 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   expect(current).not.toContain("Last reading");
   expect(current).not.toContain(">Refresh</button>");
 });
+
+it("only points to Shared with me when an incoming subscription is available", () => {
+  const page = (publisher: string) => plain(render({
+    hub: { ...hub, catalogV1: true, roster: [{ pool: "shared", publisher, provider: "codex", members: [member, friend] }] },
+    windows: [sample],
+  }, true));
+  expect(page("owner")).toContain("Enable Share under Quotas");
+  expect(page("owner")).not.toContain("Choose your account under Shared with me");
+  expect(page("friend")).toContain("Choose your account under Shared with me");
+});
