@@ -516,9 +516,18 @@ export class Ledger {
         const cap = sw?.cap ?? policy.personal,
           deviceShare = sw?.deviceShare ?? policy.device,
           allowance = sw?.allowance ?? (cap * deviceShare) / 100;
-        // An uncalibrated model must not erase an already reached threshold.
+        // A calibrated single-device report can include remote Hermes points.
+        // They are an estimate, never evidence of spending by another BB device.
+        // This must also hold for saved windows from before an update or unlink.
+        const calibratedDevice =
+          policy.shareCalibrated &&
+          policy.automatic !== false &&
+          !budget &&
+          deviceShare === 100;
         const personalMinimum =
-          me?.used != null && synced != null ? Math.max(minimum, me.used + minimum - synced) : minimum;
+          !calibratedDevice && me?.used != null && synced != null
+            ? Math.max(minimum, me.used + minimum - synced)
+            : minimum;
         const blocked =
           s.active && policy.enabled && (minimum + 1e-9 >= allowance || personalMinimum + 1e-9 >= cap);
         result.push({

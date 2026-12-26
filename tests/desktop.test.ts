@@ -1097,6 +1097,7 @@ it.each([false, true])(
       invite: hub.hermes.invite(owner, { name: "Idle" }).code,
       token: "K".repeat(43),
     });
+    hub.hermes.upload("K".repeat(43), { events: [] });
     await peer.sync();
     if (link) peer.bindHermes(empty.id, key);
     const append = ledger.desktop.append.bind(ledger.desktop);
@@ -1114,5 +1115,95 @@ it.each([false, true])(
         .usage(["codex", "Weekly limit", end], Date.now())
         .members.some((m: { member: string }) => m.member === member),
     ).toBe(true);
+  },
+);
+
+it("does not arm a BB hold from a large calibrated Hermes share, even across unlink", async () => {
+  const { ledger, peer, hub, friend, packets, token, id, poll, read } =
+    await withHermes();
+  poll(now + 1, end, 60);
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const { records, reports } = packets.at(-1) as {
+    records: SharedRecord[];
+    reports: object[];
+  };
+  hub.sync(friend, {
+    records: [{ ...records[0], tokens: 100, used: 1 }],
+    reports: [{ ...reports[0], tokens: 100, points: 1 }],
+  });
+  hub.hermes.upload(token, {
+    events: [
+      {
+        id: "3".repeat(64),
+        at: now - 900,
+        provider: "openai-codex",
+        model,
+        kind: "main",
+        input: 180e6,
+        output: 0,
+        reasoning: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
+    ],
+  });
+  peer.bindHermes(id, key);
+  await peer.sync();
+  const combined = read(now + 1);
+  expect(combined.apps!.hermes).toBeGreaterThan(31);
+  expect(combined.cap).toBe(1);
+  expect(combined.blocked).toBe(false);
+  expect(combined.personalMinimum).toBe(0);
+  peer.bindHermes(id, null);
+  expect(
+    withInsights(ledger, ledger.windows(now + 1, "owner")[0], false, combined)
+      .blocked,
+  ).toBe(false);
+  await peer.sync();
+  expect(read(now + 1).blocked).toBe(false);
+});
+
+it.each([true, false])(
+  "protects admission with a silent agent (idle Mac: %s)",
+  async (idle) => {
+    const { ledger, peer, hub, owner, packets } = await withHermes(true, idle);
+    const other = hub.hermes.join({
+      invite: hub.hermes.invite(owner, { name: "No heartbeat" }).code,
+      token: "S".repeat(43),
+    });
+    if (idle) {
+      const append = ledger.desktop.append.bind(ledger.desktop);
+      vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => ({
+        ...append(...args)!,
+        status: "ready",
+        checkedAt: now,
+      }));
+    } else {
+      hub.db
+        .prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?")
+        .run(now - 130000, other.id);
+    }
+    await peer.sync();
+    peer.bindHermes(other.id, key);
+    await peer.sync();
+    expect(packets.at(-1)).toMatchObject({
+      records: expect.arrayContaining([expect.objectContaining({ used: idle ? null : expect.any(Number) })]),
+      reports: [{ partial: true, points: idle ? null : 1.5 }],
+    });
+    if (idle)
+      expect(ledger.windows(Date.now(), "owner")[0].split).toBe("waiting");
+    const { member } = hub.addMember(owner, {
+      name: "New",
+      cap: 5,
+      pools: ["codex"],
+    });
+    const members = hub.usage(
+      ["codex", "Weekly limit", end],
+      Date.now(),
+    ).members;
+    expect(members.some((m: { member: string }) => m.member === member)).toBe(
+      false,
+    );
   },
 );

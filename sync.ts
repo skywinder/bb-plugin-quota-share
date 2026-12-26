@@ -946,13 +946,24 @@ export class Peer {
           }
           let unmeasuredRemote = false;
           const binding = c.hermesQuota;
+          const agent =
+            binding &&
+            c.hermes?.find(
+              (h) => h.id === binding.id && h.pendingUntil === null,
+            );
           if (
             aligned &&
             c.admin &&
             binding?.subscription === w.subscription &&
             binding.pool === w.policy.pool &&
-            c.hermes?.some((h) => h.id === binding.id && h.pendingUntil === null)
+            agent
           ) {
+            // A paired agent with no recent heartbeat may have an offline queue.
+            // A revoked one has a final, immutable subtotal.
+            const silent =
+              !agent.revoked &&
+              (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
+            partial ||= silent;
             try {
               const rows = hermesPeriod.parse(
                 await this.request(
@@ -982,7 +993,7 @@ export class Peer {
                   apps.hermesTokens = tokens;
                   points += apps.hermes;
                 }
-              } else if (tokens > 0) {
+              } else if (tokens > 0 || silent) {
                 unmeasuredRemote = true;
                 points = null;
                 partial = true;

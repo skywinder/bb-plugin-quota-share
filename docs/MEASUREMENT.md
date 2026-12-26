@@ -102,3 +102,5 @@ On a Mac, run `python3 scripts/codex-audit.py` from the project root. This optio
 - `excluded_or_partial` lists gaps and incomplete records.
 
 The audit runs only when requested. It sends nothing, changes no quotas and cannot determine the provider's exact personal charge. Run `python3 scripts/test_codex_audit.py` to check it against test data.
+
+The Hub receives a heartbeat about every 30 seconds. An agent that has never checked in or was last seen more than two minutes ago may have queued work. The next report after BB learns this status marks known subtotals as partial and leaves an unverified zero unknown. A disconnected agent keeps its final subtotal. Calibrated points, including Hermes usage, never establish a minimum for enforcing a BB pause.

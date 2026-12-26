@@ -4,10 +4,11 @@
 
 ### Hermes usage in Quota Share
 
-Hub administrators can now invite separate Hermes profiles and see each one's usage by model. One remote agent can count toward your own shared Codex quota if you enable calibrated reporting. Only link an agent on the same account whose activity is absent from your Mac log. Other profiles stay separate. A compact bar groups BB, other Codex apps and the linked agent.
+Hub administrators can now invite separate Hermes profiles and see each one's usage by model. One remote agent can count toward your own shared Codex quota if you enable calibrated reporting. Only link an agent on the same account whose activity is absent from your Mac log. Other profiles stay separate. Denser usage rows make room for more subscriptions. A compact bar groups BB, other Codex apps and the linked agent.
 
 ### Fixes
 
+- Remote Hermes estimates cannot start a BB pause. A linked agent without a recent heartbeat no longer counts as a complete reading.
 - A missing report keeps the last dated reading visible. A confirmed idle period remains zero. If local calibration is missing, remote tokens stay visible while the percentage waits.
 - Disconnecting Hermes stops new uploads and preserves usage already recorded. Changing the linked agent clears the old breakdown. An offline agent and a newly paired agent have distinct statuses.
 - Repeated uploads are counted once. A temporary storage error no longer breaks the request hook. Older queued labels containing email addresses or URLs are masked without blocking later events.
