@@ -18,6 +18,6 @@ Hub administrators can now invite separate Hermes profiles and see each one's us
 
 1. Back up your Hub database. Update the [Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.1/hub/README.md) in the existing Compose project with the same volume and settings. The Hub ZIP includes the Hermes download.
 2. For an existing BB Git install, run `bb plugin update quota-share-peers --range '^0.11.1'`. For a [new installation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.1/docs/GUIDE.md), use the Git tag or BB archive. Keep the same plugin ID.
-3. For an existing Hermes profile, update the plugin files in place and restart the idle gateway. Keep its plugin data and pairing. The Hermes package has its own version, 1.0.1. New profiles need a [private one-time invitation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.1/hermes/quota-share-peers/README.md).
+3. For an existing Hermes profile, update the plugin files in place and restart the idle gateway. Keep its plugin data and pairing. The Hermes package has its own version, 1.0.1. New profiles need a [private one-time invitation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.1/hermes/astra-quota-share/README.md).
 
 Hermes sends model and provider labels, token counts, timestamps, request categories and hashed event IDs. Messages, session names and provider credentials stay on the device.
