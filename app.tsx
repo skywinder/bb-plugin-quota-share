@@ -51,8 +51,12 @@ function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {
   useRealtime("quota-changed", reload);
 
   const act: Act = async (action) => {
-    await rpc.call("action", action);
-    await reload();
+    try {
+      await rpc.call("action", action);
+    } finally {
+      // A failed withdrawal still changes the persisted connection status.
+      await reload();
+    }
   };
   return { data: value?.key === key ? value.data : undefined, failed, reload, act };
 }

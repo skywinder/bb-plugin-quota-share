@@ -469,7 +469,11 @@ export default async function plugin(bb: BbPluginApi) {
         )
           return { ...aligned, savedSplit: last };
       }
-      return aligned.savedSplit ? { ...aligned, savedSplit: undefined } : aligned;
+      // A prior display snapshot can still carry a split after consent changes.
+      // BB rejects undefined properties in RPC responses.
+      if (!aligned.savedSplit) return aligned;
+      const { savedSplit: omitted, ...live } = aligned;
+      return live;
     });
   };
   let displayed = panelWindows();
@@ -821,7 +825,12 @@ export default async function plugin(bb: BbPluginApi) {
               await peer.removePerson(input.member);
               break;
             case "disconnect":
-              await peer.disconnect(input.forgetLocally);
+              try {
+                await peer.disconnect(input.forgetLocally);
+              } catch (error) {
+                notify();
+                throw error;
+              }
               break;
             case "checkHub":
               await refresh();

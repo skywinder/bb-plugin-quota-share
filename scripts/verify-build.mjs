@@ -288,7 +288,7 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
   assert.match(offline.hub.error, /rejected/);
   assert.equal((await a.dispatch("codex")).action, "wait");
   await assert.rejects(a.action("disconnect"), /Retry Disconnect/);
-  assert.equal((await a.action("refresh")).hub.withdrawing, true);
+  assert.equal((await dashboard()).hub.withdrawing, true);
   await a.action("disconnect", { forgetLocally: true });
   assert.equal((await a.action("refresh")).hub, null);
 });
