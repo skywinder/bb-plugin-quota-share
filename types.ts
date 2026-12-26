@@ -65,8 +65,12 @@ export type Member = {
   lastSeen: number | null;
 };
 // Ordered like the matching Hub roster. For display only.
-export type SavedSplit = { at: number; total: number; shares: number[] };
+export type AppShares = { bb: number; desktop: number; hermes?: number; hermesTokens?: number };
+export type SavedSplit = { at: number; total: number; shares: number[]; apps?: AppShares };
+export type RemoteUsage = { tokens: number; unpriced: boolean; awaitingCalibration: boolean };
 export type SharedWindow = {
+  remoteUsage?: RemoteUsage;
+  apps?: AppShares;
   savedSplit?: SavedSplit;
   reading?: number;
   rate?: number;
@@ -151,6 +155,8 @@ export type MacUsage = {
   status: "ready" | "pending" | "partial" | "unavailable";
 };
 export type QuotaWindow = {
+  remoteUsage?: RemoteUsage;
+  apps?: AppShares;
   savedSplit?: SavedSplit;
   mac?: MacUsage;
   id: string;
@@ -233,6 +239,32 @@ export type Offer = (input: {
   email?: string;
   desktop: boolean;
 }) => Promise<IssuedInvite>;
+export type HermesCounters = {
+  requests: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+};
+// Keep a guest's marker stable across renames, sorting and refreshes.
+// Warm hues distinguish remote profiles from local teal and the first peer.
+export function guestHue(id: string) {
+  let seed = 0;
+  for (const ch of id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  return (330 + (seed % 74)) % 360;
+}
+export type HermesInstance = {
+  id: string;
+  name: string;
+  lastSeen: number | null;
+  pendingUntil: number | null;
+  revoked: boolean;
+  week: HermesCounters;
+  month: HermesCounters;
+  models: (HermesCounters & { provider: string; model: string })[];
+  moreModels: boolean;
+};
 export type Dashboard = {
   emails?: Record<string, string>;
   keyStored?: boolean;
@@ -279,6 +311,10 @@ export type Dashboard = {
     pools?: Record<string, string>;
     names?: Record<string, string>;
     admin?: boolean;
+    hermes?: HermesInstance[];
+    hermesQuota?: { id: string; subscription: string; pool: string };
+    hermesUnavailable?: boolean;
+    hermesDownload?: boolean;
     people?: Person[];
     error: string | null;
   };
@@ -323,12 +359,14 @@ export type CompactWindow = Pick<
   selfName?: string;
   savedAt?: number;
   latestTotal?: number;
+  apps?: AppShares;
   me: number | null;
   peers?: (Pick<Person, "name" | "color"> & { used: number | null; tokens?: number; cap?: number })[];
   // Unattributed usage after the displayed shares, including local estimates.
   others: number | null;
 };
 export type CompactSnapshot = {
+  guests?: { name: string; hue: number; tokens: number; requests: number }[];
   hasHidden?: boolean;
   now: number;
   attention: boolean;
@@ -339,6 +377,7 @@ export type CompactSnapshot = {
 export type Action =
   | { type: "visibility"; subscription: string; visible: boolean }
   | { type: "sharedOnly"; enabled: boolean }
+  | { type: "hermesQuota"; id: string; subscription: string | null }
   | { type: "reports"; enabled: boolean }
   | { type: "accept"; code: string }
   | { type: "email"; subscription: string; email: string | null }

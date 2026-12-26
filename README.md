@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. Set your quota, see 
 
 Quota Share starts locally. On a Mac you can include Codex used outside BB. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.10.2) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.10.2/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.11.1) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.1/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -13,13 +13,17 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.10.2'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.1'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.10.2'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.1'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.10.2.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.10.2/Quota-Share-0.10.2.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.11.1.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.1/Quota-Share-0.11.1.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+
+## Track Hermes Agent usage
+
+Create a link under **Quota Share → Settings → Hermes** for each instance you want to track. Send the private link to the owner. A Hub with the plugin package lets the owner download the ZIP and copy setup instructions directly from the link. Otherwise send the ZIP separately. New profiles appear in their own color with seven-day usage visible only to the Hub administrator. After pairing, the Hub admin can select a shared Codex account under **Settings → Hermes**. Link only a remote agent using that same account, with calibrated reporting enabled. **Usage** shows BB, other Codex apps and Hermes inside your share. Open **Details** for model totals. Unlinked agents stay outside your percentage. Requires Quota Share and Hub 0.11 or later. See the [Hermes installation guide](hermes/astra-quota-share/README.md).
 
 ## Read your usage
 
@@ -133,7 +137,7 @@ npm run release
 - `npm test` covers accounting, window changes, sessions, dispatch, UI, sync and Hub.
 - `npm run verify:local` checks the built plugin in an isolated BB host with two sessions, a Gemini-to-Claude switch, a 50% threshold and repeated reads.
 - `npm run verify` runs three isolated BB SDK hosts with two participants and two subscriptions. It checks quota isolation and revocation over HTTPS on loopback with a temporary certificate. No user credentials or paid model calls are needed.
-- `npm run release` builds the plugin and Hub archives plus the standalone demo, verifies both extracted packages and writes checksums.
+- `npm run release` builds BB, Hub and Hermes archives plus the standalone demo, checks the extracted BB and Hub packages and writes checksums.
 
 After installing, compare the provider, period, reset and total with BB's Provider Usage. To test a pause in a separate thread, temporarily set a local test budget below already recorded usage. Remove any unwanted queued message before restoring the original settings. Approving a turn can send a real provider request.
 

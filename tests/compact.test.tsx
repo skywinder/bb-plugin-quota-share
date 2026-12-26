@@ -59,7 +59,38 @@ const data = (windows: CompactWindow[]): CompactSnapshot => ({
 });
 const render = (windows: CompactWindow[], folded = false) =>
   renderToStaticMarkup(<UsageGrid windows={windows} now={now} onSelect={() => {}} folded={folded} />);
+it("shows apps within my quota and never stacks them on top of my total", () => {
+  const w = {
+    ...codex,
+    shared: true,
+    total: 20,
+    me: 12,
+    peers: [peer(1, 6)],
+    others: 2,
+    apps: { bb: 10, desktop: 1.4, hermes: 0.6 },
+  };
+  for (const frame of [w, { ...w, savedAt: now - 60000, latestTotal: 21 }]) {
+    const html = render([frame]);
+    expect(text(html)).toMatch(/BB ≈10% App \/ CLI ≈1.4% Hermes ≈0.6%/);
+    expect(html).toContain('title="Hermes ≈0.6%"');
+    expect(html.match(/class="aq-app-track"/g)).toHaveLength(1);
+    expect(html).toContain('class="aq-source-2" title="Hermes · ≈0.6% of plan" style="width:5%"');
+    expect(html).not.toContain("width:12%");
+    expect(html).toContain("width:0.6%");
+    expect(text(html)).toContain("Others ≈2%");
+  }
+  expect(text(render([{ ...w, me: 11 }]))).not.toContain("Hermes");
+});
+
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+it("keeps guest agents outside my quota and omits them when folded", () => {
+  const snapshot = { ...data([codex]), guests: [{ name: "Lab", hue: 23, tokens: 12400, requests: 2 }] };
+  const html = renderToStaticMarkup(<Mini data={snapshot} open={() => {}} />);
+  expect(text(html)).toContain("Hermes · 7d · Separate Lab 12.4K tok");
+  expect(html).toContain("hsl(23 78% 57%)");
+  expect(renderToStaticMarkup(<Mini data={snapshot} open={() => {}} initialFold />)).not.toContain("Lab");
+});
 
 it("compacts window names and groups only by subscription, never adding overlapping periods", () => {
   expect(periodName(codex)).toEqual({ family: "", period: "7d" });

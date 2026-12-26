@@ -5,10 +5,18 @@ import { request } from "node:https";
 import { Readable } from "node:stream";
 import { localShare } from "./estimate.js";
 import { withInsights } from "./insights.js";
-import { weightSignature } from "./weights.js";
+import { weightedUnits, weightSignature } from "./weights.js";
 import { z } from "zod";
-import { Ledger, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
-import type { Dashboard, InviteTarget, IssuedInvite, Person, SharedRecord, SharedWindow } from "./types.js";
+import { Ledger, matches, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
+import type {
+  AppShares,
+  Dashboard,
+  InviteTarget,
+  IssuedInvite,
+  Person,
+  SharedRecord,
+  SharedWindow,
+} from "./types.js";
 import { createHash } from "node:crypto";
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
@@ -25,6 +33,36 @@ export const issuedInvite = z.strictObject({
   code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   expiresAt: counter,
 });
+export const hermesId = z.uuid();
+const hermesCounters = z.object({
+  requests: counter,
+  input: counter,
+  output: counter,
+  cacheRead: counter,
+  cacheWrite: counter,
+  reasoning: counter,
+});
+const hermesPeriod = z.array(hermesCounters.extend({ model: z.string().max(128) }));
+export const hermesOverview = z.array(
+  z.object({
+    id: hermesId,
+    name: z.string().min(1).max(40),
+    lastSeen: counter.nullable(),
+    pendingUntil: counter.nullable(),
+    revoked: z.boolean(),
+    week: hermesCounters,
+    month: hermesCounters,
+    models: z
+      .array(
+        hermesCounters.extend({
+          provider: z.string().max(128),
+          model: z.string().max(128),
+        }),
+      )
+      .max(12),
+    moreModels: z.boolean(),
+  }),
+);
 // Present only for the device the Hub operator put in charge.
 export const quotaPlan = z.object({ pool: id, caps: z.record(id, pct) });
 export const displayName = z
@@ -81,6 +119,8 @@ const response = identity.extend({
   quotas: z.array(quotaPlan).optional(),
   names: z.record(id, displayName).optional(),
   admin: z.boolean().optional(),
+  hermes: hermesOverview.optional(),
+  hermesDownload: z.boolean().optional(),
   windows: z.array(
     z.object({
       pool: id,
@@ -142,7 +182,7 @@ export function savedSplit(sw: SharedWindow, member: string) {
   if (
     (sw.split !== "weighted" && sw.split !== "partial") ||
     sw.reading == null ||
-    sw.members.length < 2 ||
+    !sw.members.length ||
     sw.members.some((m) => m.used == null || !m.lastSeen)
   )
     return;
@@ -366,6 +406,43 @@ export class Peer {
       ...(Object.keys(pools).length && { pools }),
     });
   }
+  bindHermes(id: string, subscription: string | null) {
+    const c = this.connection();
+    if (!c?.admin || c.withdrawing) throw Error("Connect as Hub owner first.");
+    const { hermesQuota, ...base } = c;
+    const sub = subscription && this.ledger.find(subscription);
+    if (
+      subscription !== null &&
+      (!sub ||
+        !sub.active ||
+        sub.provider !== "codex" ||
+        !sub.policy.pool ||
+        !sub.policy.shareCalibrated ||
+        !sub.policy.shareDesktop ||
+        !c.reportsEnabled ||
+        !c.hermes?.some((h) => h.id === id && !h.revoked && h.pendingUntil === null))
+    )
+      throw Error("Choose a shared Codex account with calibrated reporting.");
+    if (
+      hermesQuota?.id === id &&
+      hermesQuota.subscription === subscription &&
+      sub &&
+      hermesQuota.pool === sub.policy.pool
+    )
+      return;
+    this.invalidate();
+    // Invalidate attribution, never the allocation, publication or queued counters.
+    for (const w of this.ledger.list<SharedWindow>("hubwin:")) {
+      if (w.pool !== hermesQuota?.pool && (!sub || w.pool !== sub.policy.pool)) continue;
+      const { apps, savedSplit, reading, remoteUsage, ...rest } = w;
+      this.ledger.set("hubwin:" + windowKey(w.pool, w.window, w.end), rest);
+    }
+    this.ledger.set("connection", {
+      ...base,
+      hermesUnavailable: false,
+      ...(sub && { hermesQuota: { id, subscription, pool: sub.policy.pool } }),
+    });
+  }
   setReports(enabled: boolean) {
     const c = this.connection();
     if (!c) throw Error("Connect Hub first.");
@@ -433,12 +510,12 @@ export class Peer {
     const epoch = this.epoch;
     if (this.pending) await this.pending;
     const c = this.connection();
-    if (
-      !c ||
-      (path === "/v1/offer" || path === "/v1/accept" ? !c.catalogV1 : !c.quotas) ||
-      epoch !== this.epoch
-    )
-      throw Error("Refresh the Hub connection and try again.");
+    const allowed = path.startsWith("/v1/hermes/")
+      ? c?.admin && c.hermes !== undefined
+      : path === "/v1/offer" || path === "/v1/accept"
+        ? c?.catalogV1
+        : c?.quotas;
+    if (!c || !allowed || epoch !== this.epoch) throw Error("Refresh the Hub connection and try again.");
     try {
       const token = await this.secrets.read();
       if (!token || epoch !== this.epoch) throw Error();
@@ -487,6 +564,25 @@ export class Peer {
   }
   private requireAdmin() {
     if (!this.connection()?.admin) throw Error("Refresh the Hub connection and try again.");
+  }
+  async inviteHermes(name: string) {
+    const { c, result } = await this.manage(
+      "/v1/hermes/invite",
+      { name },
+      issuedInvite,
+      "Could not create a Hermes invite.",
+    );
+    await this.sync();
+    return { ...result, lastSync: c.lastSync };
+  }
+  async revokeHermes(id: string) {
+    await this.manage(
+      "/v1/hermes/revoke",
+      { id },
+      z.object({ id: z.literal(id) }),
+      "Could not disconnect this Hermes instance.",
+    );
+    await this.sync();
   }
   async setQuota(pool: string, caps: Record<string, number>) {
     if (!this.connection()?.quotas?.some((q) => q.pool === pool))
@@ -574,8 +670,14 @@ export class Peer {
         const reply = response.parse(
           await this.request(connection.url, "/v1/sync", { records: [], catalog: [] }, token),
         );
-        if (!reply.catalogV1 || reply.member !== connection.member || reply.device !== connection.device ||
-            !reply.roster || reply.roster.some((r) => r.publisher === connection.member)) throw Error();
+        if (
+          !reply.catalogV1 ||
+          reply.member !== connection.member ||
+          reply.device !== connection.device ||
+          !reply.roster ||
+          reply.roster.some((r) => r.publisher === connection.member)
+        )
+          throw Error();
       } catch {
         throw Error(error);
       }
@@ -800,6 +902,9 @@ export class Peer {
       if (empty && c.weightedV1 && c.reportsEnabled) packet.empty = empty;
       const ids = new Set(packet.records.map((r) => windowKey(r.pool, r.window, r.end)));
       const local = new Map<string, LocalWindow>();
+      const breakdown = new Map<string, AppShares>();
+      const remote = new Map<string, NonNullable<SharedWindow["remoteUsage"]>>();
+      let hermesUnavailable = false;
       for (const w of windows) {
         const label = wireLabel(w);
         const key = windowKey(w.policy.pool, label, w.end!);
@@ -824,18 +929,79 @@ export class Peer {
             sub.policy.shareCalibrated;
           // Never switch back to raw weights during a scan. The next aligned
           // poll will supply the independent estimate for this window.
-          const points =
+          let points =
             rate && w.weighted != null
               ? calibrated && w.tokens > 0
                 ? (localShare(w, sub.planLabel ?? "", null) ?? null)
                 : w.weighted / rate
               : null;
+          // Remote counters have a useful interval even before the Mac has
+          // enough observations to assign a percentage. Never infer a zero.
+          let partial = !!w.mac && (w.mac.status !== "ready" || !!w.mac.skipped);
+          let apps: AppShares | undefined;
+          const aligned = calibrated && w.asOf && !w.approximateStart && !w.stale;
+          if (aligned && points != null && w.used && w.weighted && w.mac?.bbUsed != null) {
+            const bb = Math.min(points, (points * w.mac.bbUsed) / w.used);
+            apps = { bb, desktop: points - bb };
+          }
+          let unmeasuredRemote = false;
+          const binding = c.hermesQuota;
+          if (
+            aligned &&
+            c.admin &&
+            binding?.subscription === w.subscription &&
+            binding.pool === w.policy.pool &&
+            c.hermes?.some((h) => h.id === binding.id && h.pendingUntil === null)
+          ) {
+            try {
+              const rows = hermesPeriod.parse(
+                await this.request(
+                  c.url,
+                  "/v1/hermes/period",
+                  { id: binding.id, start: w.start, at: w.asOf },
+                  token,
+                ),
+              );
+              let cost = 0,
+                tokens = 0,
+                unpriced = false;
+              for (const row of rows) {
+                if (!matches(row.model, w.group)) continue;
+                tokens += row.input + row.cacheRead + row.cacheWrite + row.output;
+                const units = weightedUnits(row, w.policy.weights, w.policy.modelWeights);
+                if (units == null) unpriced = true;
+                else cost += units;
+              }
+              remote.set(key, { tokens, unpriced, awaitingCalibration: !apps });
+              partial ||= unpriced;
+              if (apps && points != null && w.weighted) {
+                // Only price the known subset. An unknown model isn't a
+                // measured zero and also cannot invalidate BB's own share.
+                if (!unpriced || cost > 0) {
+                  apps.hermes = (cost * points) / w.weighted;
+                  apps.hermesTokens = tokens;
+                  points += apps.hermes;
+                }
+              } else if (tokens > 0) {
+                unmeasuredRemote = true;
+                points = null;
+                partial = true;
+              }
+            } catch {
+              unmeasuredRemote = true;
+              hermesUnavailable = true;
+              points = null;
+            }
+            if (this.epoch !== epoch) return;
+          }
+          if (apps && points != null) breakdown.set(key, apps);
           // Only adjust this outgoing report. Keep staged records independent
           // of consent, including retries against a legacy Hub.
-          if (calibrated && w.tokens > 0) {
+          if (calibrated && (w.tokens > 0 || unmeasuredRemote)) {
             for (const r of packet.records) {
               if (r.pool !== w.policy.pool || r.window !== label || r.end !== w.end) continue;
-              r.used = r.used != null && points != null && w.used ? (r.used / w.used) * points : null;
+              r.used =
+                r.used != null && points != null && w.used ? Math.min(100, (r.used / w.used) * points) : null;
             }
           }
           const scale = createHash("sha256")
@@ -851,7 +1017,7 @@ export class Peer {
             at: w.asOf ?? 0,
             meter: w.total,
             points,
-            partial: !!w.mac && (w.mac.status !== "ready" || !!w.mac.skipped),
+            partial,
           });
         }
         const prev = this.ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end!));
@@ -951,10 +1117,36 @@ export class Peer {
           const previous = this.ledger.get<SharedWindow>(slot);
           if ((previous?.version ?? 0) > sw.version) continue;
           const { meter, preview, ...matched } = sw;
+          const apps = breakdown.get(key);
+          const remoteUsage = remote.get(key);
+          // Hubs omit split for a single seat. Accept a calibrated local
+          // breakdown only if the acknowledged member total agrees with it.
+          if (!matched.split && sw.members.length === 1 && w.policy.shareCalibrated && c.reportsEnabled) {
+            const only = sw.members[0];
+            const report = packet.reports?.find((r) => windowKey(r.pool, r.window, r.end) === key);
+            if (
+              report &&
+              only.member === c.member &&
+              sw.deviceShare === 100 &&
+              (w.tokens > 0 || only.used !== 0 || remoteUsage?.tokens)
+            ) {
+              const agrees =
+                apps &&
+                report.points != null &&
+                only.used != null &&
+                only.tokens === w.tokens &&
+                only.used <= (w.total ?? 0) &&
+                !rejected.has(key) &&
+                Math.abs(only.used - apps.bb - apps.desktop - (apps.hermes ?? 0)) < 1e-8;
+              matched.split = agrees ? (report.partial ? "partial" : "weighted") : "waiting";
+            }
+          }
           const next: SharedWindow = {
             ...matched,
+            ...(remoteUsage && { remoteUsage }),
+            ...(apps && matched.split && !rejected.has(key) && { apps }),
             window: w.label,
-            ...(sw.split &&
+            ...(matched.split &&
               !rejected.has(key) &&
               w.total != null &&
               w.estimate && {
@@ -964,9 +1156,9 @@ export class Peer {
           };
           // A missing heartbeat or a scan gap must not overwrite the last
           // usable split. Never carry it across changes of seat or quota.
-          if (c.reportsEnabled && sw.split && sw.split !== "incompatible" && !rejected.has(key)) {
+          if (c.reportsEnabled && matched.split && matched.split !== "incompatible" && !rejected.has(key)) {
             const fresh = savedSplit(next, c.member);
-            if (fresh && w.asOf) next.savedSplit = { ...fresh, at: w.asOf };
+            if (fresh && w.asOf) next.savedSplit = { ...fresh, at: w.asOf, ...(apps && { apps }) };
             else if (
               previous &&
               previous.members.length === sw.members.length &&
@@ -987,8 +1179,10 @@ export class Peer {
           }
           count++;
         }
+        const { hermesQuota, ...connection } = c;
         this.ledger.set("connection", {
-          ...c,
+          ...connection,
+          ...(hermesQuota && result.hermes?.some((h) => h.id === hermesQuota.id) && { hermesQuota }),
           lastSync: Date.now(),
           checkedAt: Date.now(),
           reachable: true,
@@ -1008,6 +1202,9 @@ export class Peer {
           quotas: result.quotas,
           names: result.names,
           admin: result.admin,
+          hermes: result.hermes,
+          hermesDownload: result.hermesDownload,
+          hermesUnavailable,
           error: result.receipt?.excluded
             ? "Hub declined usage. Check the pool and this device’s allocation."
             : result.receipt?.outdated

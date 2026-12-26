@@ -94,6 +94,15 @@ function Panel({ subPath }: PluginNavPanelProps) {
     <DashboardView
       key={subPath}
       loadHistory={readHistory}
+      inviteHermes={async (name) => {
+        const result = await rpc.call("inviteHermes", { name });
+        await snap.reload();
+        return result;
+      }}
+      revokeHermes={async (id) => {
+        await rpc.call("revokeHermes", { id });
+        await snap.reload();
+      }}
       issueInvite={(target) => rpc.call("issueInvite", target)}
       preview={(subscription, windowId) => rpc.call("preview", { subscription, windowId })}
       offer={async (input) => {

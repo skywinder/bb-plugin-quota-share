@@ -2,6 +2,7 @@ import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   isVisible,
+  guestHue,
   type CompactSnapshot,
   type Dashboard,
   type QuotaWindow,
@@ -19,6 +20,8 @@ import {
   emailLabel,
   inviteTarget,
   issuedInvite,
+  hermesId,
+  hermesOverview,
   quotaPlan,
   remote,
   roster,
@@ -91,6 +94,7 @@ const displaySchema = z.strictObject({
   hidden: z.array(subscriptionId),
 });
 const action = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("hermesQuota"), id: hermesId, subscription: subscriptionId.nullable() }),
   z.strictObject({ type: z.literal("email"), subscription: subscriptionId, email: emailLabel.nullable() }),
   z.strictObject({ type: z.literal("accept"), code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
   z.strictObject({
@@ -179,6 +183,12 @@ const member = z.object({
   models: z.array(stat.pick({ model: true, tokens: true })),
 });
 const person = z.object({ member: z.string(), name: z.string(), color: amount.int() });
+const appShares = z.object({
+  bb: amount,
+  desktop: amount,
+  hermes: amount.optional(),
+  hermesTokens: amount.optional(),
+});
 const windowSummary = z.object({
   id: z.string(),
   subscription: z.string(),
@@ -204,6 +214,9 @@ const windowSummary = z.object({
   split: split.optional(),
 });
 const compact = z.strictObject({
+  guests: z
+    .array(z.object({ name: z.string(), hue: amount, tokens: amount, requests: amount }).strict())
+    .optional(),
   hasHidden: z.boolean().optional(),
   now: amount,
   attention: z.boolean(),
@@ -219,6 +232,7 @@ const compact = z.strictObject({
         selfName: z.string().optional(),
         savedAt: amount.optional(),
         latestTotal: amount.optional(),
+        apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
         peers: z
           .array(
@@ -240,8 +254,17 @@ const dashboard = z.object({
   since: amount.optional(),
   windows: z.array(
     windowSummary.extend({
+      remoteUsage: z
+        .object({ tokens: amount, unpriced: z.boolean(), awaitingCalibration: z.boolean() })
+        .optional(),
+      apps: appShares.optional(),
       savedSplit: z
-        .object({ at: amount, total: amount.max(100), shares: z.array(amount.max(100)) })
+        .object({
+          at: amount,
+          total: amount.max(100),
+          shares: z.array(amount.max(100)),
+          apps: appShares.optional(),
+        })
         .optional(),
       inactive: z.boolean().optional(),
       host: z.string(),
@@ -314,6 +337,10 @@ const dashboard = z.object({
       pools: z.record(z.string(), z.string()).optional(),
       people: z.array(person).optional(),
       admin: z.boolean().optional(),
+      hermes: hermesOverview.optional(),
+      hermesQuota: z.object({ id: hermesId, subscription: subscriptionId, pool: z.string() }).optional(),
+      hermesUnavailable: z.boolean().optional(),
+      hermesDownload: z.boolean().optional(),
       error: z.string().nullable(),
     })
     .nullable(),
@@ -330,6 +357,11 @@ export const rpcContract = defineRpcContract({
     output: issuedInvite,
   },
   issueInvite: { input: inviteTarget, output: issuedInvite },
+  inviteHermes: {
+    input: z.strictObject({ name: displayName }),
+    output: issuedInvite.extend({ lastSync: nullable }),
+  },
+  revokeHermes: { input: z.strictObject({ id: hermesId }), output: z.null() },
   compact: { input: z.null(), output: compact },
   preview: {
     input: z.strictObject({
@@ -497,8 +529,19 @@ export default async function plugin(bb: BbPluginApi) {
     const now = Date.now();
     const visible = displayed.filter((w) => isVisible(w, display));
     const hub = hubView();
+    const guests =
+      hub?.admin &&
+      hub.hermes
+        ?.filter((h) => !h.revoked && h.pendingUntil === null && h.id !== hub.hermesQuota?.id)
+        .map(({ id, name, week }) => ({
+          name,
+          hue: guestHue(id),
+          requests: week.requests,
+          tokens: week.input + week.output + week.cacheRead + week.cacheWrite,
+        }));
     return {
       now,
+      ...(guests && guests.length > 0 && { guests }),
       ...(visible.length < windows.length && { hasHidden: true }),
       attention: !!error || !!hub?.error,
       ...(hub?.error
@@ -512,6 +555,7 @@ export default async function plugin(bb: BbPluginApi) {
           d: { me, peers, others },
           saved,
         } = panelUsage({ w, now, hub });
+        const apps = saved ? saved.apps : w.apps;
         const people = [
           ...peers.map(({ name, color, used, tokens, cap }) => ({ name, color, used, tokens, cap })),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
@@ -523,6 +567,14 @@ export default async function plugin(bb: BbPluginApi) {
         ];
         return {
           ...windowSummary.parse(w),
+          ...(apps &&
+            me != null && {
+              apps: {
+                bb: apps.bb,
+                desktop: apps.desktop,
+                ...(apps.hermes != null && { hermes: apps.hermes }),
+              },
+            }),
           ...(saved && {
             savedAt: saved.at,
             total: saved.total,
@@ -554,6 +606,7 @@ export default async function plugin(bb: BbPluginApi) {
         personalMinimum,
         reported,
         reportRate,
+        reportApps,
         meterCosts,
         waitingAlone,
         ...w
@@ -672,6 +725,30 @@ export default async function plugin(bb: BbPluginApi) {
           recompute();
         }
       },
+      inviteHermes: async ({ name }, ctx) => {
+        clientOnly(ctx);
+        if (disposed || busy) throw Error("Operation in progress.");
+        busy = true;
+        try {
+          return await peer.inviteHermes(name);
+        } finally {
+          busy = false;
+          notify();
+        }
+      },
+      revokeHermes: async ({ id }, ctx) => {
+        clientOnly(ctx);
+        if (disposed || busy) throw Error("Operation in progress.");
+        busy = true;
+        try {
+          await peer.revokeHermes(id);
+          recompute();
+          return null;
+        } finally {
+          busy = false;
+          notify();
+        }
+      },
       issueInvite: async (target, ctx) => {
         clientOnly(ctx);
         if (disposed || busy) throw Error("Operation in progress.");
@@ -731,6 +808,16 @@ export default async function plugin(bb: BbPluginApi) {
               break;
             case "email":
               peer.shareEmail(input.subscription, input.email);
+              break;
+            case "hermesQuota":
+              peer.bindHermes(input.id, input.subscription);
+              // Never reuse a prior panel's app breakdown for the new agent.
+              displayed = [];
+              windows = windows.map((w) => {
+                if (!w.apps && !w.remoteUsage) return w;
+                const { apps, localEstimate, remoteUsage, ...rest } = w;
+                return rest;
+              });
               break;
             case "reports":
               peer.setReports(input.enabled);

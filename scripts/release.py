@@ -1,5 +1,6 @@
 """Build shareable archives from a fixed allowlist. Verify the extracted bytes."""
 from hashlib import sha256
+from pack_hermes import pack_hermes
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -19,11 +20,11 @@ plugin = package["name"]
 artifacts = [out / "Quota-Share-demo.html"]
 
 
-def archive(prefix, name, files):
+def archive(prefix, name, files, source=root):
     path = out / f"{prefix}-{version}.zip"
     with ZipFile(path, "w", ZIP_DEFLATED, compresslevel=9) as z:
         for src in files.split():
-            item = root / src
+            item = source / src
             assert item.is_file() and not item.is_symlink()
             content = item.read_bytes()
             if src.endswith(".map"):
@@ -44,15 +45,18 @@ plugin_zip = archive(
     "Quota-Share", plugin,
     """package.json package-lock.json PLUGIN_OVERVIEW.md ZOD-LICENSE.txt assets/icon.svg docs/preview.png
     app.tsx desktop.ts rollout.ts weights.ts recovery.ts turns.ts personal.ts estimate.ts insights.ts cli.ts history.ts invite.ts distribution.ts preinstall.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
-    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ThreadUsage.tsx ui/Dashboard.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
+    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ThreadUsage.tsx ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
     dist/package.json dist/server.js dist/server.js.map dist/server.meta.json
     dist/app.js dist/app.css dist/app.meta.json"""
 )
+hermes_zip = out / f"Astra-Quota-Share-Hermes-{version}.zip"
+hermes_zip.write_bytes(pack_hermes().read_bytes())
+artifacts.append(hermes_zip)
 hub_zip = None if local_only else archive(
     "Quota-Share-Hub", "",
     """hub/.dockerignore hub/Caddyfile hub/compose.https.yaml hub/compose.yaml
     hub/Dockerfile hub/README.md hub/package.json hub/cli.mjs hub/model.mjs
-    hub/store.mjs hub/server.mjs hub/test/hub.test.mjs"""
+    hub/store.mjs hub/server.mjs hub/hermes.mjs hub/hermes-plugin.zip hub/test/hub.test.mjs"""
 )
 # Node resolves the real BB SDK from the development project above the test copy.
 with TemporaryDirectory(dir=out) as tmp:

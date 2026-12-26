@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { HermesUsage } from './hermes.mjs'
 import { HubError, displayName, fields, identifier, requireThat, split, totalUsed, validatePlan, validateSync, windowKey } from './model.mjs'
 
 const digest = secret => createHash('sha256').update(secret).digest('hex')
@@ -91,6 +92,7 @@ export class Hub {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS live ON allocations(member,reset);
     `)
+    this.hermes = new HermesUsage(this)
     this.put = this.db.prepare(`
       INSERT INTO counters VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(pool,label,reset,member,device,model) DO UPDATE SET
@@ -353,6 +355,11 @@ export class Hub {
       if (cap < 0) continue
       if (cap < own.state.cap) {
         if (own.state.waiting || Object.keys(own.state.devices).length !== 1) continue
+        // A partial single-seat subtotal cannot justify giving away quota.
+        // This restriction doesn't apply to editing one's own cap.
+        if (members.length === 1 && this.db.prepare(
+          'SELECT 1 FROM estimates WHERE pool=? AND label=? AND reset=? AND member=? AND partial=1 AND tokens>0'
+        ).get(...key, caller.member)) continue
         const spent = this.spent(key, caller.member)
         if (spent === null || spent > cap) continue
         this.save(key, caller.member, {...own.state, cap, grants: split(cap, own.state.devices), version: own.state.version + 1})
@@ -864,7 +871,10 @@ export class Hub {
       if (targets) result.inviteTargets = targets
       const quotas = this.quotas(owner)
       if (quotas) result.quotas = quotas
-      if (this.isAdmin({member, device})) result.admin = true
+      if (this.isAdmin(owner)) {
+        result.admin = true
+        result.hermes = this.hermes.overview(now)
+      }
       const names = this.names([
         member,
         ...result.contacts,

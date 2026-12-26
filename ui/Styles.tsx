@@ -20,23 +20,23 @@ export function Styles() {
   --p5:color-mix(in srgb,var(--ink) 62%,transparent);
   --rest:color-mix(in srgb,var(--ink) 48%,transparent);
   --stop:color-mix(in oklch, #ef4c53 76%, var(--ink));
-  color:var(--ink); font:inherit; font-size:13px; line-height:1.46;
+  color:var(--ink); font:inherit; font-size:12px; line-height:1.38;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
   container-type:inline-size; min-width:0
 }
 .aqs * {box-sizing:border-box}
-.aqs :is(h1,h2,p) {margin:0}
+.aqs :is(h1,h2,p,form) {margin:0}
 .aqs h1 {font-size:19px; font-weight:640; letter-spacing:-.04em}
-.aqs h2 {font-weight:600; font-size:14px; letter-spacing:-.015em}
+.aqs h2 {font-weight:600; font-size:12px; letter-spacing:-.015em}
 .aqs strong {font-weight:600}
-.aqs small,.aqs .note {color:var(--soft); font-size:12px}
+.aqs small,.aqs .note {color:var(--soft); font-size:11px}
 .aqs .pad {margin:auto; max-width:1040px; padding:20px}
 .aqs .line,.aqs .row {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
 .aqs .line {justify-content:space-between}
-.aqs .flow {display:grid; grid-template-columns:minmax(0,1fr); gap:14px}
+.aqs .flow {display:grid; grid-template-columns:minmax(0,1fr); gap:8px}
 .aqs .close {gap:6px}
 .aqs .columns {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:10px}
-.aqs .box {padding:14px; border:1px solid var(--line); border-radius:13px; background:var(--panel)}
+.aqs .box {padding:8px 0 2px; border-top:1px solid var(--line)}
 .aqs .num {font-size:24px; font-weight:600; line-height:1.2; letter-spacing:-.045em}
 .aqs .good {color:var(--brand)}
 .aqs .warn {color:var(--alert)}
@@ -45,7 +45,7 @@ export function Styles() {
 .aqs .tag {padding:3px 8px; border-radius:9px; background:var(--tint); font-size:11px; font-weight:550}
 .aqs button,.aqs input,.aqs select {
   font:inherit; font-size:12px; line-height:1.4; max-width:100%;
-  padding:6px 10px; border-radius:8px; border:1px solid var(--line);
+  padding:3px 7px; border-radius:5px; border:1px solid var(--line);
   background:var(--panel); color:var(--ink); text-align:inherit
 }
 .aqs button {cursor:pointer; font-weight:540}
@@ -58,27 +58,27 @@ export function Styles() {
 .aqs .qs-setup {width:fit-content; border:1px solid var(--line); border-radius:8px; padding:5px 10px}
 .aqs button.link {padding:0; border:none; color:var(--brand); background:transparent}
 .aqs .switch {display:inline-flex; border-radius:9px; background:var(--tint); padding:3px; gap:2px; flex-wrap:wrap}
-.aqs .switch button {color:var(--soft); padding:4px 9px; background:transparent; border-color:transparent}
+.aqs .switch button {color:var(--soft); padding:2px 7px; background:transparent; border-color:transparent}
 .aqs .switch button[aria-pressed=true] {color:var(--ink); background:var(--panel); border-color:var(--line)}
-.aqs :is(input,select) {display:block; width:100%; min-width:0; margin-top:4px; padding:7px 9px}
-.aqs input[type=checkbox] {width:15px; height:15px; margin:0; accent-color:var(--brand)}
+.aqs :is(input,select) {display:block; width:100%; min-width:0; margin-top:4px; padding:4px 6px}
+.aqs input[type=checkbox] {width:13px; height:13px; margin:0; accent-color:var(--brand)}
 .aqs label {font-size:12px; min-width:0}
 .aqs :is(button,input,select):focus-visible {outline:2px solid var(--brand); outline-offset:2px}
-.aqs .divide {border-top:1px solid var(--line); padding-top:10px}
+.aqs .divide {border-top:1px solid var(--line); padding-top:6px}
 .aqs .clip {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; max-width:100%}
-.aqs .sources {width:100%; border-collapse:collapse}
-.aqs .sources :is(th,td) {font-weight:inherit; padding:3px 0; text-align:left}
-.aqs .sources :is(th,td):not(:first-child) {text-align:right; width:25%; padding-left:6px; white-space:nowrap}
+.aqs .sources {width:100%; border-collapse:collapse; font-size:11px}
+.aqs .sources :is(th,td) {font-weight:inherit; padding:2px 0; text-align:left}
+.aqs .sources :is(th,td):not(:first-child) {text-align:right; width:1%; padding-left:12px; white-space:nowrap}
 .aqs .sources tfoot {border-top:1px solid var(--line); font-weight:600}
 .aqs .cell {display:grid; grid-template-columns:minmax(0,1fr) repeat(3,minmax(65px,13%)); gap:10px; align-items:center}
 .aqs .cell > :not(:first-child) {text-align:right}
 .aqs .cell > :first-child {min-width:0}
-.aqs .cell + .cell {border-top:1px solid var(--line); padding-top:7px}
-.aqs .cell button.link {color:inherit; text-align:left; font-size:13px}
+.aqs .cell + .cell {border-top:1px solid var(--line); padding-top:3px}
+.aqs .cell button.link {color:inherit; text-align:left; font-size:12px}
 .aqs .cell button.link:hover {text-decoration:underline}
 @container (max-width:530px) {
   .aqs .pad {padding:10px}
-  .aqs .box {padding:10px}
+
   .aqs .cell {grid-template-columns:minmax(0,1fr) minmax(65px,auto)}
   .aqs .cell > .optional {display:none}
 }
@@ -121,29 +121,54 @@ export function Styles() {
 .aqs .aq-old {color:var(--soft)}
 .aqs .aq-old .aq-track {color:var(--soft)}
 .aqs .aq-reset,.aqs .aq-brief,.aqs .aq-head {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
-.aqs .aq-reset {padding:6px 3px 2px; margin-top:4px; border-top:1px solid var(--line); font-weight:400}
-.aqs .aq-mini {container-type:inline-size; font-size:11.5px; line-height:1.25; padding:6px 8px 7px; display:flex; flex-direction:column; min-width:0}
+.aqs .aq-reset {padding:2px 3px 0; margin-top:2px; font-weight:400}
+.aqs .aq-mini {container-type:inline-size; --ink:var(--sidebar-foreground, var(--foreground, CanvasText)); --soft:var(--subtle-foreground,var(--muted-foreground,GrayText)); --line:var(--sidebar-border,var(--border,#8883)); color:var(--ink); font-size:var(--text-2xs,11px); line-height:1.25; padding:5px 10px; display:flex; flex-direction:column; min-width:0}
 .aqs .aq-mini .aq-grid {font-size:inherit}
 .aqs .aq-head {gap:2px; margin-bottom:3px; padding-left:3px}
-.aqs .aq-head strong {font-size:12.5px; margin-right:3px; font-weight:620}
+.aqs .aq-head strong {font-size:inherit; margin-right:3px; font-weight:560}
 .aqs .aq-head .danger {font-size:10px}
 .aqs .aq-spacer {flex:1}
-.aqs button.aq-icon {width:22px;height:22px; display:inline-grid;place-items:center; padding:0;flex-shrink:0}
+.aqs button.aq-icon {width:20px;height:20px; border:none; background:transparent; color:var(--soft); display:inline-grid;place-items:center; padding:0;flex-shrink:0}
 .aqs button.aq-brief {width:100%; padding:2px 3px; margin-top:2px}
-.aqs .aq-line.aq-shared {grid-template-columns:minmax(0,max-content) minmax(22px,1fr) auto auto; gap:5px 7px; padding-block:4px}
-.aqs .aq-shared > .aq-track {grid-column:1/-1; grid-row:2; width:100%; height:6px}
+.aqs .aq-line.aq-shared {grid-template-columns:minmax(0,max-content) minmax(22px,1fr) auto auto; gap:4px 7px; padding-block:2px}
+.aqs .aq-shared > .aq-track {grid-column:1/-1; grid-row:2; width:100%; height:4px}
 .aqs .aq-shared > .aq-value {font-weight:650; grid-column:4; grid-row:1}
 .aqs .aq-shared > .aq-time {grid-column:3; grid-row:1}
 .aqs .aq-stamp {grid-column:1/-1; color:var(--soft); font-size:11px; white-space:normal; text-align:left}
 .aqs .aq-sync {gap:8px; margin-top:2px}
-.aqs .aq-people {grid-column:1/-1; display:grid; gap:3px; color:var(--ink)}
+.aqs .aq-people {grid-column:1/-1; display:grid; gap:2px; color:var(--ink)}
 .aqs .aq-people > span {display:flex; align-items:center; gap:5px; min-width:0}
-.aqs .aq-people .qs-dot {margin:0; flex:none; width:7px; height:7px}
+.aqs .aq-people .qs-dot {margin:0; flex:none; width:6px; height:6px}
 .aqs .aq-people strong {margin-left:auto; white-space:nowrap}
 .aqs .aq-people strong span {color:var(--soft); font-weight:400}
+.aqs .aq-apps,.aqs .aq-people > .aq-apps {display:grid; gap:4px; color:var(--soft); font-size:11px; padding-block:2px}
+.aqs .aq-people > .aq-apps {padding-left:12px; margin-bottom:2px}
+.aqs .aq-app-track {display:flex; height:5px; border-radius:3px; overflow:hidden; background:var(--line)}
+.aqs .aq-app-track i {flex:none}
+.aqs .aq-app-track i+i {box-shadow:inset 1px 0 var(--panel)}
+.aqs .aq-source-0 {background:var(--mine)}
+.aqs .aq-source-1 {background:#65cbb4}
+.aqs .aq-source-2 {background:#24797e}
+.aqs .aq-legend {display:flex; gap:3px 6px; justify-content:space-between; flex-wrap:wrap}
+.aqs .aq-legend > span {display:flex; gap:3px; align-items:center; white-space:nowrap}
+.aqs .aq-legend i.qs-dot {margin:0 3px 1px 0; width:5px; height:5px}
+.aqs .aq-legend b {font-weight:500; color:var(--ink)}
+@container (max-width:249px) {
+ .aqs .aq-legend > span {flex-direction:column; align-items:flex-start; gap:1px}
+ .aqs .aq-legend b {padding-left:8px}
+}
+.aqs .aq-mini .aq-legend {font-size:10px; letter-spacing:-.01em}
+.aqs .aq-guests {border-top:1px solid var(--line); padding-top:4px; margin-top:4px}
+.aqs .aq-guests small {padding-left:3px}
+.aqs .aq-guests button {border:0; background:none; font-size:inherit}
+.aqs summary.aq-guest {color:var(--ink); font-weight:400; font-size:12px}
+.aqs .aq-invite input {flex:1; width:auto; margin:0}
+.aqs .aq-invite button {white-space:nowrap}
+.aqs .aq-share {margin-left:8px; font-weight:550}
+.aqs select.aq-binding {width:auto; margin:0; padding:2px 5px}
 .aqs .aq-people.aq-folded {display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
-.aqs.aq-main .pad {container-type:inline-size; max-width:940px; padding:14px 18px;gap:10px}
+.aqs.aq-main .pad {container-type:inline-size; max-width:768px; padding:10px 12px;gap:8px}
 .aqs :is(.aq-line,.aq-icon,.aq-brief):focus-visible {outline-offset:-1px}
 @container (max-width:525px) {
  .aqs.aq-main .pad {padding:9px;gap:8px}
@@ -164,8 +189,9 @@ export function Styles() {
  .aqs .aq-line .aq-time {display:none}
  .aqs .aq-head {flex-wrap:wrap}
 }
-.aqs .aq-fill {display:flex; gap:1px; height:100%; overflow:hidden; border-radius:inherit}
-.aqs .aq-fill i {display:block; height:100%; flex:none; min-width:2px}
+.aqs .aq-fill {display:flex; height:100%; overflow:hidden; border-radius:inherit}
+.aqs .aq-fill i.aq-me + i.aq-me {box-shadow:inset 1px 0 color-mix(in srgb,var(--panel) 50%,transparent)}
+.aqs .aq-fill i {display:block; height:100%; flex:none; min-width:0}
 .aqs i.aq-me {background:var(--mine)}
 .aqs i.aq-p0 {background:var(--p0)}
 .aqs i.aq-p1 {background:var(--p1)}
@@ -176,40 +202,50 @@ export function Styles() {
 .aqs i.aq-rest {background:var(--rest)}
 .aqs i.aq-unknown {background:repeating-linear-gradient(120deg,var(--rest) 0 3px,transparent 3px 5px)}
 .aqs .qs-rows {display:grid; border-block:1px solid var(--line)}
-.aqs .qs-sub {display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:14px 2px}
+.aqs .qs-sub {display:grid; grid-template-columns:minmax(0,1fr); gap:5px; padding:8px 1px}
 .aqs :is(.qs-sub+.qs-sub,.qs-set) {border-top:1px solid var(--line)}
-.aqs .qs-sub > .aq-track {display:block; height:8px; border-radius:4px}
+.aqs .qs-sub > .aq-track {display:block; height:5px; border-radius:3px}
 .aqs .qs-sub > .line {flex-wrap:nowrap; align-items:baseline}
 .aqs .qs-sub > .line > .row {flex:none; align-items:baseline}
 .aqs .qs-who {display:flex; align-items:baseline; gap:3px 8px; flex-wrap:wrap; min-width:0}
-.aqs .qs-who strong {font-size:14px}
+.aqs .qs-who strong {font-size:12px}
 .aqs .qs-who b {font-size:11px}
 .aqs .qs-who select {width:auto; margin:0; padding:1px 3px; color:var(--soft); background:var(--tint); border-color:transparent; border-radius:5px}
-.aqs .qs-total {font-size:17px; min-width:44px; text-align:right}
-.aqs .qs-stats {display:flex; flex-wrap:wrap; align-items:center; gap:3px 14px; font-size:12px; color:var(--soft)}
+.aqs .qs-total {font-size:14px; min-width:36px; text-align:right}
+.aqs .qs-stats {display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; font-size:12px; color:var(--soft)}
 .aqs .qs-rest {display:inline-flex; gap:6px; align-items:center}
-.aqs .qs-stats strong {color:var(--ink); font-size:13px}
+.aqs .qs-stats strong {color:var(--ink); font-size:12px}
 .aqs .qs-stats > span:has(.qs-dot) {max-width:100%; text-wrap:balance}
-.aqs .qs-dot {display:inline-block; width:8px; height:8px; border-radius:3px; margin-right:3px}
+.aqs .qs-dot {display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:3px}
 .aqs .qs-sub > .line > button {flex:none; white-space:nowrap}
 .aqs .qs-detail {padding-top:8px}
 .aqs .qs-detail .box {padding:0; border:0; border-radius:0; background:none}
-.aqs .qs-set {display:grid; grid-template-columns:minmax(120px,1fr) auto auto; align-items:center; gap:8px 24px; padding:12px 0}
-.aqs .qs-set-name {font-size:13px}
-.aqs :is(.qs-quotas,.qs-toggles) {gap:6px 16px}
+.aqs .qs-set {display:grid; grid-template-columns:minmax(120px,1fr) auto auto; align-items:center; gap:5px 12px; padding:6px 0}
+.aqs .qs-set-name {font-size:12px}
+.aqs :is(.qs-quotas,.qs-toggles) {gap:4px 10px}
 .aqs .qs-set-notes {grid-column:1/-1}
-.aqs .qs-set-notes:empty {display:none}
+.aqs .qs-set-notes:not(:has(> *)) {display:none}
+.aqs .qs-set-notes {display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px}
+.aqs .qs-set-notes > :not(label) {flex-basis:100%}
+.aqs .qs-set-notes > :empty {display:none}
+.aqs .qs-set-notes label {font-size:11px; color:var(--soft)}
+.aqs .qs-set-notes label.row {gap:5px}
 .aqs .qs-percent {display:inline-flex; align-items:center; gap:4px; color:var(--soft)}
 .aqs input.qs-name {width:180px; margin:0; padding:4px 6px}
 .aqs input.qs-pool {width:150px; margin:0; padding:4px 6px}
-.aqs .qs-percent input {width:62px; margin:0; padding:4px 6px; text-align:right}
+.aqs .qs-percent input {width:53px; margin:0; padding:2px 5px; text-align:right}
 @container (max-width:435px) {
  .aqs .qs-sub > .line:has(.qs-stats) {align-items:flex-start}
  .aqs .qs-stats {display:grid; gap:4px}
  .aqs .qs-set .qs-toggles {gap:6px 12px}
 }
-@container (max-width:720px) {
+@container (max-width:635px) {
  .aqs .qs-set {grid-template-columns:minmax(0,1fr)}
+ .aqs .qs-set:not(:has(.qs-quotas > :nth-child(2))) {grid-template-columns:minmax(0,1fr) auto}
+ .aqs .qs-toggles {grid-column:1/-1}
+}
+@container (max-width:300px) {
+ .aqs .qs-set:not(:has(.qs-quotas > :nth-child(2))) {grid-template-columns:minmax(0,1fr)}
 }
 `}</style>
   );

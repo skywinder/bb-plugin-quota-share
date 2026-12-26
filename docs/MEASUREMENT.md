@@ -83,6 +83,14 @@ The default warning starts at 80% of the personal quota or device allowance. By 
 
 The provider forecast extrapolates average consumption across the subscription. The [personal forecast](../personal.ts) uses local activity since tracking began within the window, including idle time. It needs three events, at least 15 minutes, fresh readings and a fixed budget, manual calibration or reliable observations. It stays hidden in a shared pool. Neither forecast can block a request.
 
+## Hermes and the shared Codex quota
+
+The Hub administrator can link one remote Hermes instance to a shared Codex account with calibrated reporting. Only link an agent whose Codex activity is absent from the Mac log. The plugin cannot verify that both installations use the same account. Select **Separate** to unlink it. **Disconnect** stops uploads while preserving past usage in its original periods. Use **Remove from quota** to stop including a disconnected agent in the calculation.
+
+For each dated window the plugin requests only `openai-codex` counters from the period start through the provider poll. It applies the same model and cache weights as BB. Hermes points equal its weighted units multiplied by the local calibrated points per weighted unit. Without a usable local calibration, the panel shows the interval token count and waits for local Codex activity. Unknown models leave the known subtotal visible as a partial estimate. The unpriced part remains unattributed. Standalone 7-day and 30-day totals are never added to the quota.
+
+The member's combined percentage includes Hermes once. Only the administrator sees the app breakdown. BB session percentages and local token counts exclude remote work. The small bars show relative shares of your usage, while the numbers and the main bar use the entire plan. The last dated reading keeps its own breakdown until the linked agent changes. A one-member pool uses the calibrated breakdown only when the acknowledged counters agree. During a BB turn the last aligned app breakdown is for display only. If the Hub cannot confirm a new solo estimate, the dashboard keeps the dated snapshot. CLI and thread shares wait for a current estimate.
+
 ## Check Codex counts independently
 
 On a Mac, run `python3 scripts/codex-audit.py` from the project root. This optional read-only check compares the current week's BB ledger and local Codex counters. It needs one matched profile, a matching BB session, plan and reset time, and a compatible `state_5.sqlite` index.

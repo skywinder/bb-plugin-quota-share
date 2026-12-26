@@ -97,6 +97,24 @@ export function displayAtPoll(w: LocalWindow, prior?: LocalWindow): LocalWindow 
 // started. Rebuild that exact poll just as Peer.align does for uploads.
 // A fresh heartbeat can also change lastSeen without changing token totals.
 export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow, member?: string) {
+  // While a peer is absent, rebuild the *same* local poll for display.
+  // Its denominator and its app shares must never come from different turns.
+  if (
+    member &&
+    w.waitingAlone &&
+    w.asOf &&
+    !w.stale &&
+    !w.inactive &&
+    !w.incomplete &&
+    w.sessions.some((s) => s.last > w.asOf!)
+  ) {
+    const poll = ledger.windows(w.asOf, member, w.subscription).find((p) => p.id === w.id);
+    if (poll?.reportApps && poll.waitingAlone && poll.total === w.total) {
+      const aligned = withInsights(ledger, poll);
+      if (aligned.apps && aligned.localEstimate != null)
+        return { ...w, apps: aligned.apps, localEstimate: aligned.localEstimate };
+    }
+  }
   const cached = displayAtPoll(w, prior);
   if (
     cached !== w ||
@@ -140,16 +158,26 @@ export function withInsights(
     : null;
   // Upload the raw local model contributions, never feed an allocation back
   // into the next round. Only a matching Hub result can drive a shared hold.
-  if (!forUpload && inPool && canEstimate && (!w.shared || w.members.length > 1)) {
+  if (
+    !forUpload &&
+    inPool &&
+    canEstimate &&
+    (!w.shared || w.members.length > 1 || (w.policy.shareCalibrated && !!w.split))
+  ) {
     if (
       estimate &&
       w.reportRate === estimate.unitsPerPoint &&
       w.reported != null &&
       (w.split === "weighted" || w.split === "partial")
     ) {
-      const factor = estimate.used ? w.reported / estimate.used : 0;
+      // Hermes is already in the member total. Never charge those points
+      // to local sessions, models or the Desktop remainder a second time.
+      const used = w.reported;
+      const apps = w.reportApps;
+      if (apps && Math.abs(apps.bb + apps.desktop + (apps.hermes ?? 0) - used) < 1e-8) w = { ...w, apps };
+      const factor = estimate.used ? Math.max(0, used - (w.apps?.hermes ?? 0)) / estimate.used : 0;
       for (const model of Object.keys(estimate.byModel)) estimate.byModel[model] *= factor;
-      estimate = { ...estimate, used: w.reported, reliable: false };
+      estimate = { ...estimate, used, reliable: false };
     } else {
       let local = w.waitingAlone ? localShare(w, plan, estimate) : undefined;
       // A BB turn may land between polls, or the native scan may still be
@@ -181,6 +209,16 @@ export function withInsights(
             previous.mac?.checkedAt === w.mac.checkedAt))
       ) {
         local = previous.localEstimate;
+      }
+      const apps = w.reportApps;
+      if (
+        apps &&
+        local != null &&
+        Math.abs(local - apps.bb - apps.desktop) < 1e-8 &&
+        local + (apps.hermes ?? 0) <= (w.total ?? 0)
+      ) {
+        local += apps.hermes ?? 0;
+        w = { ...w, apps };
       }
       estimate = null;
       w = {
@@ -341,7 +379,7 @@ export function withInsights(
     info.mac = {
       ...w.mac,
       bbUsed,
-      desktopUsed: Math.max(0, info.used - bbUsed),
+      desktopUsed: Math.max(0, info.used - bbUsed - (info.apps?.hermes ?? 0)),
     };
   }
   return info;

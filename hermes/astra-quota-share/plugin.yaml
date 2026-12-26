@@ -1,0 +1,6 @@
+name: astra-quota-share
+version: "1.0.1"
+description: Send model token usage from this Hermes instance to an Astra Quota Share Hub.
+provides_hooks:
+  - post_api_request
+  - post_auxiliary_call

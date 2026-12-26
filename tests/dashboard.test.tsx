@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { hermesLink } from "../ui/Hermes.js";
 import { DashboardView } from "../ui/Dashboard.js";
 import { customRules, inviteMessage, poolsFor, quotaAfter, shareable, simplePolicy } from "../ui/Settings.js";
 import type { Dashboard, Policy, QuotaWindow, Pause, Session } from "../types.js";
@@ -57,6 +58,10 @@ function render(overrides: Partial<Dashboard> = {}, startSettings = false) {
   return renderToStaticMarkup(
     <DashboardView
       detailId="a"
+      inviteHermes={async () => {
+        throw Error("No invites during render");
+      }}
+      revokeHermes={async () => {}}
       issueInvite={async () => {
         throw new Error("No invites during render");
       }}
@@ -567,12 +572,95 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   expect(current).not.toContain(">Refresh</button>");
 });
 
+it("shows independent Hermes instances and opens Hermes management only on supported Hubs", () => {
+  const usage = {
+    requests: 1,
+    input: 100,
+    output: 30,
+    cacheRead: 20,
+    cacheWrite: 5,
+    reasoning: 10,
+  };
+  const connected = {
+    ...hub,
+    admin: true,
+    hermes: [
+      {
+        id: "hermes",
+        name: "Home Hermes",
+        pendingUntil: null,
+        lastSeen: now,
+        revoked: false,
+        week: usage,
+        month: usage,
+        models: [{ ...usage, provider: "openrouter", model: "claude" }],
+        moreModels: false,
+      },
+    ],
+  };
+  const dashboard = plain(render({ hub: connected, windows: [] }));
+  expect(dashboard).toContain("Home Hermes");
+  expect(dashboard).toContain("155 tokens");
+  expect(dashboard).toContain("openrouter · claude");
+  expect(dashboard).not.toContain("No subscription data");
+  const linked = {
+    ...connected,
+    reportsEnabled: true,
+    hermesQuota: { id: "hermes", subscription: pooled.subscription, pool: "codex" },
+  };
+  const window = {
+    ...pooled,
+    provider: "codex",
+    apps: { bb: 20, desktop: 3, hermes: 1 },
+    policy: { ...pooled.policy, shareDesktop: true, shareCalibrated: true },
+  };
+  const usagePanel = render({ hub: linked, windows: [window] });
+  expect(plain(usagePanel)).toContain("BB ≈20% App / CLI ≈3% Hermes ≈1%");
+  expect(plain(usagePanel).match(/Home Hermes/g)).toHaveLength(1);
+  expect(plain(usagePanel)).not.toContain("Hermes usage");
+  const settings = render({ hub: linked, windows: [window] }, true);
+  expect(settings).toContain('aria-label="Include Home Hermes in my quota"');
+  expect(plain(settings)).toContain("≈1%");
+  expect(plain(settings)).toContain("Online");
+  const paired = { ...linked, hermes: [{ ...linked.hermes[0], lastSeen: null }] };
+  expect(plain(render({ hub: paired, windows: [window] }, true))).toContain("Paired · waiting for agent");
+  const offline = { ...linked, hermes: [{ ...linked.hermes[0], lastSeen: now - 121000 }] };
+  expect(plain(render({ hub: offline, windows: [window] }, true))).toContain("Offline · Last seen");
+  const revoked = { ...linked, hermes: [{ ...linked.hermes[0], revoked: true }] };
+  expect(plain(render({ hub: revoked, windows: [window] }, true))).toContain("Remove from quota");
+  const noRate = { ...window, remoteUsage: { tokens: 100, awaitingCalibration: true, unpriced: false } };
+  for (const settings of [false, true])
+    expect(plain(render({ hub: linked, windows: [noRate] }, settings))).toContain(
+      "100 tokens · Waiting for local Codex calibration",
+    );
+  expect(render({ hub: connected }, true)).toContain("Create invite");
+  expect(render({ hub }, true)).not.toContain('aria-label="Connect Hermes"');
+});
+
 it("only points to Shared with me when an incoming subscription is available", () => {
-  const page = (publisher: string) => plain(render({
-    hub: { ...hub, catalogV1: true, roster: [{ pool: "shared", publisher, provider: "codex", members: [member, friend] }] },
-    windows: [sample],
-  }, true));
+  const page = (publisher: string) =>
+    plain(
+      render(
+        {
+          hub: {
+            ...hub,
+            catalogV1: true,
+            roster: [{ pool: "shared", publisher, provider: "codex", members: [member, friend] }],
+          },
+          windows: [sample],
+        },
+        true,
+      ),
+    );
   expect(page("owner")).toContain("Enable Share under Quotas");
   expect(page("owner")).not.toContain("Choose your account under Shared with me");
   expect(page("friend")).toContain("Choose your account under Shared with me");
+});
+
+it("shows the invite before roster refresh and hides it on redemption or expiry", () => {
+  const pending = { lastSync: now - 50, name: "New", expiresAt: now + 1000, code: "J".repeat(43) };
+  const before = { ...hub, lastSync: pending.lastSync, hermes: [] };
+  expect(hermesLink(before, pending, now)).toContain("#hermes=" + pending.code);
+  expect(hermesLink({ ...before, lastSync: now }, pending, now)).toBe("");
+  expect(hermesLink(before, pending, now + 1000)).toBe("");
 });

@@ -5,9 +5,19 @@ import { HistoryPanel } from "./History.js";
 import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
+import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
 import type { Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
 import { count, dateTime, percent } from "./format.js";
-import { UsageBar, remaining, grouped, priority, periodName, providerName } from "./Compact.js";
+import {
+  AppList,
+  myParts,
+  UsageBar,
+  remaining,
+  grouped,
+  priority,
+  periodName,
+  providerName,
+} from "./Compact.js";
 import { Distribution } from "./Distribution.js";
 import { panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
@@ -17,6 +27,8 @@ import { Breakdown, PauseCard, type Act } from "./Usage.js";
 type Props = {
   offer?: import("../types.js").Offer;
   placement?: ReactNode;
+  inviteHermes?: (name: string) => Promise<IssuedInvite & { lastSync: number | null }>;
+  revokeHermes?: (id: string) => Promise<void>;
   issueInvite?: (target: InviteTarget) => Promise<IssuedInvite>;
   loadHistory?: ReadHistory;
   preview?: (subscription: string, windowId: string) => Promise<EarlierUsage>;
@@ -259,7 +271,10 @@ function Details({
         </>
       ) : (
         <>
-          <MacUsage w={w} />
+          {!w.apps && !w.savedSplit?.apps && <MacUsage w={w} />}
+          {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
+            <HermesUsage instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)} />
+          )}
           <div className="flow divide">
             <Breakdown
               key={w.id}
@@ -312,6 +327,7 @@ function SubscriptionRow({
   const title = hint ? name + " · " + hint : name;
   const stale = (!!w.asOf && (w.stale || now - w.asOf > 180000)) || (w.end !== null && w.end <= now);
   const { d, saved } = panelUsage({ w, now, hub });
+  const apps = saved ? saved.apps : w.apps;
   const total = saved?.total ?? (stale ? null : w.total);
   const waiting =
     !!saved ||
@@ -362,7 +378,7 @@ function SubscriptionRow({
       <UsageBar
         total={total}
         selfName={hub?.selfName}
-        parts={[{ value: d.me }, ...d.peers.map((p) => ({ value: p.used, person: p }))]}
+        parts={[...myParts(d.me, apps), ...d.peers.map((p) => ({ value: p.used, person: p }))]}
         attributed={d.others !== null}
         cap={w.source === "budget" ? null : w.cap}
         tone={tone}
@@ -380,6 +396,8 @@ function SubscriptionRow({
           {open ? "Hide" : "Details"}
         </button>
       </div>
+      <AppList apps={apps} me={d.me} />
+      {remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
       {waiting && (
         <div className="row aq-sync">
           <small role="status">
@@ -411,6 +429,8 @@ export function DashboardView({
   openThread,
   loadHistory,
   issueInvite,
+  inviteHermes,
+  revokeHermes,
   preview,
   placement,
   offer,
@@ -489,6 +509,17 @@ export function DashboardView({
         {settings ? (
           <>
             <Settings data={data} busy={busy} act={execute} issueInvite={issueInvite} offer={offer} />
+            {hub?.hermes && inviteHermes && revokeHermes && (
+              <HermesSettings
+                key={hub.url}
+                hub={hub}
+                data={data}
+                bind={(id, subscription) => execute({ type: "hermesQuota", id, subscription })}
+                disabled={busy}
+                issue={inviteHermes}
+                revoke={revokeHermes}
+              />
+            )}
             {placement}
           </>
         ) : rows.length ? (
@@ -529,11 +560,14 @@ export function DashboardView({
               Choose what to show
             </button>
           </div>
-        ) : remote.length ? null : (
+        ) : remote.length || hub?.hermes?.some((instance) => instance.pendingUntil === null) ? null : (
           <div className="box flow close">
             <h2>No subscription data</h2>
             <small>Connect a provider in BB and send a message. Usage updates every minute.</small>
           </div>
+        )}
+        {!settings && hub?.hermes && (
+          <HermesUsage separate instances={hub.hermes.filter((h) => h.id !== hub.hermesQuota?.id)} />
         )}
         {!settings && hub && remote.length > 0 && <RemoteUsage rows={remote} hub={hub} data={data} />}
       </div>

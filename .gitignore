@@ -8,3 +8,5 @@ coverage/
 .DS_Store
 hub/data/
 release/
+
+hub/hermes-plugin.zip

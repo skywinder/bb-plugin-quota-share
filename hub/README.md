@@ -2,7 +2,11 @@
 
 Hub lets a trusted group compare usage and divide a quota across computers. Each BB installation connects outbound to the same HTTPS address. Participants can use separate networks. Nobody needs access to another person's BB, SSH, or provider credentials.
 
-Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub shares usage statistics only.
+Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
+
+## Upgrade to 0.11.1
+
+Back up SQLite with its backup API or stop the Hub before copying the database and WAL. Keep your Compose project, volume, environment and admin identity. Extract the Hub ZIP over the existing service files, then rebuild the service as shown below. Existing devices and paired agents keep their keys. If you build from Git, first run `python3 scripts/pack_hermes.py` from the repository root to include the invitation download. The release ZIP already contains it.
 
 ## Run the service
 
@@ -92,6 +96,12 @@ HUB_ADMIN=me/mac
 - **Remove a person** from those pools. If they are left without pools, their keys and pending links stop working at once. Recorded usage stays and the ID is never reused.
 
 It cannot change the split between devices, create pools or remove itself. Use the CLI for that. Treat this device's key as an administrator credential.
+
+## Track Hermes Agent instances
+
+Set `HUB_ADMIN` as above and update both Quota Share and the Hub to 0.11 or later. In the administrator's BB, open **Settings → Hermes** and create one private link per instance. The release includes the agent ZIP. When building from a source checkout, run `python3 -B ../scripts/pack_hermes.py` inside `hub/` before rebuilding the container to enable downloads. The landing page only submits the code to this Hub when the recipient explicitly requests the ZIP. Downloading leaves the invitation valid. A paired, expired or cancelled link no longer authorizes a download. Without a packaged ZIP, send the archive separately.
+
+The administrator can include a remote agent in a shared Codex quota. **Usage → Details** shows model totals. The admin-only period endpoint returns per-model sums for the selected instance and interval. Hermes credentials can only upload to their own source. They cannot read dashboards or access BB quota pools. The server keeps past measurements when the administrator disconnects an instance. If the HTTPS proxy filters routes, allow `POST /v1/hermes/invite`, `/v1/hermes/package`, `/v1/hermes/join`, `/v1/hermes/upload`, `/v1/hermes/period` and `/v1/hermes/revoke` and continue forwarding authorization headers.
 
 ## Add subscriptions or computers
 

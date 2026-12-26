@@ -1,6 +1,6 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
-import type { CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
+import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
 import { count, dateTime, percent, ratio, shortCount } from "./format.js";
 
 type Row = CompactWindow | QuotaWindow;
@@ -204,7 +204,50 @@ export function badge(data: CompactSnapshot) {
 const bounded = (n: number) => Math.max(0, Math.min(100, n));
 // People keep their own color. Everyone beyond the palette shares a neutral one.
 export const personClass = (color: number) => "aq-p" + Math.min(color, 5);
-export type Part = { value: number | null; person?: Pick<Person, "name" | "color"> };
+export type Part = { value: number | null; app?: string; person?: Pick<Person, "name" | "color"> };
+export const guestColor = (hue: number) => "hsl(" + hue + " 78% 57%)";
+const appRows = (apps: AppShares) => [
+  { app: "BB", value: apps.bb },
+  { app: "App / CLI", value: apps.desktop },
+  ...(apps.hermes == null ? [] : [{ app: "Hermes", value: apps.hermes }]),
+];
+
+export function myParts(me: number | null, apps?: AppShares): Part[] {
+  if (me != null && apps && Math.abs(apps.bb + apps.desktop + (apps.hermes ?? 0) - me) < 1e-8)
+    return appRows(apps);
+  return [{ value: me }];
+}
+
+export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
+  if (!apps || me == null || myParts(me, apps).length < 2) return null;
+  const rows = appRows(apps);
+  return (
+    <span className="aq-apps" aria-label="My usage by app">
+      <span className="aq-app-track" aria-hidden="true">
+        {rows.map(({ app, value }, i) => (
+          <i
+            key={app}
+            className={"aq-source-" + i}
+            title={app + " · " + percent(value, true) + " of plan"}
+            style={{ width: (me ? (100 * value) / me : 0) + "%" }}
+          />
+        ))}
+      </span>
+      <span className="aq-legend">
+        {rows.map(({ app, value }, i) => (
+          <span key={app} title={app + " · " + percent(value, true) + " of plan"}>
+            <span>
+              <i className={"qs-dot aq-source-" + i} />
+              {app}
+            </span>
+            <b>{percent(value, true)}</b>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
 // One scale everywhere: the whole bar is the subscription and the tick is my
 // quota. Known shares come first. A remainder nobody can attribute is hatched,
 // and shares that contradict the reported total are not drawn at all.
@@ -250,7 +293,7 @@ export function UsageBar({
               <i
                 key={i}
                 className={p.person ? personClass(p.person.color) : "aq-me"}
-                title={(p.person?.name ?? selfName) + " " + percent(p.value, true)}
+                title={(p.app ?? p.person?.name ?? selfName) + " " + percent(p.value, true)}
                 style={{ width: p.value + "%" }}
               />
             ))}
@@ -291,6 +334,7 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
           w.me,
           w.cap,
         )}
+      {!folded && plan && <AppList apps={w.apps} me={w.me} />}
       {!folded && w.peers?.map((p, i) => item("peer" + i, personClass(p.color), p.name, p.used, p.cap))}
       {plan && item("rest", "aq-rest", "Others", w.others)}
     </span>
@@ -341,6 +385,11 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
               const shares = shared
                 ? [
+                    ...(!folded && w.apps && plan
+                      ? myParts(w.me, w.apps).flatMap((r) =>
+                          r.app ? [r.app + " " + percent(r.value, true)] : [],
+                        )
+                      : []),
                     ...(folded ? [] : (w.peers ?? [])).map((p) => p.name + " " + percent(p.used, true)),
                     ...(plan ? ["Others " + percent(w.others, true)] : []),
                   ]
@@ -384,7 +433,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       w.source === "budget"
                         ? []
                         : [
-                            { value: "me" in w ? w.me : amount(w) },
+                            ...myParts("me" in w ? w.me : amount(w), w.apps),
                             ...(("peers" in w && w.peers) || []).map((p) => ({
                               value: p.used,
                               person: p,
@@ -555,6 +604,26 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
         </button>
       ) : (
         <UsageGrid windows={data.windows} now={data.now} onSelect={open} folded={folded} />
+      )}
+      {!folded && !!data.guests?.length && (
+        <div className="aq-guests">
+          <small>Hermes · 7d · Separate</small>
+          {data.guests.map((g, i) => (
+            <button
+              type="button"
+              className="aq-brief"
+              key={i}
+              onClick={() => open()}
+              title={g.name + " · " + count(g.tokens) + " tokens"}
+            >
+              <span className="clip">
+                <i className="qs-dot" style={{ background: guestColor(g.hue) }} />
+                {g.name}
+              </span>
+              <strong>{g.requests ? shortCount(g.tokens) + " tok" : "Waiting"}</strong>
+            </button>
+          ))}
+        </div>
       )}
       {!folded &&
         focus &&

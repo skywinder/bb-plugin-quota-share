@@ -1,3 +1,4 @@
 *
 !*.mjs
 !package.json
+!hermes-plugin.zip
