@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.7 — 2026-12-28
+
+### Shared usage bars
+
+- When member estimates exceed the provider reading or the split is still pending, the dashboard and sidebar can now show **Colors by reported tokens**. The bar still ends at the provider’s percentage. The colors compare token counts for the current period, which can differ from each person’s share of the cost.
+- The legend shows counts for each member and linked Hermes usage, even when the sidebar widget is folded. Hover over a segment for the exact count. The token view requires at least two positive counts. Saved readings keep their original shares and date.
+
+### Upgrade
+
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.7'`. For a [new installation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.7/docs/GUIDE.md), use the Git tag or BB ZIP. Keep the same plugin ID and ledger. The display change leaves quotas, pauses, reporting and historical data unchanged. No migration, new invite or upgrade from Hub 0.11.6 is needed. Hermes remains at 1.0.1.
+
+[Compare 0.11.6 with 0.11.7](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.6...v0.11.7)
+
 ## 0.11.6 — 2026-12-27
 
 ### Shared usage

@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.6'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.7'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.6'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.7'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.6/Quota-Share-0.11.6.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.7/Quota-Share-0.11.7.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -29,6 +29,8 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 | Number on the right | How much of the plan the provider says is gone. |
 
 An ≈ marks an estimate. A dash means there is no reliable value. If a percentage is unknown, the token count stays visible. A member shows a dash until the first report in that period.
+
+**Colors by reported tokens** appears when the member estimates conflict with the plan reading or a split is pending and two or more sources have reported tokens. The bar length still shows the provider’s percentage. Each color takes up that source’s share of recorded tokens inside the fill. For example, with 40% of the plan used and counts of 60K, 10K and 30K, the segments span 24%, 4% and 12% of the bar. These widths describe token volume only. Model, output and cache costs vary. Counts may lag or be incomplete. Hover over a segment for exact tokens.
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
