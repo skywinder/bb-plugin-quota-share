@@ -460,6 +460,18 @@ describe("people", () => {
     expect(colors("cat", "d", "e", "f")).toEqual({ cat: 1, d: 3, e: 4, f: 0 });
     expect(colors("cat", "d", "e", "f", "g", "h")).toEqual({ cat: 1, d: 3, e: 4, f: 0, g: 2, h: 5 });
   });
+  it("assigns distinct stable slots beyond the fixed palette", () => {
+    const { peer, connect } = setup();
+    connect();
+    const members = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    const colors = (ids: string[]) => new Map(peer.people(ids).map((p) => [p.member, p.color]));
+    const first = colors(members);
+    expect(new Set(first.values()).size).toBe(members.length);
+    expect(colors([...members].reverse())).toEqual(first);
+    const changed = colors([...members.slice(1), "i"]);
+    expect(changed.get("h")).toBe(first.get("h"));
+    expect(new Set(changed.values()).size).toBe(members.length);
+  });
   it("prefers my private name, falls back to the Hub name and never sends mine", async () => {
     const { peer, connect, send } = setup();
     connect(undefined, { names: { bob: "Bob B." } });

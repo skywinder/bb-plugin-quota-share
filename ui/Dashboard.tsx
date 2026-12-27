@@ -14,7 +14,6 @@ import {
   Glyph,
   IconButton,
   barBreakdown,
-  tokenLabel,
   separateHermes,
   UsageBar,
   remaining,
@@ -25,7 +24,7 @@ import {
   providerName,
 } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
-import { panelUsage, person } from "../distribution.js";
+import { panelUsage, person, tokenReportState } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -389,6 +388,7 @@ function SubscriptionRow({
     apps,
     savedAt: saved?.at,
     memberTokens: d.localTokens,
+    tokenReportState: tokenReportState(w, now),
     hermesTokens: w.remoteUsage?.tokens,
   });
   const over =
@@ -450,7 +450,7 @@ function SubscriptionRow({
               {w.policy.pool ? (w.shared ? "Shared" : "Sync pending") : "Local only"}
             </span>
           )}
-          {d.me != null && !bar.tokenParts && (
+          {d.me != null && (!bar.tokenParts || d.localTokens !== w.tokens) && (
             <span className="qs-tokens" title={count(w.tokens) + " tokens on this device"}>
               {shortCount(w.tokens)} tokens
             </span>
@@ -491,7 +491,7 @@ function SubscriptionRow({
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
-      {bar.tokenParts && <small>{tokenLabel}</small>}
+      {bar.caption && <small>{bar.caption}</small>}
       <div className="line">
         <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} byTokens={!!bar.tokenParts} />
         <button

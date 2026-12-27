@@ -22,7 +22,7 @@ Without Git, [download the plugin ZIP](https://github.com/skywinder/bb-plugin-qu
 
 ## Compare usage
 
-Upgrade your [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.7/hub/README.md) first, then update both installations. In **Settings → Friends**, invite a friend privately. They paste the invitation in Settings and select **Connect and share**. Matching BB accounts sync automatically. Clear the checkbox for view only. Links expire after 15 minutes and work once. They grant no provider access.
+Use a [self-hosted Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.7/hub/README.md) running 0.11.6 or later for automatic matching. In **Settings → Friends**, invite a friend privately. They paste the invitation in Settings and select **Connect and share**. Matching BB accounts sync automatically. Clear the checkbox for view only. Links expire after 15 minutes and work once. They grant no provider access.
 
 **Share** publishes a subscription. **Show** changes your local display. Use **Rename** for local names. To share another account with a connected friend, choose **Share my own account by link** under **Quotas**. They paste the link in **Add subscription** and choose **Add and share** or **View only**.
 

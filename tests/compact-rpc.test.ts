@@ -526,12 +526,17 @@ it("keeps the member total across devices separate from the local token count on
     split: "waiting",
     members: [
       { ...seat, member: "owner" },
-      { ...seat, member: "private-friend" },
+      { ...seat, member: "private-friend", lastSeen: now - 120001 },
     ],
   });
   await plugin(bb);
   const [week, short] = (await read()).windows;
-  expect(week).toMatchObject({ tokens: 100000, memberTokens: 200000, blocked: false });
+  expect(week).toMatchObject({
+    tokens: 100000,
+    memberTokens: 200000,
+    tokenReportState: "delayed",
+    blocked: false,
+  });
   expect(short).not.toHaveProperty("memberTokens");
   expect(JSON.stringify(week)).not.toContain("private-");
 });

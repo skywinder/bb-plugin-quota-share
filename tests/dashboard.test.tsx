@@ -855,6 +855,21 @@ it("shows recorded token colors when projected model estimates exceed the plan",
   expect(page).toContain('class="aq-p0" title="friend · 30,000 tokens" style="width:12%"');
   expect(plain(page)).toContain("30K tok · ≈15% of 15% · Astra assumed");
   expect(plain(page)).toContain("Separate estimates exceed");
+  const aged = (ms: number) =>
+    render({
+      hub: view,
+      windows: [
+        {
+          ...w,
+          start: now - 300000,
+          members: [w.members[0], { ...w.members[1], lastSeen: now - ms }],
+        },
+      ],
+    });
+  expect(aged(120000)).not.toContain("Reports delayed");
+  expect(aged(120001)).toContain("Colors by reported tokens · Reports delayed");
+  expect(aged(300001)).not.toContain("Colors by reported tokens");
+  expect(aged(-1)).not.toContain("Colors by reported tokens");
   for (const change of [{ stale: true }, { end: now }, { source: "budget" as const }])
     expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Colors by reported tokens");
 });

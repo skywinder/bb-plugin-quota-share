@@ -12,7 +12,7 @@ import {
   type QuotaWindow,
 } from "../types.js";
 import type { Act } from "./Usage.js";
-import { Glyph, grouped, personClass, providerName } from "./Compact.js";
+import { ColorDot, Glyph, grouped, providerName } from "./Compact.js";
 import { person } from "../distribution.js";
 import { count, dateTime, percent, shortCount } from "./format.js";
 
@@ -188,10 +188,10 @@ function SubscriptionForm({
     value: string,
     min: number,
     set: (v: string) => void,
-    color: string,
+    color: string | number,
   ) => (
     <label key={id} className="qs-allocation">
-      <i className={"qs-dot " + color} aria-hidden="true" />
+      <ColorDot color={color} />
       {label}
       <span className="qs-percent">
         <input
@@ -276,7 +276,7 @@ function SubscriptionForm({
               quota(m),
               least(m),
               (value) => setEdits((prev) => ({ ...prev, [m]: value })),
-              m === hub?.member ? "aq-me" : personClass(person(hub, m).color),
+              m === hub?.member ? "aq-me" : person(hub, m).color,
             ),
           )
         ) : (
@@ -794,7 +794,7 @@ function PersonRow({
     </>
   ) : (
     <>
-      <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
+      <ColorDot color={p.color} />
       <strong>{p.name}</strong>{" "}
       <small className={online ? "good" : ""}>
         {online

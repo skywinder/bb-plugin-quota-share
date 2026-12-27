@@ -379,6 +379,7 @@ export type CompactWindow = Pick<
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
   memberTokens?: number;
+  tokenReportState?: "delayed" | "invalid";
   hermesTokens?: number;
   hermesEstimate?: number;
   savedAt?: number;

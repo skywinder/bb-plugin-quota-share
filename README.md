@@ -65,7 +65,7 @@ bb quota-share-peers history --days 30 --json
 
 1. [Set up a Hub](hub/README.md) and connect your BB.
 2. In **Settings → Friends** select **Invite**, then **Send…** or **Copy invite**. The message contains one link that works once for 15 minutes.
-3. The recipient pastes the link or the code and HTTPS address in **Settings → Join a Hub** and selects **Connect and share**. Version 0.11.6 matches invited accounts automatically on sync, including accounts that BB loads later. Clear **Share matching BB subscriptions** for view only.
+3. The recipient pastes the link or the code and HTTPS address in **Settings → Join a Hub** and selects **Connect and share**. Since 0.11.6, the plugin matches invited accounts automatically on sync, including accounts that BB loads later. Clear **Share matching BB subscriptions** for view only.
 
 Several people can share a subscription. In **Settings → Friends** everyone can **Rename** the others. That name is a private label on this BB. On Hub 0.8, the device granted `HUB_ADMIN` also gets **Add person** and **Remove**. A new person's quota comes from the free share first and then from that device owner's own quota. The Hub shares the name entered when the person is added with the members of their pools.
 

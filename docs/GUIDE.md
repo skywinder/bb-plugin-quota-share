@@ -22,7 +22,7 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 | Mark | Meaning |
 | --- | --- |
 | Green, **Me** | Your estimated usage in points of the whole plan, next to your quota. |
-| Another color, a person's name | What that person reported, next to their quota. The color stays with them. From the sixth person on, people share one neutral color. |
+| Another color, a person's name | What that person reported, next to their quota. The color stays with them. Larger groups get additional colors. |
 | Grey, **Others** | The rest of the reported total. It can include your own untracked work, other clients, gaps and rounding. |
 | Lime green | Plan usage that cannot be attributed yet, including any increase since the last shared reading. |
 | Tick | Your quota. |
@@ -30,7 +30,7 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 
 An ≈ marks an estimate. A dash means there is no reliable value. If a percentage is unknown, the token count stays visible. A member shows a dash until the first report in that period.
 
-**Colors by reported tokens** appears when the member estimates conflict with the plan reading or a split is pending and two or more sources have reported tokens. The bar length still shows the provider’s percentage. Each color takes up that source’s share of recorded tokens inside the fill. For example, with 40% of the plan used and counts of 60K, 10K and 30K, the segments span 24%, 4% and 12% of the bar. These widths describe token volume only. Model, output and cache costs vary. Counts may lag or be incomplete. Hover over a segment for exact tokens.
+**Colors by reported tokens** appears when the member estimates conflict with the plan reading or a split is pending and two or more sources have reported tokens. The bar length still shows the provider’s percentage. Each color takes up that source’s share of recorded tokens inside the fill. For example, with 40% of the plan used and counts of 60K, 10K and 30K, the segments span 24%, 4% and 12% of the bar. These widths describe token volume only. Model, output and cache costs vary. Counts may be incomplete. **Reports delayed** means a token report is over two minutes old. The provider reading has its own three-minute freshness limit. Hover over a segment for exact tokens.
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 

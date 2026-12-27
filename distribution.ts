@@ -3,6 +3,18 @@ import { displayModel } from "./weights.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
 
+// Member counters accumulate until reset. They remain useful after their
+// prices expire, but the legend should flag a late report in either view.
+export function tokenReportState(w: QuotaWindow, now: number) {
+  let delayed = false;
+  for (const { tokens, lastSeen } of w.members) {
+    if (!tokens) continue;
+    if (lastSeen == null || lastSeen < w.start || lastSeen > now) return "invalid";
+    if (now - lastSeen > 120_000) delayed = true;
+  }
+  return delayed ? "delayed" : undefined;
+}
+
 // Hub counters lack the peer's input/cache/output mix. Use the observed
 // points per token for the *same* model on this device. Do not price an
 // unknown model, assign the residual to a person, or use their quota.

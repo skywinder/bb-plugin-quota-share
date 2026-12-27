@@ -310,6 +310,46 @@ it("colors the actual plan fill by reported tokens when estimates disagree or ar
   }
 });
 
+it("uses the same extra colors for bar segments and member dots", () => {
+  const peers = Array.from({ length: 8 }, (_, i) => ({ ...peer(i, null), tokens: 10000 }));
+  const html = render([{ ...disputed, peers }]);
+  for (const color of [6, 7]) {
+    const tint = html.match(new RegExp('class="aq-p' + color + '"[^>]*background:([^"]+)'))?.[1];
+    expect(tint).toMatch(/^hsl/);
+    expect(html).toContain('class="qs-dot aq-p' + color + '" style="background:' + tint + '"');
+  }
+  expect(new Set([...html.matchAll(/background:(hsl[^"]+)/g)].map((m) => m[1])).size).toBe(2);
+});
+
+it("includes the last fresh poll but skips a late or future poll", () => {
+  const view = (age: number) => render([{ ...disputed, start: now - 300000, asOf: now - age }]);
+  expect(view(180000)).toContain("Colors by reported tokens");
+  expect(view(180001)).not.toContain("Colors by reported tokens");
+  expect(view(-1)).not.toContain("Colors by reported tokens");
+});
+
+it("keeps a partial split with a valid sum when the app subtotals do not agree", () => {
+  const html = render([
+    {
+      ...disputed,
+      split: "partial",
+      me: 20,
+      apps: { bb: 10, desktop: 5, hermes: 2 },
+    },
+  ]);
+  expect(html).not.toContain("Colors by reported tokens");
+  expect(html).toContain('class="aq-me" title="Me ≈20%" style="width:20%"');
+  expect(html).toContain('class="aq-p1" title="P1 ≈15%" style="width:15%"');
+  expect(html).toContain('class="aq-unknown" style="width:5%"');
+});
+
+it("marks delayed token reports and excludes reports outside the period", () => {
+  expect(text(render([{ ...disputed, tokenReportState: "delayed" }], true))).toContain(
+    "Colors by reported tokens · Reports delayed",
+  );
+  expect(render([{ ...disputed, tokenReportState: "invalid" }])).not.toContain("Colors by reported tokens");
+});
+
 it("never repaints valid, dated or unrelated readings from today's token ratios", () => {
   for (const change of [
     { me: 20, others: 5 },

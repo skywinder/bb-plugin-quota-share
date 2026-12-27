@@ -506,8 +506,8 @@ export class Peer {
   private labels(c: Connection): Labels {
     return this.ledger.get<Labels>("people:" + c.url) ?? { names: {}, slots: {} };
   }
-  // Everyone but me. A color never moves while its person is around, and one is
-  // reused only when the palette runs out. Beyond that, people share the last slot.
+  // Keep the five standard slots across reconnects. Extra members get
+  // distinct slots too, without moving anyone who is still present.
   people(members: Iterable<string>): Person[] {
     const c = this.connection();
     if (!c) return [];
@@ -522,17 +522,28 @@ export class Peer {
     );
     present.delete(c.member);
     const { names, slots } = this.labels(c);
-    const next = { ...slots };
+    const next = Object.fromEntries(
+      Object.entries(slots).filter(([m, slot]) => slot < PALETTE || present.has(m)),
+    );
+    const used = new Set(Object.values(next));
+    const gone = Object.keys(next).filter((m) => !present.has(m));
+    let extra = PALETTE;
     for (const member of [...present].sort()) {
-      if (next[member] !== undefined) continue;
-      const free = () =>
-        Array.from({ length: PALETTE }, (_, i) => i).find((i) => !Object.values(next).includes(i));
-      if (free() === undefined) {
-        const gone = Object.keys(next).find((m) => !present.has(m));
-        if (gone) delete next[gone];
+      if (Object.hasOwn(next, member)) continue;
+      let slot = 0;
+      while (slot < PALETTE && used.has(slot)) slot++;
+      if (slot === PALETTE) {
+        const reuse = gone.shift();
+        if (reuse !== undefined) {
+          slot = next[reuse];
+          delete next[reuse];
+        } else {
+          while (used.has(extra)) extra++;
+          slot = extra++;
+        }
       }
-      const slot = free();
-      if (slot !== undefined) next[member] = slot;
+      next[member] = slot;
+      used.add(slot);
     }
     if (JSON.stringify(next) !== JSON.stringify(slots))
       this.ledger.set("people:" + c.url, { names, slots: next });
@@ -540,7 +551,7 @@ export class Peer {
       .map((member) => ({
         member,
         name: names[member] ?? c.names?.[member] ?? member,
-        color: next[member] ?? PALETTE,
+        color: next[member],
       }))
       .sort((a, b) => a.color - b.color || a.member.localeCompare(b.member));
   }

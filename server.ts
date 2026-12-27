@@ -29,7 +29,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { panelUsage, waitingPeers } from "./distribution.js";
+import { panelUsage, tokenReportState, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -244,6 +244,7 @@ const compact = z.strictObject({
         assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
         memberTokens: amount.optional(),
+        tokenReportState: z.enum(["delayed", "invalid"]).optional(),
         savedAt: amount.optional(),
         hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
@@ -599,6 +600,7 @@ export default async function plugin(bb: BbPluginApi) {
       windows: visible.map((w) => {
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
+        const reportState = !saved && tokenReportState(w, now);
         const apps = saved ? saved.apps : w.apps;
         const people = [
           ...peers.map(({ name, color, used, tokens, cap, assumedAstra }) => ({
@@ -619,6 +621,7 @@ export default async function plugin(bb: BbPluginApi) {
         return {
           ...windowSummary.parse(w),
           ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
+          ...(reportState && { tokenReportState: reportState }),
           ...("assumedAstra" in d && d.assumedAstra && { assumedAstra: true }),
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),

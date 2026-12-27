@@ -227,8 +227,20 @@ export function badge(data: CompactSnapshot) {
 }
 
 const bounded = (n: number) => Math.max(0, Math.min(100, n));
-// People keep their own color. Everyone beyond the palette shares a neutral one.
-export const personClass = (color: number) => "aq-p" + Math.min(color, 5);
+// Keep the original palette. Space additional hues by the golden angle.
+const personClass = (color: number) => "aq-p" + color;
+const extraColor = (slot?: number) =>
+  slot != null && slot > 5 ? guestColor((285 + (slot - 6) * 137.508) % 360) : undefined;
+export function ColorDot({ color }: { color: string | number }) {
+  const member = typeof color === "number";
+  return (
+    <i
+      aria-hidden="true"
+      className={"qs-dot " + (member ? personClass(color) : color)}
+      style={member ? { background: extraColor(color) } : undefined}
+    />
+  );
+}
 export type Part = { value: number | null; app?: string; person?: Pick<Person, "name" | "color"> };
 export const guestColor = (hue: number) => "hsl(" + hue + " 78% 57%)";
 const appRows = (apps: AppShares) => [
@@ -279,17 +291,21 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
 }
 
 type TokenPart = Pick<Part, "person" | "app"> & { tokens: number };
-export const tokenLabel = "Colors by reported tokens";
+const tokenLabel = "Colors by reported tokens";
 
 // Keep the plan meter and its tick on their original scale. When percentages
 // cannot describe the fill, only the relative colors use the recorded counts.
-type BarReading = Pick<CompactWindow, "me" | "peers" | "apps" | "savedAt" | "memberTokens" | "hermesTokens">;
+type BarReading = Pick<
+  CompactWindow,
+  "me" | "peers" | "apps" | "savedAt" | "memberTokens" | "hermesTokens" | "tokenReportState"
+>;
 export function barBreakdown(w: Row, now: number, reading: BarReading) {
   const { me, peers = [], apps, savedAt, memberTokens: local = w.tokens, hermesTokens: hermes } = reading;
   const parts =
     w.source === "budget" ? [] : [...myParts(me, apps), ...peers.map((p) => ({ value: p.used, person: p }))];
   if (
     !w.shared ||
+    reading.tokenReportState === "invalid" ||
     savedAt != null ||
     w.source === "budget" ||
     w.split === "incompatible" ||
@@ -309,7 +325,7 @@ export function barBreakdown(w: Row, now: number, reading: BarReading) {
 
   const sum = parts.reduce((n, p) => n + (p.value ?? 0), 0);
   const pending =
-    w.split === "waiting" &&
+    w.split != null &&
     ((local > 0 && !me) ||
       peers.some((p) => p.tokens && !p.used) ||
       (hermes && !separateHermes(me, apps)?.hermes && !peers.some((p) => p.used)));
@@ -321,7 +337,9 @@ export function barBreakdown(w: Row, now: number, reading: BarReading) {
     { app: "Hermes", tokens: hermes ?? 0 },
     ...peers.map((p) => ({ person: p, tokens: p.tokens ?? 0 })),
   ].filter((p) => Number.isSafeInteger(p.tokens) && p.tokens > 0);
-  return tokenParts.length >= 2 ? { parts, tokenParts } : { parts };
+  if (tokenParts.length < 2) return { parts };
+  const caption = tokenLabel + (reading.tokenReportState === "delayed" ? " · Reports delayed" : "");
+  return { parts, tokenParts, caption };
 }
 
 export function UsageBar({
@@ -329,6 +347,7 @@ export function UsageBar({
   latestTotal,
   parts = [],
   tokenParts,
+  caption,
   selfName = "Me",
   attributed = false,
   cap,
@@ -339,6 +358,7 @@ export function UsageBar({
   latestTotal?: number;
   parts?: Part[];
   tokenParts?: TokenPart[];
+  caption?: string;
   selfName?: string;
   attributed?: boolean;
   cap: number | null;
@@ -368,7 +388,7 @@ export function UsageBar({
       aria-valuemin={meter ? 0 : undefined}
       aria-valuemax={meter ? 100 : undefined}
       aria-valuenow={meter ? current : undefined}
-      aria-valuetext={meter ? percent(current) + (tokens ? " · " + tokenLabel : "") : undefined}
+      aria-valuetext={meter ? percent(current) + (caption ? " · " + caption : "") : undefined}
     >
       {known && (
         <span className="aq-fill">
@@ -383,7 +403,7 @@ export function UsageBar({
                   (p.app ?? p.person?.name ?? selfName) +
                   (p.tokens != null ? " · " + count(p.tokens) + " tokens" : " " + percent(p.value, true))
                 }
-                style={{ width: p.value + "%" }}
+                style={{ width: p.value + "%", background: extraColor(p.person?.color) }}
               />
             ))}
           {left > 1e-6 && (
@@ -413,14 +433,14 @@ function SharedUsage({ w, folded, byTokens }: { w: CompactWindow; folded: boolea
   const separate = (plan && separateHermes(w.me, w.apps)) || undefined;
   const item = (
     key: string,
-    color: string,
+    color: string | number,
     name: string,
     used: number | null,
     cap?: number,
     tokens?: number,
   ) => (
     <span key={key} title={tokens == null ? undefined : count(tokens) + " tokens"}>
-      <i aria-hidden="true" className={"qs-dot " + color} />
+      <ColorDot color={color} />
       <span className="clip">{name}</span>
       <strong>
         {(used == null || byTokens) && tokens != null
@@ -459,7 +479,7 @@ function SharedUsage({ w, folded, byTokens }: { w: CompactWindow; folded: boolea
           w.memberTokens ?? w.tokens,
         )}
       {!folded && plan && !separate && <AppList apps={w.apps} me={w.me} />}
-      {(separate || ((!folded || byTokens) && w.hermesTokens != null && w.apps?.hermes == null)) &&
+      {(separate || (w.hermesTokens != null && (byTokens || (!folded && w.apps?.hermes == null)))) &&
         item(
           "hermes",
           "aq-source-2",
@@ -472,7 +492,7 @@ function SharedUsage({ w, folded, byTokens }: { w: CompactWindow; folded: boolea
         w.peers?.map((p, i) =>
           item(
             "peer" + i,
-            personClass(p.color),
+            p.color,
             p.name + (p.assumedAstra && (!byTokens || !folded) ? " · Astra assumed" : ""),
             p.used,
             separate ? undefined : p.cap,
@@ -531,7 +551,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const byTokens = !!bar.tokenParts;
               const shares = bar.tokenParts
                 ? [
-                    tokenLabel,
+                    bar.caption,
                     ...bar.tokenParts.map(
                       (p) =>
                         (p.person?.name ?? p.app ?? selfName ?? "Me") + " " + count(p.tokens) + " tokens",
@@ -612,7 +632,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   </span>
                   {byTokens && (
                     <span className="aq-stamp">
-                      {tokenLabel}
+                      {bar.caption}
                       {!folded && partial(w) && " · Partial"}
                     </span>
                   )}

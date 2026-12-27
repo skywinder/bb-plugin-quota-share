@@ -1,6 +1,6 @@
 import { Info } from "./Info.js";
 import { waitingPeers, type distribution } from "../distribution.js";
-import { personClass, separateHermes } from "./Compact.js";
+import { ColorDot, separateHermes } from "./Compact.js";
 import type { Dashboard, QuotaWindow } from "../types.js";
 import { count, percent, dateTime, portionPercent, shortCount } from "./format.js";
 
@@ -45,7 +45,7 @@ export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
     w.modelEstimate || separate ? portionPercent(value, true) : percent(value, true);
   const figure = (
     name: string,
-    kind: string,
+    kind: string | number,
     value: string,
     cap?: number,
     report?: number | string,
@@ -53,7 +53,7 @@ export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
     assumed?: boolean,
   ) => (
     <span key={kind + name} title={typeof report === "number" ? count(report) + " tokens" : report}>
-      <i aria-hidden="true" className={"qs-dot " + kind} />
+      <ColorDot color={kind} />
       {name}{" "}
       {byTokens && typeof report === "number" && !value.endsWith(" tok") ? (
         <>
@@ -91,7 +91,7 @@ export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
       {d.peers.map((p) =>
         figure(
           p.name,
-          personClass(p.color),
+          p.color,
           p.used == null && !(standalone && recent(p.lastSeen) && p.independent != null)
             ? shortCount(p.tokens) + " tok"
             : share(p.used ?? p.independent ?? null),
@@ -101,7 +101,7 @@ export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
           !saved && p.used != null && p.assumedAstra,
         ),
       )}
-      {waiting.map((p) => figure(p.name, personClass(p.color), "—", p.cap, "No usage report yet"))}
+      {waiting.map((p) => figure(p.name, p.color, "—", p.cap, "No usage report yet"))}
       <span className="qs-rest">
         {!byTokens && d.others != null && figure("Others", "aq-rest", share(d.others))}
         <Info label={note ? "Who used what · " + note : "Who used what"}>
