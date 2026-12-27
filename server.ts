@@ -204,6 +204,7 @@ const windowSummary = z.object({
   used: nullable,
   personalUsed: nullable,
   localEstimate: amount.max(100).optional(),
+  partialLocal: z.boolean().optional(),
   cap: amount,
   allowance: amount,
   source: z.enum(["calibrated", "budget", "unknown", "automatic"]),
@@ -584,7 +585,7 @@ export default async function plugin(bb: BbPluginApi) {
           label: displayLabel(w.label),
           stale: isStale(w, now),
           action: w.policy.action ?? "wait",
-          partial: !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
+          partial: !!w.partialLocal || !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
           estimated: w.localEstimate != null || w.estimate?.reliable === false,
           ...(people.length && { peers: people }),
@@ -608,6 +609,8 @@ export default async function plugin(bb: BbPluginApi) {
         reportRate,
         reportApps,
         meterCosts,
+        verifiedCosts,
+        localPortions,
         waitingAlone,
         ...w
       }) => ({

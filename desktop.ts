@@ -24,6 +24,14 @@ type BBStep = Stat & {
   session: string;
   native: string | null;
 };
+// Index the display-only evidence by meter band and the exact ledger row.
+export type VerifiedCosts = {
+  bands: Map<number, Map<string, number>>;
+  incomplete: Set<number>;
+  unlocated: boolean;
+};
+export const sessionKey = (r: Pick<Session, "threadId" | "session" | "model">) =>
+  JSON.stringify([r.threadId, r.session, r.model]);
 type Parsed = Awaited<ReturnType<typeof parseRollout>>;
 type FileData = { row: Native; data: Parsed };
 // Only counters and pseudonyms are persisted. No native paths, titles, account or turn IDs.
@@ -421,6 +429,7 @@ export class DesktopUsage {
     family: string | undefined,
     now: number,
     meterCosts?: Map<number, number>,
+    verifiedCosts?: VerifiedCosts,
   ): MacUsage | undefined {
     if (!s.policy.includeDesktop || s.provider !== "codex") return;
     const state = this.saved(s.key);
@@ -467,13 +476,20 @@ export class DesktopUsage {
     const grouped = new Map<string, Session>();
     // Unattributed steps outside the verified account/window stay excluded.
     // Their presence marks the report partial, but does not invalidate known bands.
-    let completeMeter =
+    const aligned =
       win.checkedAt === p.asOf &&
-      (!win.skipped || !!s.policy.shareCalibrated) &&
       !win.partial &&
       !win.counterGaps &&
       !state?.failed &&
       now - win.checkedAt <= 180000;
+    // A missing step can make a band too cheap to use as a rate sample.
+    // Its verified neighbours still contribute to the displayed usage.
+    const markGap = (meter?: number) => {
+      if (!aligned || !verifiedCosts) return;
+      if (meter == null) verifiedCosts.unlocated = true;
+      else verifiedCosts.incomplete.add(Math.floor(meter));
+    };
+    let completeMeter = aligned && (!win.skipped || !!s.policy.shareCalibrated);
     for (const e of win.entries) {
       if (family && !matchesModel(e.model, family)) continue;
       const candidates = byTokens.get(e.tokens);
@@ -485,23 +501,39 @@ export class DesktopUsage {
         ) ?? -1;
       // BB owns its post-install events even before its stream catches up.
       if (match < 0 && !e.desktop && e.at >= installed) {
+        markGap(e.meter);
         mac.skipped++;
         mac.skippedTokens += e.tokens;
         mac.status = "partial";
         continue;
       }
+      const origin = e.desktop ? "desktop" : "bb-history";
+      const local = { threadId: origin + "-" + e.key, session: e.key, model: e.model };
       // Count the verified native step once, including steps matched to BB.
       // Keep meter history local and aligned to the provider poll.
       if (
         meterCosts &&
-        completeMeter &&
+        (completeMeter || (aligned && verifiedCosts)) &&
         (e.model !== "codex-auto-review" || s.policy.modelWeights?.[e.model])
       ) {
         const cost = weightedUnits(e, s.policy.weights, s.policy.modelWeights);
-        if (e.meter == null || cost == null || !Number.isFinite(cost)) completeMeter = false;
-        else if (cost > 0) {
+        if (e.meter == null || cost == null || !Number.isFinite(cost)) {
+          completeMeter = false;
+          markGap(e.meter);
+        } else if (cost > 0) {
           const band = Math.floor(e.meter);
-          meterCosts.set(band, (meterCosts.get(band) ?? 0) + cost);
+          if (completeMeter) meterCosts.set(band, (meterCosts.get(band) ?? 0) + cost);
+          // A gap elsewhere in BB must not erase the steps we can verify.
+          // This subset is solely for the local panel. Require exact counts
+          // even when a native session ID was available for deduplication.
+          const bb = candidates?.[match];
+          if (bb && !sameCounts(bb, e)) markGap(e.meter);
+          else if (verifiedCosts) {
+            const key = sessionKey(bb ?? local);
+            const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();
+            rows.set(key, (rows.get(key) ?? 0) + cost);
+            verifiedCosts.bands.set(band, rows);
+          }
         }
       }
       if (match >= 0) {
@@ -513,16 +545,13 @@ export class DesktopUsage {
       if (e.desktop) mac.desktopTokens += e.tokens;
       else mac.bbTokens += e.tokens;
       if (e.model === "codex-auto-review") mac.reviewTokens += e.tokens;
-      const origin = e.desktop ? "desktop" : "bb-history";
-      const key = JSON.stringify([origin, e.key, e.model]);
+      const key = sessionKey(local);
       const row: Session = grouped.get(key) ?? {
         origin,
-        threadId: origin + "-" + e.key,
-        session: e.key,
+        ...local,
         title: e.desktop ? "Codex outside BB" : "BB before install",
         last: 0,
         eventCount: 0,
-        model: e.model,
         tokens: 0,
         input: 0,
         output: 0,
@@ -560,8 +589,10 @@ export class DesktopUsage {
               Math.abs(r.at - step.at) <= 1000 &&
               sameCounts(r, step),
           );
-          if (match < 0) completeMeter = false;
-          else skipped.splice(match, 1);
+          if (match < 0) {
+            completeMeter = false;
+            markGap();
+          } else skipped.splice(match, 1);
         }
       }
       if (!completeMeter || skipped.length || mac.skipped !== win.skipped) meterCosts.clear();

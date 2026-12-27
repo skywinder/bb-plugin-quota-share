@@ -1,7 +1,8 @@
 import type { QuotaWindow, Stat } from "./types.js";
 import { STALE_MS, units, type Ledger, type LocalWindow } from "./ledger.js";
+import { sessionKey } from "./desktop.js";
 import { personalForecast } from "./personal.js";
-import { autoEstimate, localShare, weightedUnits } from "./estimate.js";
+import { autoEstimate, bandShare, localReading, weightedUnits } from "./estimate.js";
 
 // A linear projection of provider-wide consumption. Only the provider's clock
 // and a dated, recognizable window are suitable for this calculation.
@@ -93,10 +94,101 @@ export function displayAtPoll(w: LocalWindow, prior?: LocalWindow): LocalWindow 
   return { ...prior, blocked: w.blocked, warning: w.warning };
 }
 
+// Allocate exactly the completed bands used by the meter. Use the original
+// band cost so an unverified step cannot be charged to a different session.
+function bandPortions(w: LocalWindow, points: Map<number, number>, totals: Map<number, number>) {
+  const bySession = new Map<string, number>();
+  for (const [band, amount] of points) {
+    for (const [key, cost] of w.verifiedCosts?.bands.get(band) ?? []) {
+      const part = (amount * cost) / totals.get(band)!;
+      bySession.set(key, (bySession.get(key) ?? 0) + part);
+    }
+  }
+  return bySession;
+}
+
+// Attach these to panel rows only. A newer turn cannot inherit the share
+// of an earlier one, even when both models are the same.
+function displayPortions(w: LocalWindow) {
+  const bySession = w.localPortions;
+  if (!bySession) return w;
+  const byModel = new Map<string, number>();
+  const sessions = w.sessions.map((row) => {
+    const portion = bySession.get(sessionKey(row));
+    if (portion == null) return row;
+    byModel.set(row.model, (byModel.get(row.model) ?? 0) + portion);
+    return { ...row, portion };
+  });
+  const models = w.models.map((row) => {
+    const portion = byModel.get(row.model);
+    return portion == null ? row : { ...row, portion };
+  });
+  return { ...w, sessions, models };
+}
+
+function partialReading(w: LocalWindow, plan: string) {
+  if (!w.verifiedCosts) return;
+  const totals = new Map<number, number>();
+  for (const [band, rows] of w.verifiedCosts.bands)
+    totals.set(
+      band,
+      [...rows.values()].reduce((sum, n) => sum + n, 0),
+    );
+  const estimate = bandShare(w, plan, totals, w.verifiedCosts);
+  if (!estimate) return;
+  return displayPortions({
+    ...w,
+    localPortions: bandPortions(w, estimate.points, totals),
+    localEstimate: estimate.used,
+    partialLocal: true,
+  });
+}
+
 // The first matching Hub split can arrive after a new turn has already
 // started. Rebuild that exact poll just as Peer.align does for uploads.
 // A fresh heartbeat can also change lastSeen without changing token totals.
 export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow, member?: string) {
+  if (
+    member &&
+    w.waitingAlone &&
+    w.split === "waiting" &&
+    w.mac?.checkedAt &&
+    w.localEstimate == null &&
+    w.source === "unknown" &&
+    w.deviceShare === 100 &&
+    !w.calibrating &&
+    !w.stale &&
+    !w.inactive &&
+    w.asOf &&
+    w.end &&
+    w.asOf >= w.start &&
+    w.asOf < w.end &&
+    (w.incomplete ||
+      w.mac.status === "partial" ||
+      w.verifiedCosts?.incomplete.size ||
+      w.verifiedCosts?.unlocated ||
+      (prior?.partialLocal && w.mac.checkedAt < w.asOf))
+  ) {
+    if (w.verifiedCosts && w.mac.checkedAt === w.asOf) {
+      const partial = partialReading(w, ledger.find(w.subscription)?.planLabel ?? "");
+      if (partial) return partial;
+    }
+    // Provider and native polls finish separately. While scanning the same
+    // unchanged meter, keep the previous panel with its original timestamp.
+    if (
+      prior?.partialLocal &&
+      prior.asOf === w.mac.checkedAt &&
+      prior.asOf < w.asOf &&
+      w.asOf - prior.asOf < 120_000 &&
+      prior.id === w.id &&
+      prior.total === w.total &&
+      prior.cap === w.cap &&
+      prior.members.length === w.members.length &&
+      prior.members.every((m, i) => m.member === w.members[i].member && m.cap === w.members[i].cap) &&
+      JSON.stringify(prior.policy) === JSON.stringify(w.policy)
+    )
+      return { ...prior, blocked: w.blocked, warning: w.warning };
+  }
   // While a peer is absent, rebuild the *same* local poll for display.
   // Its denominator and its app shares must never come from different turns.
   if (
@@ -112,9 +204,15 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
     if (poll?.reportApps && poll.waitingAlone && poll.total === w.total) {
       const aligned = withInsights(ledger, poll);
       if (aligned.apps && aligned.localEstimate != null)
-        return { ...w, apps: aligned.apps, localEstimate: aligned.localEstimate };
+        return displayPortions({
+          ...w,
+          apps: aligned.apps,
+          localEstimate: aligned.localEstimate,
+          localPortions: aligned.localPortions,
+        });
     }
   }
+  if (w.localEstimate != null) return displayPortions(w);
   const cached = displayAtPoll(w, prior);
   if (
     cached !== w ||
@@ -179,7 +277,21 @@ export function withInsights(
       for (const model of Object.keys(estimate.byModel)) estimate.byModel[model] *= factor;
       estimate = { ...estimate, used, reliable: false };
     } else {
-      let local = w.waitingAlone ? localShare(w, plan, estimate) : undefined;
+      const reading = w.waitingAlone ? localReading(w, plan, estimate) : undefined;
+      let local = reading?.used;
+      let localPortions: Map<string, number> | undefined;
+      if (reading?.points && w.meterCosts) {
+        localPortions = bandPortions(w, reading.points, w.meterCosts);
+      } else if (reading && estimate) {
+        // The unclipped fallback is exactly the model cost / plan rate.
+        // Freeze it at this poll, before adding any remote agent's spend.
+        localPortions = new Map();
+        for (const row of w.sessions) {
+          if (!Object.hasOwn(estimate.byModel, row.model)) continue;
+          const cost = weightedUnits(row, w.policy.weights, w.policy.modelWeights);
+          if (cost != null) localPortions.set(sessionKey(row), cost / estimate.unitsPerPoint);
+        }
+      }
       // A BB turn may land between polls, or the native scan may still be
       // catching up to a rising meter. Keep the last local estimate for
       // display only until the scan completes, not after a meter decrease.
@@ -209,6 +321,7 @@ export function withInsights(
             previous.mac?.checkedAt === w.mac.checkedAt))
       ) {
         local = previous.localEstimate;
+        localPortions = previous.localPortions;
       }
       const apps = w.reportApps;
       if (
@@ -224,6 +337,7 @@ export function withInsights(
       w = {
         ...w,
         ...(local != null && { localEstimate: local }),
+        ...(localPortions && { localPortions }),
         used: null,
         personalUsed: null,
         split: w.split === "incompatible" ? w.split : "waiting",

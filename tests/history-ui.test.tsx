@@ -46,13 +46,15 @@ describe("Local history view", () => {
     expect(html).toContain("Peak · ");
     expect(render({ since: data.start })).toContain("gaps in log");
   });
-  it("normalizes cache reads against all input, keeps reasoning in output and groups a multi-model session", () => {
+  it("shows token proportions for all categories and groups a multi-model session", () => {
     const html = render();
-    expect(html).toContain("80%");
-    expect(html).toContain("Output · 30");
+    expect(html).toContain("Cache read <b>66.7%</b>");
+    expect(html).toContain("Output <b>10%</b>");
+    expect(html).toContain("Reasoning <b>6.7%</b>");
+    expect(html).not.toContain("Output · 30");
     expect(html).toContain("Sessions · 2");
     expect(html).toContain("Models · 2");
-    expect(html).toMatch(/&lt;Demo&gt;<\/button><strong>120<\/strong>/);
+    expect(html).toMatch(/&lt;Demo&gt;<\/button><strong>66.7%<\/strong>/);
     expect(html).not.toContain("<Demo>");
   });
   it("recalculates search results across model or title matches", () => {

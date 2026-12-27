@@ -1,4 +1,4 @@
-import { Info } from "./Info.js";
+import { TokenMix } from "./TokenMix.js";
 import { useState } from "react";
 import type { History } from "../history.js";
 import type { Session, Stat } from "../types.js";
@@ -104,10 +104,6 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
   const [query, setQuery] = useState("");
   const rows = query.trim() ? filterHistory(data.sessions, query) : data;
   const sum = (k: (typeof categories)[number]) => data.models.reduce((n, m) => n + m[k], 0);
-  const input = sum("input"),
-    reads = sum("cacheRead"),
-    writes = sum("cacheWrite");
-  const cache = ratio(reads, input + reads + writes);
   const model = data.models[0];
   const sessions = new Map<string, { row: Session; tokens: number }>();
   for (const row of data.sessions) {
@@ -145,23 +141,17 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
                 <small>BB tokens</small>
                 <div className="num">{count(data.tokens)}</div>
               </div>
-              <div>
-                <small>
-                  Cached input{" "}
-                  <Info label="Cached input">
-                    Cache reads as a share of all input, including cache writes.
-                  </Info>
-                </small>
-                <div className="num">{percent(cache)}</div>
-              </div>
             </div>
+            <TokenMix
+              row={{
+                input: sum("input"),
+                cacheRead: sum("cacheRead"),
+                cacheWrite: sum("cacheWrite"),
+                output: sum("output"),
+                reasoning: sum("reasoning"),
+              }}
+            />
             <Days data={data} />
-            <div className="line note">
-              <span>Uncached input · {count(input)}</span>
-              <span>Cache reads · {count(reads)}</span>
-              <span>Cache writes · {count(writes)}</span>
-              <span>Output · {count(sum("output"))}</span>
-            </div>
             <div className="columns divide">
               {top && (
                 <div>
@@ -175,7 +165,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
                     >
                       {top.row.title || top.row.threadId}
                     </button>
-                    <strong>{shortCount(top.tokens)}</strong>
+                    <strong>{percent(ratio(top.tokens, data.tokens))}</strong>
                   </div>
                 </div>
               )}
@@ -186,7 +176,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
                     <span className="clip" title={model.model}>
                       {model.model}
                     </span>
-                    <strong>{shortCount(model.tokens)}</strong>
+                    <strong>{percent(ratio(model.tokens, data.tokens))}</strong>
                   </div>
                 </div>
               )}
@@ -209,7 +199,12 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
             </small>
           )}
           {!!rows.sessions.length && (
-            <Breakdown sessions={rows.sessions} models={rows.models} openThread={openThread} />
+            <Breakdown
+              sessions={rows.sessions}
+              models={rows.models}
+              historyTokens={data.tokens}
+              openThread={openThread}
+            />
           )}
         </div>
       )}

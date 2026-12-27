@@ -193,6 +193,7 @@ export type QuotaWindow = {
   };
   // Display only, never reported or used for enforcement.
   localEstimate?: number;
+  partialLocal?: boolean;
   personalForecast?: QuotaWindow["forecast"];
   forecast?: { perHour: number; projected: number; exhaustion: number | null };
   warning?: boolean;
@@ -342,6 +343,8 @@ export type CompactWindow = Pick<
   | "used"
   | "personalUsed"
   | "localEstimate"
+  | "partialLocal"
+  | "split"
   | "cap"
   | "allowance"
   | "source"

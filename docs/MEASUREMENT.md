@@ -18,11 +18,19 @@ Suppose a provider reports **60% used**. Your personal allocation is **50%** of 
 
 If a friend later reports ≈10 points for the same window, **Others** falls to ≈26 points. This remainder can include work on other devices, missing events and imperfect estimates. Treat it as unattributed usage. A member's share of the group's **tokens** has a different denominator, the sum of tokens reported to Hub for that window.
 
+### Sessions and models
+
+In **Details**, **Plan (My usage)** shows the estimated share of the full subscription for the current period, then the share of your own usage in parentheses. For example, a row that used 6 points of the plan out of your 24 points shows **≈6% (25%)**, regardless of your assigned cap. **Budget (My usage)** uses your configured local budget as the first denominator. Linked agents or other devices may account for the rest. **Est. usage** uses relative model costs on this device when there is no personal reading. Rows without a rate show a dash. **My tokens** uses token counts when no usage estimate is available and in History. Expanding the list or filtering history keeps the same period total.
+
+The expanded bar shows the composition of that row’s tokens. Cache reads and writes are separate from uncached input. Reasoning is separated from the remaining output.
+
 ### While waiting for a peer
 
-**Me (local)** is a provisional estimate for a shared subscription with one device covering your seat. It appears while the Hub is waiting and no peer has a current usage report. **Others** holds the difference between the plan reading and this estimate. A dash means a member has no current share. The next compatible Hub split replaces both figures. The local estimate cannot trigger or release a pause. It stays local by default.
+**Me (local)** is a provisional estimate for a shared subscription with one device covering your seat. It appears while the Hub is waiting and no peer has a current usage report. **Others** holds the difference between the plan reading and this estimate. A dash means a member has no current share. A current local estimate takes precedence over an older, dated breakdown. The next compatible Hub split replaces both figures. The local estimate cannot trigger or release a pause. It stays local by default.
 
 For Codex with Mac tracking enabled, the plugin groups verified local work by the whole percentage shown on each step in the same plan and reset window. BB and the native Codex log may differ by less than ten seconds on the reset time. Each step must fall inside both windows, with the same account, plan and duration. A step at 12% can contribute only to the interval from 12% to 13%, up to the latest plan reading. Costs use the configured model weights. Each interval contributes at most one point, so busy intervals cannot absorb increases during gaps. With at least five completed intervals that have readings on both sides, the local rate is the median weighted cost of those intervals, bounded below by the default plan rate. Otherwise it uses the plan rate. Without per-step readings the plugin can show an unclipped plan estimate below the total.
+
+If a price, reading or BB event is missing and the aligned Mac scan has no complete estimate, **Partial local estimate** uses only verified steps in that period. Each band’s points are divided between those steps in proportion to their model costs. Incomplete bands do not set the median rate. If a missing step has no known band, the estimate uses the plan rate. A row without verified work in a completed band shows a dash. This estimate excludes remote agents and stays in the local UI. It cannot change reports, calibration or automatic pauses. When only an older split is available, the bar shows any new provider usage in lime green and keeps the previous shares dated.
 
 Rounding, delayed readings, simultaneous work and missing events can shift the estimate in either direction. Work after the last reading waits for the next poll. The command-line JSON field is `localEstimate`, separate from `personalUsed`.
 

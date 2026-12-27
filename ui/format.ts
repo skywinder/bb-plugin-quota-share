@@ -1,5 +1,6 @@
 const integer = new Intl.NumberFormat("en-US");
 const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+const hundredths = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   month: "short",
@@ -22,6 +23,14 @@ export function percent(value: number | null, estimate = false) {
   if (value > 0 && value < 0.1) return "<0.1%";
   if (value > 99.95 && value < 100) return "<100%";
   return (estimate && value !== 0 ? "≈" : "") + decimal.format(value) + "%";
+}
+
+// A small session can consume much less than a tenth of the whole plan.
+export function portionPercent(value: number, estimate: boolean) {
+  if (!Number.isFinite(value)) return "—";
+  if (value > 0 && value < 0.01) return "<0.01%";
+  if (value >= 99.995 && value < 100) return "<100%";
+  return (estimate && value !== 0 ? "≈" : "") + hundredths.format(value) + "%";
 }
 
 export function ratio(used: number | null, limit: number | null) {

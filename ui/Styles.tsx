@@ -18,7 +18,7 @@ export function Styles() {
   --p3:color-mix(in oklch, #d9508c 95%, var(--ink));
   --p4:color-mix(in oklch, #c48a00 96%, var(--ink));
   --p5:color-mix(in srgb,var(--ink) 62%,transparent);
-  --rest:color-mix(in srgb,var(--ink) 48%,transparent);
+  --rest:color-mix(in srgb,var(--ink) 52%,var(--panel));
   --stop:color-mix(in oklch, #ef4c53 76%, var(--ink));
   color:var(--ink); font:inherit; font-size:12px; line-height:1.38;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
@@ -70,17 +70,48 @@ export function Styles() {
 .aqs .sources :is(th,td) {font-weight:inherit; padding:2px 0; text-align:left}
 .aqs .sources :is(th,td):not(:first-child) {text-align:right; width:1%; padding-left:12px; white-space:nowrap}
 .aqs .sources tfoot {border-top:1px solid var(--line); font-weight:600}
-.aqs .cell {display:grid; grid-template-columns:minmax(0,1fr) repeat(3,minmax(65px,13%)); gap:10px; align-items:center}
-.aqs .cell > :not(:first-child) {text-align:right}
+/* Keep the disclosure in its own column, including on narrow panels. */
+.aqs .qs-breakdown {--indent:30px; --gap:12px}
+.aqs .cell {display:grid; grid-template-columns:minmax(0,1fr) minmax(94px,14%) var(--share-width,minmax(72px,11%)); column-gap:var(--gap); align-items:center; padding:9px 8px 9px var(--indent)}
+.aqs .qs-dual {--share-width:136px}
+.aqs .qs-relative {display:inline-block; min-width:64px; color:var(--soft); font-weight:400}
+.aqs .cell > :not(:first-child) {text-align:right; white-space:nowrap}
 .aqs .cell > :first-child {min-width:0}
-.aqs .cell + .cell {border-top:1px solid var(--line); padding-top:3px}
-.aqs .cell button.link {color:inherit; text-align:left; font-size:12px}
-.aqs .cell button.link:hover {text-decoration:underline}
+.aqs .cell.note {padding-block:4px 6px}
+.aqs .qs-breakdown details {border-top:1px solid var(--line)}
+.aqs .qs-breakdown summary {color:var(--ink); font-weight:450; border-radius:5px}
+.aqs .qs-breakdown summary small {margin-top:2px; font-weight:400}
+.aqs .qs-breakdown summary strong {color:var(--brand)}
+.aqs :is(.qs-breakdown,.qs-detail) summary, .aqs summary.aq-guest {position:relative; list-style:none; padding-inline-start:var(--indent,24px)}
+.aqs :is(.qs-breakdown summary,.qs-detail summary,summary.aq-guest)::-webkit-details-marker {display:none}
+.aqs :is(.qs-breakdown summary,.qs-detail summary,summary.aq-guest)::before {content:""; position:absolute; left:10px; top:50%; width:6px; height:6px; border:solid var(--soft); border-width:1.5px 1.5px 0 0; transform:translateY(-50%) rotate(45deg)}
+.aqs :is(.qs-breakdown,.qs-detail) details[open] > summary::before, .aqs details[open] > summary.aq-guest::before {transform:translate(1px,-70%) rotate(135deg)}
+.aqs .qs-breakdown summary:hover {background:var(--tint)}
+.aqs summary:focus-visible {outline:2px solid var(--brand); outline-offset:1px}
+.aqs .qs-expanded {padding:3px 8px 14px var(--indent); display:grid; gap:8px}
+.aqs .qs-expanded button {justify-self:start}
+.aqs .qs-mix {display:grid; gap:7px}
+.aqs .qs-mix-track {display:flex; overflow:hidden; height:8px; border-radius:5px}
+.aqs .qs-mix-track i {flex:none}
+.aqs .qs-mix-key {display:flex; flex-wrap:wrap; gap:4px 14px}
+.aqs .qs-mix-key span {white-space:nowrap; display:inline-flex; align-items:center; gap:4px}
+.aqs .qs-mix-key i.qs-dot {margin:0}
+.aqs .qs-mix-key b {color:var(--ink); font-weight:550}
 @container (max-width:530px) {
   .aqs .pad {padding:10px}
-
-  .aqs .cell {grid-template-columns:minmax(0,1fr) minmax(65px,auto)}
-  .aqs .cell > .optional {display:none}
+  .aqs .qs-breakdown {--indent:24px; --gap:8px}
+  .aqs .cell {grid-template-columns:minmax(0,1fr) 82px var(--share-width,61px); padding-right:3px}
+  .aqs .qs-breakdown summary::before {left:6px}
+}
+@container (max-width:410px) {
+  .aqs .cell {grid-template-columns:minmax(0,1fr) auto; row-gap:2px}
+  .aqs .cell > :first-child {grid-column:1/-1}
+  .aqs .cell > :nth-child(2) {text-align:left}
+  .aqs .cell.note > :first-child {display:none}
+  .aqs .qs-breakdown summary::before {top:17px}
+}
+@container (max-width:300px) {
+  .aqs .qs-dual .qs-relative {display:block}
 }
 .aqs .aq-info {display:inline-flex;vertical-align:middle;align-items:center;font-size:12px;flex:none}
 .aqs button.aq-info-trigger {padding:0;width:20px;height:20px;display:inline-grid;place-items:center;background:none;color:var(--soft);border:0;border-radius:50%;vertical-align:middle}
@@ -200,7 +231,7 @@ export function Styles() {
 .aqs i.aq-p4 {background:var(--p4)}
 .aqs i.aq-p5 {background:var(--p5)}
 .aqs i.aq-rest {background:var(--rest)}
-.aqs i.aq-unknown {background:repeating-linear-gradient(120deg,var(--rest) 0 3px,transparent 3px 5px)}
+.aqs i.aq-unknown {background:color-mix(in oklch, #82aa12 91%, var(--ink))}
 .aqs .qs-rows {display:grid; border-block:1px solid var(--line)}
 .aqs .qs-sub {display:grid; grid-template-columns:minmax(0,1fr); gap:5px; padding:8px 1px}
 .aqs :is(.qs-sub+.qs-sub,.qs-set) {border-top:1px solid var(--line)}
@@ -219,6 +250,7 @@ export function Styles() {
 .aqs .qs-dot {display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:3px}
 .aqs .qs-sub > .line > button {flex:none; white-space:nowrap}
 .aqs .qs-detail {padding-top:8px}
+.aqs .qs-detail details:not(.qs-breakdown details) > :not(summary), .aqs summary.aq-guest + .flow {margin-inline-start:24px; margin-top:6px}
 .aqs .qs-detail .box {padding:0; border:0; border-radius:0; background:none}
 .aqs .qs-set {display:grid; grid-template-columns:minmax(120px,1fr) auto auto; align-items:center; gap:5px 12px; padding:6px 0}
 .aqs .qs-set-name {font-size:12px}

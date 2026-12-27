@@ -826,6 +826,10 @@ it("keeps the last local app mix during a BB turn without feeding it into dispat
   const panel = panelReading(ledger, current, prior, "owner");
   expect(panel.apps?.hermesTokens).toBe(1000104);
   expect(panel.localEstimate).toBeCloseTo(1.62301232);
+  expect(panel.models.reduce((n, m) => n + (m.portion ?? 0), 0)).toBeCloseTo(1.5);
+  expect(panel.sessions.reduce((n, s) => n + (s.portion ?? 0), 0)).toBeCloseTo(
+    panel.localEstimate! - panel.apps!.hermes!,
+  );
   expect(current.personalUsed).toBeNull();
   expect(current.blocked).toBe(false);
   expect(panelReading(ledger, { ...current, stale: true }, prior, "owner").apps).toBeUndefined();
@@ -1207,3 +1211,130 @@ it.each([true, false])(
     );
   },
 );
+
+it("shows the full local reading on both tabs and never distributes it to later sessions", async () => {
+  const { ledger, read, record, poll } = await sharedBands();
+  const w = read(now);
+  const panel = panelReading(ledger, w, undefined, "owner");
+  expect(panel.partialLocal).toBeUndefined();
+  expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(1.5);
+  expect(panel.sessions.find((s) => s.threadId === "thread")?.portion).toBeCloseTo(1);
+  expect(w.sessions.every((r) => r.portion == null)).toBe(true);
+  record(now + 100, 2e6, "new");
+  poll(now + 200, end, 7);
+  const next = withInsights(ledger, ledger.windows(now + 200, "owner")[0], false, w);
+  const held = panelReading(ledger, next, panel, "owner");
+  expect(held.localEstimate).toBe(1.5);
+  expect(held.sessions.find((s) => s.session === hash("new"))).toMatchObject({ tokens: 2e6 });
+  expect(held.sessions.find((s) => s.session === hash("new"))?.portion).toBeUndefined();
+  expect(held.sessions.reduce((n, s) => n + (s.portion ?? 0), 0)).toBeCloseTo(1.5);
+});
+
+it("keeps a valid plan fallback when a step has no meter reading", async () => {
+  const { file, ledger, read, path, record } = await sharedBands(false, false, true);
+  record(now - 2000, 200000);
+  appendFileSync(path, events(now - 2000, 200000, null, { meter: 1 }));
+  file("no-meter", events(now - 1000, 500000, "composer"));
+  await ledger.desktop.refresh();
+  const panel = panelReading(ledger, read(now), undefined, "owner");
+  expect(panel.localEstimate).toBeCloseTo(1.75);
+  expect(panel.partialLocal).toBeUndefined();
+  expect(panel.models[0].portion).toBeCloseTo(1.75);
+});
+
+it("uses verified bands when an otherwise clean scan has an unknown price", async () => {
+  const { file, ledger, read, peer, packets } = await sharedBands();
+  file("extra", events(now - 1500, 123123, "composer", { model: "unrated-llm", meter: 3 }));
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const w = read(now);
+  expect(w).toMatchObject({ mac: { status: "ready" }, incomplete: false, used: null });
+  expect(w.localEstimate).toBeUndefined();
+  const panel = panelReading(ledger, w, undefined, "owner");
+  expect(panel).toMatchObject({ partialLocal: true, localEstimate: 1.5, blocked: false });
+  expect(panel.models.find((m) => m.model === "unrated-llm")?.portion).toBeUndefined();
+  expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(1.5);
+  expect(JSON.stringify(packets)).not.toMatch(/verifiedCosts|localPortions|localEstimate|partialLocal/);
+});
+
+it("counts verified steps in mixed bands but excludes those bands from the median rate", async () => {
+  const { file, ledger, read, poll, path, record } = await sharedBands(false, false, true);
+  poll(now + 100, end, 20);
+  // 12 bands costing 8 and 3 costing 4.2. Eight of the first 12 have only
+  // 4.2 of verified cost. Using them in the median would give 15 points.
+  for (let meter = 1; meter <= 15; meter++) {
+    const at = now - 2000 + meter * 10;
+    if (meter === 1) {
+      record(at, 420000);
+      appendFileSync(path, events(at, 420000, null, { meter }));
+    } else file("light" + meter, events(at, 420000, "composer", { meter }));
+    if (meter <= 12)
+      file(
+        "extra" + meter,
+        events(at + 1, 380000, "composer", { meter, model: meter <= 8 ? "unrated" : model }),
+      );
+  }
+  await ledger.desktop.refresh();
+  const w = read(now + 100);
+  const panel = panelReading(ledger, w, undefined, "owner");
+  expect(w.verifiedCosts?.incomplete.size).toBe(8);
+  expect(panel.localEstimate).toBeCloseTo(4 + (11 * 4.2) / 8);
+  expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(panel.localEstimate!);
+});
+
+it("keeps a verified local subset visible through BB gaps without using it for a hold or Hub report", async () => {
+  const { ledger, file, read, peer, packets, poll } = await sharedBands();
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  ledger.ingest({
+    ...meta,
+    at: now - 500,
+    id: "missing-prefix",
+    threadId: "another",
+    model: "unknown",
+    input: 80000,
+    tokens: 80000,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    incomplete: true,
+  });
+  // A verified native BB step without a matching ledger row must stay out.
+  file("unmatched", events(now - 1100, 9000000, null, { meter: 3 }), "bb");
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const w = read(now);
+  expect(w).toMatchObject({
+    split: "waiting",
+    incomplete: true,
+    personalUsed: null,
+    used: null,
+    blocked: false,
+  });
+  expect(w.localEstimate).toBeUndefined();
+  const panel = panelReading(ledger, w, undefined, "owner");
+  expect(panel).toMatchObject({ partialLocal: true, localEstimate: 1.5, blocked: false, personalUsed: null });
+  expect(distribution({ w: panel, now, hub: peer.connection() })).toMatchObject({ me: 1.5, others: 4.5 });
+  expect(panel.models.find((r) => r.model === model)?.portion).toBeCloseTo(1.5);
+  expect(panel.sessions.find((r) => r.threadId === "thread")?.portion).toBeCloseTo(1);
+  expect(panel.sessions.find((r) => r.model === "unknown")?.portion).toBeUndefined();
+  expect(panel.sessions.reduce((n, r) => n + (r.portion ?? 0), 0)).toBeCloseTo(panel.localEstimate!);
+  expect(w.sessions.every((r) => r.portion == null)).toBe(true);
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+  expect(JSON.stringify(packets)).not.toMatch(/verifiedCosts|partialLocal|localEstimate/);
+  for (const override of [{ stale: true }, { waitingAlone: false }, { deviceShare: 50 }, { total: 2 }]) {
+    expect(panelReading(ledger, { ...w, ...override }, panel, "owner").localEstimate).toBeUndefined();
+  }
+  poll(now + 30000, end, 6);
+  const scanning = read(now + 30000);
+  expect(panelReading(ledger, scanning, panel, "owner")).toMatchObject({ asOf: now, localEstimate: 1.5 });
+  for (const override of [{ total: 7 }, { asOf: now + 120000 }, { cap: 25 }, { waitingAlone: false }]) {
+    expect(panelReading(ledger, { ...scanning, ...override }, panel, "owner").localEstimate).toBeUndefined();
+  }
+  poll(now + 60000, end, 7);
+  await ledger.desktop.refresh();
+  expect(panelReading(ledger, read(now + 60000), panel, "owner")).toMatchObject({
+    localEstimate: 2.5,
+    total: 7,
+  });
+});

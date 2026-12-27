@@ -13,7 +13,7 @@ import type { CompactSnapshot, Dashboard } from "./types.js";
 import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
-import { Mini, badge, grouped, priority } from "./ui/Compact.js";
+import { Mini, badge, grouped, planTotal, priority } from "./ui/Compact.js";
 
 const path = "quota-share-peers";
 const offline = "BB offline. Showing the last reading.";
@@ -145,7 +145,7 @@ function useNavBadge() {
             .map((g) => {
               const w = priority(g.rows, data.now);
               return {
-                value: w && !w.stale ? w.total : null,
+                value: w && !w.stale ? planTotal(w) : null,
                 cap: w && !w.stale && w.total != null && w.source !== "budget" ? w.cap : null,
                 blocked: !!w?.blocked,
               };

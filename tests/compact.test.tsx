@@ -320,5 +320,17 @@ it("shows saved shares and a refresh control only while waiting, even in the fol
     expect(html).not.toContain("aq-missing");
   }
   expect(view(row)).not.toContain('aria-label="Refresh"');
-  expect(view({ ...row, me: null, others: null })).toContain("Waiting for update");
+  const missing = { ...row, me: null, others: null };
+  expect(view(missing)).toContain("Usage split unavailable");
+  expect(view({ ...missing, split: "incompatible" })).toContain("Check plan settings");
+  expect(view({ ...missing, split: "waiting" })).toContain("No matching usage reports");
+  expect(view({ ...missing, incomplete: true })).toContain("Gaps in local usage");
+  expect(view({ ...missing, stale: true })).toContain("Provider reading out of date");
+  const advanced = view({ ...row, savedAt: now - 1000, latestTotal: 18 });
+  expect(advanced).toContain('class="aq-unknown" style="width:7%"');
+  expect(advanced).toContain(">18%</span>");
+  expect(advanced).toContain('class="aq-rest" style="width:5%"');
+  const local = view({ ...row, partialLocal: true, localEstimate: 5, incomplete: true });
+  expect(local).toContain("Partial local estimate · No recent peer report");
+  expect(local).not.toContain("Waiting for update");
 });

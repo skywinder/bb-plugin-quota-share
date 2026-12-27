@@ -91,6 +91,20 @@ const old = (w: Row, now: number) => !!w.asOf && (w.stale || now - w.asOf > 1800
 // The built-in calendar fallback isn't a provider reset.
 const isLocalMonth = (w: Row) => !w.asOf && w.label === "UTC month";
 const savedTime = (w: Row, now: number) => ("savedAt" in w && !expired(w, now) ? w.savedAt : undefined);
+export const planTotal = (w: Row) => ("latestTotal" in w ? w.latestTotal : undefined) ?? w.total;
+export function readingStatus(w: Row, now: number, missing: boolean) {
+  if (expired(w, now)) return "Reset pending";
+  if (old(w, now)) return "Provider reading out of date · " + dateTime(w.asOf);
+  if (w.source === "budget" || w.total === 0) return;
+  const checked = w.asOf ? " · Checked " + clock(w.asOf) : "";
+  if (w.partialLocal) return "Partial local estimate · No recent peer report" + checked;
+  if (!missing) return;
+  if (w.split === "incompatible") return "Check plan settings";
+  if (w.total == null) return "No provider reading";
+  if (w.incomplete) return "Gaps in local usage" + checked;
+  if (w.split === "waiting") return "No matching usage reports" + checked;
+  return "Usage split unavailable" + checked;
+}
 function syncLabel(w: Row, now: number) {
   const at = savedTime(w, now);
   if (at) {
@@ -101,14 +115,10 @@ function syncLabel(w: Row, now: number) {
       ("latestTotal" in w && w.latestTotal != null ? " · Now " + percent(w.latestTotal) : "")
     );
   }
-  if (
-    old(w, now) ||
-    (w.shared && "me" in w && w.source !== "budget" && w.total !== 0 && (w.me == null || w.others == null))
-  )
-    return "Waiting for update";
+  return readingStatus(w, now, w.shared && "me" in w && (w.me == null || w.others == null));
 }
 const partial = (w: Row) =>
-  "partial" in w ? w.partial : w.incomplete || (!!w.mac && w.mac.status !== "ready");
+  "partial" in w ? w.partial : w.partialLocal || w.incomplete || (!!w.mac && w.mac.status !== "ready");
 const low = (w: Row) =>
   w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
@@ -136,7 +146,7 @@ function summary(w: Row, now: number, hint?: string) {
   else {
     if (amount(w) != null)
       parts.push((w.source === "budget" ? "Budget " : "") + own(w) + "/" + percent(w.cap));
-    if (w.total != null) parts.push("Plan " + percent(w.total));
+    if (w.total != null) parts.push("Plan " + percent(planTotal(w)));
     if (amount(w) == null && w.total == null) parts.push(w.tokens ? shortCount(w.tokens) + " tok" : "—");
   }
   if (savedTime(w, now)) parts.push(syncLabel(w, now)!);
@@ -146,7 +156,7 @@ function description(w: Row, now: number) {
   return [
     providerName(w.provider) + " · " + w.label,
     w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
-    w.total == null ? "No provider reading" : "Plan " + percent(w.total),
+    w.total == null ? "No provider reading" : "Plan " + percent(planTotal(w)),
     amount(w) != null &&
       "Mine " +
         own(w) +
@@ -174,7 +184,7 @@ export function priority<T extends Row>(windows: readonly T[], now: number): T |
     (w.blocked ? 1e5 : 0) +
     (w.warning ? 5000 : 0) +
     (old(w, now) ? -1e4 : 0) +
-    Math.min(1000, Math.max(w.total ?? -1, ownRatio(w) ?? -1));
+    Math.min(1000, Math.max(planTotal(w) ?? -1, ownRatio(w) ?? -1));
   return windows
     .filter((w) => !expired(w, now))
     .reduce<T | undefined>((a, b) => (!a || score(b) > score(a) ? b : a), undefined);
@@ -183,11 +193,11 @@ export function badge(data: CompactSnapshot) {
   const w = priority(data.windows, data.now);
   if (!w) return null;
   const known = amount(w) != null;
-  const value = known ? amount(w) : w.total;
+  const value = known ? amount(w) : planTotal(w);
   if (!value && !w.blocked && !w.warning && !data.paused && !data.attention) return null;
   const critical = !!data.paused || w.blocked;
   const warn =
-    !!w.savedAt || partial(w) || w.warning || old(w, data.now) || data.attention || (w.total ?? 0) >= 90;
+    !!w.savedAt || partial(w) || w.warning || old(w, data.now) || data.attention || (planTotal(w) ?? 0) >= 90;
   const text =
     old(w, data.now) || value == null
       ? "!"
@@ -249,10 +259,11 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
 }
 
 // One scale everywhere: the whole bar is the subscription and the tick is my
-// quota. Known shares come first. A remainder nobody can attribute is hatched,
+// quota. Known shares come first. Unassigned usage is lime green,
 // and shares that contradict the reported total are not drawn at all.
 export function UsageBar({
   total,
+  latestTotal,
   parts = [],
   selfName = "Me",
   attributed = false,
@@ -261,6 +272,7 @@ export function UsageBar({
   label,
 }: {
   total: number | null;
+  latestTotal?: number;
   parts?: Part[];
   selfName?: string;
   attributed?: boolean;
@@ -270,6 +282,9 @@ export function UsageBar({
 }) {
   const known = total !== null && Number.isFinite(total);
   const end = known ? bounded(total) : 0;
+  // Keep the full dated split intact and draw only the increase in lime green.
+  // Never assign new usage to members from an earlier reading.
+  const current = latestTotal != null && latestTotal > end ? bounded(latestTotal) : end;
   const shares = parts.filter((p) => p.value !== null && Number.isFinite(p.value) && p.value > 0);
   const sum = shares.reduce((n, p) => n + p.value!, 0);
   const fits = sum <= end + 1e-6;
@@ -283,8 +298,8 @@ export function UsageBar({
       aria-label={meter ? label : undefined}
       aria-valuemin={meter ? 0 : undefined}
       aria-valuemax={meter ? 100 : undefined}
-      aria-valuenow={meter ? end : undefined}
-      aria-valuetext={meter ? percent(total) : undefined}
+      aria-valuenow={meter ? current : undefined}
+      aria-valuetext={meter ? percent(current) : undefined}
     >
       {known && (
         <span className="aq-fill">
@@ -301,6 +316,13 @@ export function UsageBar({
             <i
               className={fits && attributed ? "aq-rest" : "aq-unknown"}
               style={{ width: +left.toFixed(6) + "%" }}
+            />
+          )}
+          {current > end && (
+            <i
+              className="aq-unknown"
+              style={{ width: current - end + "%" }}
+              title="Since the last shared reading"
             />
           )}
         </span>
@@ -373,7 +395,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
               const stale = old(w, now) && !savedTime(w, now);
               const status = syncLabel(w, now);
-              const value = expired(w, now) || stale ? null : w.total;
+              const value = expired(w, now) || stale ? null : planTotal(w);
               const tone =
                 w.blocked || (value != null && value >= 100)
                   ? "danger"
@@ -428,7 +450,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   <span className="aq-period clip">{period}</span>
                   <UsageBar
                     selfName={"selfName" in w ? w.selfName : undefined}
-                    total={value}
+                    total={value == null ? null : w.total}
+                    latestTotal={"latestTotal" in w ? w.latestTotal : undefined}
                     parts={
                       w.source === "budget"
                         ? []
@@ -472,7 +495,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
         )}
         <Info label="Reading the bars">
           The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
-          and the tick is my quota. A striped part can’t be attributed yet.
+          and the tick is my quota. Lime green shows usage without a breakdown.
           <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
         </Info>
       </div>

@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.1'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.2'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.1'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.2'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.1/Quota-Share-0.11.1.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.2/Quota-Share-0.11.2.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -24,7 +24,7 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 | Green, **Me** | Your estimated usage in points of the whole plan, next to your quota. |
 | Another color, a person's name | What that person reported, next to their quota. The color stays with them. From the sixth person on, people share one neutral color. |
 | Grey, **Others** | The rest of the reported total. It can include your own untracked work, other clients, gaps and rounding. |
-| Stripes | Usage that can’t be attributed yet, for example before a member syncs. |
+| Lime green | Plan usage that cannot be attributed yet, including any increase since the last shared reading. |
 | Tick | Your quota. |
 | Number on the right | How much of the plan the provider says is gone. |
 
@@ -32,7 +32,7 @@ An ≈ marks an estimate. A dash means there is no reliable value. If a percenta
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
-**Details** adds the reset time, sync times, the split between BB and Codex outside BB, sessions and models. The bottom-left footer shows the same colors for all periods and names each person's share of the most urgent one.
+**Details** shows sync times, the split between BB and Codex outside BB, sessions and models. **Total** counts tokens. **Plan (My usage)** shows the estimated percentage of the full subscription followed by the percentage of your own usage. For example, **≈6% (25%)** means this row used 6 points of the plan and a quarter of the 24 points you used. Expand a row for the token mix. See [how the percentages work](MEASUREMENT.md#sessions-and-models). The bottom-left footer shows the same colors for all periods and names each person's share of the most urgent one.
 
 ## Choose where Quota Share appears
 

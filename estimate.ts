@@ -45,6 +45,14 @@ function prior(w: LocalWindow, plan: string) {
 // Independent local estimate. Only the aggregate can be shared with consent.
 // A shared meter is not a training target for the plan rate or the guard.
 export function localShare(w: LocalWindow, plan: string, fallback: AutoEstimate | null) {
+  return localReading(w, plan, fallback)?.used;
+}
+
+export function localReading(
+  w: LocalWindow,
+  plan: string,
+  fallback: AutoEstimate | null,
+): { used: number; points?: Map<number, number> } | undefined {
   const { meterCosts, total, asOf, end, mac } = w;
   if (
     !meterCosts ||
@@ -65,9 +73,22 @@ export function localShare(w: LocalWindow, plan: string, fallback: AutoEstimate 
     return;
   if (!meterCosts.size) {
     // Without per-step readings, only show an unclipped plan estimate.
-    if (fallback && fallback.used > 0 && fallback.used < total) return fallback.used;
+    if (fallback && fallback.used > 0 && fallback.used < total) return { used: fallback.used };
     return;
   }
+  return bandShare(w, plan, meterCosts);
+}
+
+// Only the panel may use a verified subset when the ledger has gaps. Keep
+// localShare's completeness checks intact for calibration and Hub reports.
+export function bandShare(
+  w: LocalWindow,
+  plan: string,
+  meterCosts: ReadonlyMap<number, number>,
+  gaps?: LocalWindow["verifiedCosts"],
+) {
+  const { total } = w;
+  if (!total || total < 0 || total > 100) return;
   const allowance = prior(w, plan);
   if (!allowance) return;
   // A step recorded at k% is evidence for the band [k, k+1). Never carry
@@ -77,12 +98,18 @@ export function localShare(w: LocalWindow, plan: string, fallback: AutoEstimate 
   const samples: number[] = [];
   for (const [k, cost] of meterCosts) {
     if (k > total) return;
+    if (gaps?.unlocated || gaps?.incomplete.has(k)) continue;
     if (k + 1 <= total && meterCosts.has(k - 1) && meterCosts.has(k + 1)) samples.push(cost);
   }
   const rate = Math.max(allowance / 100, samples.length >= 5 ? median(samples) : 0);
   let used = 0;
-  for (const [k, cost] of meterCosts) used += Math.min(1, total - k, cost / rate);
-  if (used > 0 && used <= total) return used;
+  const points = new Map<number, number>();
+  for (const [k, cost] of meterCosts) {
+    const part = Math.min(1, total - k, cost / rate);
+    if (part > 0) points.set(k, part);
+    used += part;
+  }
+  if (used > 0 && used <= total) return { used, points };
 }
 
 type Pair = {

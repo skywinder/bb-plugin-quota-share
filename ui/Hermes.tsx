@@ -4,7 +4,8 @@ import type { Dashboard, HermesCounters, HermesInstance, IssuedInvite, RemoteUsa
 import { panelUsage } from "../distribution.js";
 import { guestHue } from "../types.js";
 import { priority, guestColor } from "./Compact.js";
-import { count, dateTime, percent, shortCount } from "./format.js";
+import { TokenMix } from "./TokenMix.js";
+import { count, dateTime, percent, ratio, shortCount } from "./format.js";
 
 const tokens = (m: HermesCounters) => m.input + m.cacheRead + m.cacheWrite + m.output;
 
@@ -41,22 +42,14 @@ export function HermesUsage({
               requests in 30 days
               {instance.lastSeen != null && <> · Last seen {dateTime(instance.lastSeen)}</>}
             </small>
-            <small>
-              30 days · {count(instance.month.input)} uncached input · {count(instance.month.cacheRead)} cache
-              read
-              {" · "}
-              {count(instance.month.cacheWrite)} cache write · {count(instance.month.output)} output
-              {instance.month.reasoning > 0 && (
-                <> · {count(instance.month.reasoning)} reasoning within output</>
-              )}
-            </small>
+            <TokenMix row={instance.month} />
             {instance.models.length > 0 && (
               <table className="sources" aria-label={instance.name + " usage by model"}>
                 <thead>
                   <tr>
                     <th>Provider / model</th>
-                    <th>Requests</th>
-                    <th>Tokens</th>
+                    <th>Total</th>
+                    <th>Token share</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -65,8 +58,8 @@ export function HermesUsage({
                       <th scope="row">
                         {model.provider} · {model.model}
                       </th>
-                      <td>{count(model.requests)}</td>
                       <td>{count(tokens(model))}</td>
+                      <td>{percent(ratio(tokens(model), tokens(instance.month)))}</td>
                     </tr>
                   ))}
                 </tbody>

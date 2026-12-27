@@ -71,7 +71,7 @@ export function distribution({ w, now, hub }: Props) {
       w.shared &&
       currentPeriod &&
       !w.stale &&
-      !w.incomplete &&
+      (!w.incomplete || w.partialLocal) &&
       asOf &&
       asOf >= w.start &&
       asOf <= now &&
@@ -79,7 +79,13 @@ export function distribution({ w, now, hub }: Props) {
       !peers.some(known)
     ) {
       return {
-        ...missing("Local estimate · waiting for peer reports", local, false),
+        ...missing(
+          w.partialLocal
+            ? "Partial estimate from verified local steps"
+            : "Local estimate · waiting for peer reports",
+          local,
+          false,
+        ),
         others: total - local,
       };
     }
@@ -174,7 +180,7 @@ export function panelUsage(props: Props) {
     saved.at > now ||
     saved.at < w.start ||
     (w.total != null && w.total < saved.total) ||
-    (d.me != null && d.others != null && w.localEstimate == null && !hub.error)
+    (d.me != null && d.others != null && (w.localEstimate != null || !hub.error))
   )
     return { d };
   const me = w.members.findIndex((m) => m.member === hub.member);

@@ -1,7 +1,8 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { Action, Pause, Session, Stat } from "../types.js";
-import { count, dateTime, percent } from "./format.js";
+import { TokenMix } from "./TokenMix.js";
+import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 
 export type Act = (action: Action) => Promise<void>;
 
@@ -58,20 +59,64 @@ export function PauseCard({
   );
 }
 
+// Keep one denominator across tabs, pagination and history searches. A
+// percentage of the personal spend is distinct from a point of the plan.
+export function usageShares(
+  models: Stat[],
+  personalUsed?: number | null,
+  historyTokens?: number,
+  budget = false,
+) {
+  const byPortion =
+    historyTokens == null &&
+    personalUsed != null &&
+    personalUsed > 0 &&
+    models.some((m) => m.portion != null);
+  const weights = models.reduce((n, m) => n + (m.weighted ?? 0), 0);
+  const byWeight = historyTokens == null && !byPortion && weights > 0;
+  const key = byPortion ? "portion" : byWeight ? "weighted" : "tokens";
+  const total = byPortion
+    ? personalUsed
+    : byWeight
+      ? weights
+      : (historyTokens ?? models.reduce((n, m) => n + m.tokens, 0));
+  const basis = budget ? "Budget" : "Plan";
+  return {
+    byPortion,
+    label: byPortion ? basis : byWeight ? "Est. usage" : "My tokens",
+    hint: byPortion
+      ? (budget
+          ? "Share of your full local budget."
+          : "Estimated share of the full subscription for this period.") +
+        " In parentheses, the share of your own usage, including linked agents and other devices when counted. A dash means no estimate yet."
+      : byWeight
+        ? "Estimated share of your usage on this device, based on model rates. Models without a rate are excluded."
+        : "Share of all your recorded tokens for this period. Provider quota percentages are unavailable.",
+    share: (row: Stat) => ratio(row[key] ?? null, total),
+  };
+}
+
 export function Breakdown({
   models,
   sessions,
   openThread,
-  portionLabel,
+  personalUsed,
+  historyTokens,
+  budget = false,
 }: {
-  portionLabel?: "of budget" | "of plan";
+  personalUsed?: number | null;
+  historyTokens?: number;
+  budget?: boolean;
   models: Stat[];
   sessions?: Session[];
   openThread?: (id: string) => void;
 }) {
   const [bySession, setBySession] = useState(!!sessions);
   const [all, showAll] = useState(false);
-  const rows = [...(bySession && sessions ? sessions : models)].sort((a, b) => b.tokens - a.tokens);
+  const { byPortion, label, hint, share } = usageShares(models, personalUsed, historyTokens, budget);
+  const rows = [...(bySession && sessions ? sessions : models)].sort(
+    (a, b) => (share(b) ?? -1) - (share(a) ?? -1) || b.tokens - a.tokens,
+  );
   const n = all ? rows.length : 8;
   const localTitle = (row: Session) =>
     row.origin === "desktop"
@@ -86,7 +131,7 @@ export function Breakdown({
           <h2>
             This device{" "}
             <Info label="Token breakdown">
-              Expand a row for cache and reasoning tokens. Reasoning is included in output.
+              {hint} Expand a row to see its token mix. Output excludes the reasoning shown separately.
             </Info>
           </h2>
           <div className="switch">
@@ -102,54 +147,47 @@ export function Breakdown({
       {rows.length === 0 ? (
         <span className="note">No activity yet.</span>
       ) : (
-        <div className="flow close">
+        <div className={byPortion ? "qs-breakdown qs-dual" : "qs-breakdown"}>
           <div className="cell note">
             <span>{bySession ? "Session and model" : "Model"}</span>
-            <span className="optional">Input</span>
-            <span className="optional">Output</span>
-            <span>Tokens</span>
+            <span>Total</span>
+            <span title={hint}>
+              {label}
+              {byPortion && <span className="qs-relative"> (My usage)</span>}
+            </span>
           </div>
-          {rows.slice(0, n).map((row, i) => {
-            const session = "threadId" in row ? (row as Session) : null;
+          {rows.slice(0, n).map((row) => {
+            const session = bySession && sessions ? (row as Session) : null;
+            const title = session ? localTitle(session) : row.model;
+            const value = share(row);
+            const portion = byPortion && row.portion != null ? portionPercent(row.portion, !budget) : null;
+            const relative = percent(value);
+            const description = portion ? label + " " + portion + " · My usage " + relative : null;
             return (
-              <details
-                key={JSON.stringify([session?.threadId, session?.session, row.model, i])}
-                style={{ borderTop: "1px solid var(--line)", paddingTop: 6 }}
-              >
-                <summary className="cell" style={{ cursor: "pointer" }}>
+              <details key={JSON.stringify([session?.threadId, session?.session, row.model])}>
+                <summary className="cell">
                   <span>
-                    <span className="clip" title={session ? localTitle(session) : row.model}>
-                      <span aria-hidden="true" className="note">
-                        ›　
-                      </span>
-                      {session ? localTitle(session) : row.model}
+                    <span className="clip" title={title}>
+                      {title}
                     </span>
                     {session && (
                       <small className="clip">
                         {row.model} · {dateTime(session.last)}
-                        {session.session && " · #" + session.session.slice(0, 6)}
                       </small>
                     )}
                   </span>
-                  <span className="optional">{count(row.input)}</span>
-                  <span className="optional">{count(row.output)}</span>
-                  <span>
-                    <strong>{count(row.tokens)}</strong>
-                    {portionLabel && row.portion != null && (
-                      <small style={{ display: "block" }}>
-                        {percent(row.portion, portionLabel === "of plan")} {portionLabel}
-                      </small>
-                    )}
-                  </span>
+                  <span>{count(row.tokens)}</span>
+                  {description ? (
+                    <span role="group" aria-label={description} title={description}>
+                      <strong>{portion}</strong>
+                      <span className="qs-relative"> ({relative})</span>
+                    </span>
+                  ) : (
+                    <strong title={value == null ? "No usage estimate yet" : hint}>{relative}</strong>
+                  )}
                 </summary>
-                <div className="flow close" style={{ padding: "8px 0" }}>
-                  <div className="row note">
-                    <span>Input {count(row.input)}</span>
-                    <span>Output {count(row.output)}</span>
-                    <span>Cache reads {count(row.cacheRead)}</span>
-                    <span>Cache writes {count(row.cacheWrite)}</span>
-                    <span>Includes reasoning {count(row.reasoning)}</span>
-                  </div>
+                <div className="qs-expanded">
+                  <TokenMix row={row} />
                   {session && !session.origin && openThread && (
                     <button className="link" type="button" onClick={() => openThread(session.threadId)}>
                       Open thread →

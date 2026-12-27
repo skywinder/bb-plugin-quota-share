@@ -1,4 +1,4 @@
-import { DesktopUsage } from "./desktop.js";
+import { DesktopUsage, type VerifiedCosts } from "./desktop.js";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Limits, Policy, QuotaWindow, Session, SharedWindow, Stat, UsageEvent } from "./types.js";
@@ -50,6 +50,8 @@ export type LocalWindow = QuotaWindow & {
   waitingAlone?: boolean;
   // Never exposed through the dashboard or sent to the Hub.
   meterCosts?: Map<number, number>;
+  verifiedCosts?: VerifiedCosts;
+  localPortions?: Map<string, number>;
   contributions: Record<string, number | null>;
 };
 const DAY = 86_400_000;
@@ -488,7 +490,10 @@ export class Ledger {
           (waitingAlone || policy.shareCalibrated) && policy.automatic !== false && !budget
             ? new Map<number, number>()
             : undefined;
-        const mac = this.desktop.append(s, p, sessions, family, now, meterCosts);
+        const verifiedCosts: VerifiedCosts | undefined = waitingAlone && meterCosts
+          ? { bands: new Map(), incomplete: new Set(), unlocated: false }
+          : undefined;
+        const mac = this.desktop.append(s, p, sessions, family, now, meterCosts, verifiedCosts);
         const models = summarize(sessions),
           tokens = models.reduce((n, r) => n + r.tokens, 0);
         const contributions: Record<string, number | null> = Object.create(null);
@@ -534,6 +539,7 @@ export class Ledger {
           id,
           ...(mac && { mac }),
           ...(meterCosts && { meterCosts }),
+          ...(verifiedCosts?.bands.size && { verifiedCosts }),
           ...(waitingAlone && { waitingAlone }),
           subscription: s.key,
           provider: s.provider,

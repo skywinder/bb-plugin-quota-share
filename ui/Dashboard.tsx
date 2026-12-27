@@ -13,13 +13,14 @@ import {
   myParts,
   UsageBar,
   remaining,
+  readingStatus,
   grouped,
   priority,
   periodName,
   providerName,
 } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
-import { panelUsage, person } from "../distribution.js";
+import { distribution, panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -194,6 +195,9 @@ function Details({
 }: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "preview" | "openThread">) {
   const [period, setPeriod] = useState<Period>();
   const reports = w.shared && data.hub ? w.members : [];
+  // Match the current bar. A saved split belongs to an earlier set of rows.
+  const budget = w.source === "budget";
+  const personalUsed = budget ? w.personalUsed : distribution({ w, now: data.now, hub: data.hub }).me;
   return (
     <div className="qs-detail flow">
       {w.incomplete && <small className="warn">Incomplete data · actual usage may be higher</small>}
@@ -278,7 +282,8 @@ function Details({
           <div className="flow divide">
             <Breakdown
               key={w.id}
-              portionLabel={w.source === "budget" ? "of budget" : "of plan"}
+              personalUsed={personalUsed}
+              budget={budget}
               sessions={w.sessions}
               models={w.models}
               openThread={openThread}
@@ -329,12 +334,12 @@ function SubscriptionRow({
   const { d, saved } = panelUsage({ w, now, hub });
   const apps = saved ? saved.apps : w.apps;
   const total = saved?.total ?? (stale ? null : w.total);
-  const waiting =
-    !!saved ||
-    stale ||
-    (!!w.policy.pool && w.source !== "budget" && (d.me == null || d.others == null) && w.total !== 0);
+  const latestTotal = saved && !stale && w.total != null && w.total > saved.total ? w.total : undefined;
+  const current = latestTotal ?? total;
+  const status = readingStatus(w, now, !!w.policy.pool && (d.me == null || d.others == null));
   const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
-  const tone = blocked || (total ?? 0) >= 100 ? "danger" : w.warning || (total ?? 0) >= 85 ? "warn" : "good";
+  const tone =
+    blocked || (current ?? 0) >= 100 ? "danger" : w.warning || (current ?? 0) >= 85 ? "warn" : "good";
   const reset = !w.asOf && w.label === "UTC month" ? "UTC month ends" : "Reset";
   return (
     <section className="qs-sub" aria-label={title}>
@@ -372,11 +377,12 @@ function SubscriptionRow({
             {w.end && w.end > now && "↻ "}
             {remaining(w.end, now)}
           </small>
-          <strong className={"qs-total " + (tone === "good" ? "" : tone)}>{percent(total)}</strong>
+          <strong className={"qs-total " + (tone === "good" ? "" : tone)}>{percent(current)}</strong>
         </div>
       </div>
       <UsageBar
         total={total}
+        latestTotal={latestTotal}
         selfName={hub?.selfName}
         parts={[...myParts(d.me, apps), ...d.peers.map((p) => ({ value: p.used, person: p }))]}
         attributed={d.others !== null}
@@ -398,20 +404,18 @@ function SubscriptionRow({
       </div>
       <AppList apps={apps} me={d.me} />
       {remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
-      {waiting && (
+      {(saved || status) && (
         <div className="row aq-sync">
           <small role="status">
-            {saved && <>Last reading · {dateTime(saved.at)} · </>}
-            {saved && !stale && w.total != null && w.total !== saved.total && (
-              <>Plan now {percent(w.total)} · </>
-            )}
             {refreshing
               ? "Updating…"
-              : hub?.error
-                ? "Sync unavailable"
-                : w.split === "incompatible"
-                  ? "Check plan settings"
-                  : "Waiting for update"}
+              : [
+                  saved && "Last reading · " + dateTime(saved.at),
+                  latestTotal != null && "Plan now " + percent(latestTotal),
+                  hub?.error ? "Sync unavailable" : status,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
           </small>
           <button type="button" className="link" disabled={busy} onClick={refresh}>
             Refresh

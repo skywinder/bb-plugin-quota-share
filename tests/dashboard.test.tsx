@@ -95,6 +95,38 @@ const pooled: QuotaWindow = {
 const plan = { pool: "codex", caps: { owner: 50, friend: 15 } };
 
 describe("usage", () => {
+  it("uses the current bar's personal reading, never the quota, total used or a stale percentage", () => {
+    const row = { ...session, portion: 6, weighted: 2 };
+    const w = { ...sample, models: [row], sessions: [row] };
+    expect(render({ windows: [w] })).toContain("Plan ≈6% · My usage 25%");
+    const stale = render({ windows: [{ ...w, stale: true }] });
+    expect(stale).toContain("Est. usage");
+    expect(stale).not.toContain("(My usage)");
+    const budget = render({
+      windows: [{ ...w, source: "budget", budget: 100000 }],
+    });
+    expect(budget).toContain("Budget 6% · My usage 25%");
+    expect(budget).not.toContain("Plan ≈6%");
+  });
+
+  it("uses verified partial local spend for both the bar and the session share", () => {
+    const row = { ...session, portion: 4 };
+    const w: QuotaWindow = {
+      ...pooled,
+      members: [member],
+      split: "waiting",
+      incomplete: true,
+      partialLocal: true,
+      personalUsed: null,
+      used: null,
+      localEstimate: 8,
+      models: [row],
+      sessions: [row],
+    };
+    expect(render({ hub, windows: [w] })).toContain("Plan ≈4% · My usage 50%");
+    expect(render({ hub, windows: [{ ...w, members: [member, friend] }] })).not.toContain("(My usage)");
+  });
+
   it("shows my share, each member and the rest of one plan next to their quotas", () => {
     const html = render({ hub, windows: [pooled] });
     const text = plain(html);
@@ -316,7 +348,7 @@ describe("quota behaviour", () => {
       render({ hub: { ...hub, lastSync: null }, windows: [{ ...pooled, shared: false }] }, true),
     ).not.toContain("Hub pool");
   });
-  it("hatches a remainder nobody can attribute", () => {
+  it("separates a remainder nobody can attribute", () => {
     const html = render({ hub, windows: [{ ...pooled, members: [member, { ...friend, used: null }] }] });
     expect(html).toContain('class="aq-unknown"');
     expect(html).not.toContain('class="aq-rest"');
@@ -559,8 +591,21 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   expect(plain(page)).toContain("Last reading");
   expect(plain(page)).toContain("Plan now 62%");
   expect(page).toContain(">Refresh</button>");
-  expect(page).toContain('aria-valuenow="60"');
-  expect(page).not.toContain('class="aq-unknown"');
+  expect(page).toContain('aria-valuenow="62"');
+  expect(page).toContain('class="aq-rest" style="width:24%"');
+  expect(page).toContain('class="aq-unknown" style="width:2%"');
+  // Prefer a current local estimate until a new shared breakdown is ready.
+  // Keep the dated split if the local estimate is no longer valid.
+  const local = {
+    ...waiting,
+    localEstimate: 8,
+    partialLocal: true,
+    members: [member, { ...friend, lastSeen: null, used: null }],
+  };
+  const fresh = render({ hub, windows: [local] });
+  expect(plain(fresh)).toContain("Me (local) ≈8% of 50% friend — of 15% Others ≈54%");
+  expect(fresh).not.toContain("Last reading");
+  expect(render({ hub, windows: [{ ...local, stale: true }] })).toContain("Last reading");
   for (const row of [
     { ...waiting, end: now },
     { ...waiting, total: 50 },
@@ -602,6 +647,9 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   expect(dashboard).toContain("Home Hermes");
   expect(dashboard).toContain("155 tokens");
   expect(dashboard).toContain("openrouter · claude");
+  expect(dashboard).toContain("Token share");
+  expect(dashboard).toContain("100%");
+  expect(dashboard).not.toMatch(/100 uncached input|5 reasoning within output/);
   expect(dashboard).not.toContain("No subscription data");
   const linked = {
     ...connected,
