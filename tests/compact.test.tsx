@@ -283,6 +283,51 @@ it("never mixes token budgets with plan ticks or assigns usage to missing data",
   );
 });
 
+const disputed: CompactWindow = {
+  ...codex,
+  shared: true,
+  split: "waiting",
+  total: 40,
+  me: 36,
+  tokens: 60000,
+  hermesTokens: 10000,
+  peers: [{ ...peer(1, 15), tokens: 30000 }, peer(2, null)],
+};
+
+it("colors the actual plan fill by reported tokens when estimates disagree or are pending", () => {
+  for (const folded of [true, false]) {
+    for (const me of [36, null]) {
+      const html = render([{ ...disputed, me }], folded);
+      expect(text(html)).toContain("Colors by reported tokens");
+      expect(html).toContain('class="aq-me" title="Me · 60,000 tokens" style="width:24%"');
+      expect(html).toContain('class="aq-source-2" title="Hermes · 10,000 tokens" style="width:4%"');
+      expect(html).toContain('class="aq-p1" title="P1 · 30,000 tokens" style="width:12%"');
+      expect(html).not.toContain('class="aq-p2"');
+      expect(html).toContain('class="aq-mark" style="left:50%"');
+      expect(html).toContain(">40%</span>");
+      expect(text(html)).toContain("30K tok");
+    }
+  }
+});
+
+it("never repaints valid, dated or unrelated readings from today's token ratios", () => {
+  for (const change of [
+    { me: 20, others: 5 },
+    { savedAt: now - 10000, me: 20, latestTotal: 50 },
+    { stale: true },
+    { end: now },
+    { approximateStart: true },
+    { total: 0 },
+    { total: null },
+    { shared: false },
+    { source: "budget" as const },
+    { split: "incompatible" as const },
+    { peers: [], hermesTokens: 0 },
+  ]) {
+    expect(render([{ ...disputed, ...change }])).not.toContain("Colors by reported tokens");
+  }
+});
+
 it("keeps the shared legend visible with no report and separates my local share from Others", () => {
   const row: CompactWindow = {
     ...codex,
@@ -367,10 +412,10 @@ it("shows token counts directly when a percentage is missing and shows priced He
     peers: [{ ...peer(1, null), tokens: 66000000, cap: 15 }, peer(2, null)],
   };
   const html = render([w]);
-  expect(text(html)).toContain("Hermes ≈1.15% P1 66M tok · cap 15% P2 —");
+  expect(text(html)).toContain("Hermes 17M tok · ≈1.15% P1 66M tok · cap 15% P2 —");
   expect(text(html)).toContain("Me 78M tok · cap 50%");
   expect(html).toContain("P1 66,000,000 tokens");
-  expect(text(render([w], true))).not.toContain("Hermes");
+  expect(text(render([w], true))).toContain("Hermes 17M tok");
 });
 
 it("keeps separate calibrated device, Hermes and member percentages even when folded", () => {

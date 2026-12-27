@@ -243,6 +243,7 @@ const compact = z.strictObject({
         estimated: z.boolean(),
         assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
+        memberTokens: amount.optional(),
         savedAt: amount.optional(),
         hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
@@ -617,6 +618,7 @@ export default async function plugin(bb: BbPluginApi) {
         ];
         return {
           ...windowSummary.parse(w),
+          ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
           ...("assumedAstra" in d && d.assumedAstra && { assumedAstra: true }),
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),

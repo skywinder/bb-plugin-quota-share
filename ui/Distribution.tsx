@@ -5,6 +5,7 @@ import type { Dashboard, QuotaWindow } from "../types.js";
 import { count, percent, dateTime, portionPercent, shortCount } from "./format.js";
 
 type Props = {
+  byTokens?: boolean;
   saved?: boolean;
   d: ReturnType<typeof distribution>;
   w: QuotaWindow;
@@ -12,7 +13,7 @@ type Props = {
   now: number;
 };
 
-export function Distribution({ d, w, hub, saved, now }: Props) {
+export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
   const partial = w.mac?.status === "partial";
   const note = [partial && "Partial Mac data", d.note].filter(Boolean).join(" · ");
   const waiting = saved ? [] : waitingPeers(w, hub);
@@ -47,13 +48,21 @@ export function Distribution({ d, w, hub, saved, now }: Props) {
     kind: string,
     value: string,
     cap?: number,
-    hint?: string,
+    report?: number | string,
     at?: number,
     assumed?: boolean,
   ) => (
-    <span key={kind + name} title={hint}>
+    <span key={kind + name} title={typeof report === "number" ? count(report) + " tokens" : report}>
       <i aria-hidden="true" className={"qs-dot " + kind} />
-      {name} <strong>{value}</strong>
+      {name}{" "}
+      {byTokens && typeof report === "number" && !value.endsWith(" tok") ? (
+        <>
+          <strong>{shortCount(report)} tok</strong>
+          {value !== "—" && " · " + value}
+        </>
+      ) : (
+        <strong>{value}</strong>
+      )}
       {cap !== undefined && (value.endsWith(" tok") ? " · cap " : " of ") + percent(cap)}
       {assumed && <small> · Astra assumed</small>}
       {at != null && <small> · {dateTime(at)}</small>}
@@ -66,7 +75,7 @@ export function Distribution({ d, w, hub, saved, now }: Props) {
         "aq-me",
         budget ? percent(w.personalUsed) : mine == null ? shortCount(d.localTokens) + " tok" : share(mine),
         separate ? undefined : (w.invitedCap ?? w.cap),
-        saved ? undefined : count(d.localTokens) + " tokens",
+        saved ? undefined : d.localTokens,
         undefined,
         assumedAstra,
       )}
@@ -77,7 +86,7 @@ export function Distribution({ d, w, hub, saved, now }: Props) {
           "aq-source-2",
           portionPercent(hermes ?? null, true),
           undefined,
-          !saved && w.remoteUsage ? count(w.remoteUsage.tokens) + " tokens" : undefined,
+          saved ? undefined : w.remoteUsage?.tokens,
         )}
       {d.peers.map((p) =>
         figure(
@@ -87,16 +96,18 @@ export function Distribution({ d, w, hub, saved, now }: Props) {
             ? shortCount(p.tokens) + " tok"
             : share(p.used ?? p.independent ?? null),
           separate ? undefined : p.cap,
-          saved ? undefined : count(p.tokens) + " tokens",
+          saved ? undefined : p.tokens,
           !saved && p.used != null && p.lastSeen && !recent(p.lastSeen) ? p.lastSeen : undefined,
           !saved && p.used != null && p.assumedAstra,
         ),
       )}
       {waiting.map((p) => figure(p.name, personClass(p.color), "—", p.cap, "No usage report yet"))}
       <span className="qs-rest">
-        {d.others != null && figure("Others", "aq-rest", share(d.others))}
+        {!byTokens && d.others != null && figure("Others", "aq-rest", share(d.others))}
         <Info label={note ? "Who used what · " + note : "Who used what"}>
           {note && <strong>{note}. </strong>}
+          {byTokens &&
+            "Bar length shows plan usage. Colors compare reported tokens for this period. Costs vary by model and cache use. "}
           Each percentage is a share of the full subscription.
           {separate && " Hermes is listed separately and counts toward " + name + "’s quota."}
           {w.modelEstimate &&

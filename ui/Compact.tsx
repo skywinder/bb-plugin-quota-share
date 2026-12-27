@@ -278,13 +278,57 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
   );
 }
 
-// One scale everywhere: the whole bar is the subscription and the tick is my
-// quota. Known shares come first. Unassigned usage is lime green,
-// and shares that contradict the reported total are not drawn at all.
+type TokenPart = Pick<Part, "person" | "app"> & { tokens: number };
+export const tokenLabel = "Colors by reported tokens";
+
+// Keep the plan meter and its tick on their original scale. When percentages
+// cannot describe the fill, only the relative colors use the recorded counts.
+type BarReading = Pick<CompactWindow, "me" | "peers" | "apps" | "savedAt" | "memberTokens" | "hermesTokens">;
+export function barBreakdown(w: Row, now: number, reading: BarReading) {
+  const { me, peers = [], apps, savedAt, memberTokens: local = w.tokens, hermesTokens: hermes } = reading;
+  const parts =
+    w.source === "budget" ? [] : [...myParts(me, apps), ...peers.map((p) => ({ value: p.used, person: p }))];
+  if (
+    !w.shared ||
+    savedAt != null ||
+    w.source === "budget" ||
+    w.split === "incompatible" ||
+    w.stale ||
+    w.approximateStart ||
+    !w.end ||
+    w.end <= now ||
+    !w.asOf ||
+    w.asOf < w.start ||
+    w.asOf > now ||
+    now - w.asOf > 180000 ||
+    !w.total ||
+    w.total < 0 ||
+    w.total > 100
+  )
+    return { parts };
+
+  const sum = parts.reduce((n, p) => n + (p.value ?? 0), 0);
+  const pending =
+    w.split === "waiting" &&
+    ((local > 0 && !me) ||
+      peers.some((p) => p.tokens && !p.used) ||
+      (hermes && !separateHermes(me, apps)?.hermes && !peers.some((p) => p.used)));
+  if (!pending && sum > 0 && sum <= w.total + 1e-6) return { parts };
+  // Local counts exclude the linked agent. Standalone guests and seats with
+  // no report for this period never enter this list.
+  const tokenParts: TokenPart[] = [
+    { tokens: local },
+    { app: "Hermes", tokens: hermes ?? 0 },
+    ...peers.map((p) => ({ person: p, tokens: p.tokens ?? 0 })),
+  ].filter((p) => Number.isSafeInteger(p.tokens) && p.tokens > 0);
+  return tokenParts.length >= 2 ? { parts, tokenParts } : { parts };
+}
+
 export function UsageBar({
   total,
   latestTotal,
   parts = [],
+  tokenParts,
   selfName = "Me",
   attributed = false,
   cap,
@@ -294,6 +338,7 @@ export function UsageBar({
   total: number | null;
   latestTotal?: number;
   parts?: Part[];
+  tokenParts?: TokenPart[];
   selfName?: string;
   attributed?: boolean;
   cap: number | null;
@@ -305,7 +350,11 @@ export function UsageBar({
   // Keep the full dated split intact and draw only the increase in lime green.
   // Never assign new usage to members from an earlier reading.
   const current = latestTotal != null && latestTotal > end ? bounded(latestTotal) : end;
-  const shares = parts.filter((p) => p.value !== null && Number.isFinite(p.value) && p.value > 0);
+  const tokens = tokenParts?.reduce((n, p) => n + p.tokens, 0);
+  const shares: (Part & { tokens?: number })[] =
+    tokens && tokenParts
+      ? tokenParts.map((p) => ({ ...p, value: end * (p.tokens / tokens) }))
+      : parts.filter((p) => p.value !== null && Number.isFinite(p.value) && p.value > 0);
   const sum = shares.reduce((n, p) => n + p.value!, 0);
   const fits = sum <= end + 1e-6;
   const left = fits ? Math.max(0, end - sum) : end;
@@ -319,7 +368,7 @@ export function UsageBar({
       aria-valuemin={meter ? 0 : undefined}
       aria-valuemax={meter ? 100 : undefined}
       aria-valuenow={meter ? current : undefined}
-      aria-valuetext={meter ? percent(current) : undefined}
+      aria-valuetext={meter ? percent(current) + (tokens ? " · " + tokenLabel : "") : undefined}
     >
       {known && (
         <span className="aq-fill">
@@ -330,7 +379,10 @@ export function UsageBar({
                 className={
                   p.person ? personClass(p.person.color) : p.app === "Hermes" ? "aq-source-2" : "aq-me"
                 }
-                title={(p.app ?? p.person?.name ?? selfName) + " " + percent(p.value, true)}
+                title={
+                  (p.app ?? p.person?.name ?? selfName) +
+                  (p.tokens != null ? " · " + count(p.tokens) + " tokens" : " " + percent(p.value, true))
+                }
                 style={{ width: p.value + "%" }}
               />
             ))}
@@ -356,7 +408,7 @@ export function UsageBar({
   );
 }
 
-function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
+function SharedUsage({ w, folded, byTokens }: { w: CompactWindow; folded: boolean; byTokens: boolean }) {
   const plan = w.source !== "budget" && w.total != null;
   const separate = (plan && separateHermes(w.me, w.apps)) || undefined;
   const item = (
@@ -371,11 +423,14 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
       <i aria-hidden="true" className={"qs-dot " + color} />
       <span className="clip">{name}</span>
       <strong>
-        {used == null && tokens != null
+        {(used == null || byTokens) && tokens != null
           ? shortCount(tokens) + " tok"
           : w.modelEstimate || separate || key === "hermes"
             ? portionPercent(used, true)
             : percent(used, true)}
+        {byTokens && tokens != null && !folded && used != null && (
+          <span> · {portionPercent(used, true)}</span>
+        )}
         {!folded && cap != null && (
           <span>
             {used == null && tokens != null ? " · cap " : " of "}
@@ -392,13 +447,19 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
           "me",
           "aq-me",
           (w.selfName ?? "Me") +
-            (w.assumedAstra ? " · Astra assumed" : w.localEstimate != null && !w.savedAt ? " (local)" : ""),
+            (byTokens && folded
+              ? ""
+              : w.assumedAstra
+                ? " · Astra assumed"
+                : w.localEstimate != null && !w.savedAt
+                  ? " (local)"
+                  : ""),
           separate?.local ?? w.me,
           separate ? undefined : w.cap,
-          w.tokens,
+          w.memberTokens ?? w.tokens,
         )}
       {!folded && plan && !separate && <AppList apps={w.apps} me={w.me} />}
-      {(separate || (!folded && w.hermesTokens != null && w.apps?.hermes == null)) &&
+      {(separate || ((!folded || byTokens) && w.hermesTokens != null && w.apps?.hermes == null)) &&
         item(
           "hermes",
           "aq-source-2",
@@ -407,18 +468,18 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
           undefined,
           w.hermesTokens,
         )}
-      {(!folded || separate || w.modelEstimate) &&
+      {(!folded || separate || w.modelEstimate || byTokens) &&
         w.peers?.map((p, i) =>
           item(
             "peer" + i,
             personClass(p.color),
-            p.name + (p.assumedAstra ? " · Astra assumed" : ""),
+            p.name + (p.assumedAstra && (!byTokens || !folded) ? " · Astra assumed" : ""),
             p.used,
             separate ? undefined : p.cap,
             p.tokens,
           ),
         )}
-      {plan && w.others != null && item("rest", "aq-rest", "Others", w.others)}
+      {plan && !byTokens && w.others != null && item("rest", "aq-rest", "Others", w.others)}
     </span>
   );
 }
@@ -465,32 +526,45 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const detail = description(w, now);
               const plan = w.source !== "budget" && value != null;
               const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
-              const shares = shared
+              const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
+              const selfName = "selfName" in w ? w.selfName : undefined;
+              const byTokens = !!bar.tokenParts;
+              const shares = bar.tokenParts
                 ? [
-                    ...(!folded && w.apps && plan
-                      ? myParts(w.me, w.apps).flatMap((r) =>
-                          r.app ? [r.app + " " + percent(r.value, true)] : [],
-                        )
-                      : []),
-                    ...(folded ? [] : (w.peers ?? [])).map(
+                    tokenLabel,
+                    ...bar.tokenParts.map(
                       (p) =>
-                        p.name +
-                        " " +
-                        (p.used == null && p.tokens != null
-                          ? count(p.tokens) + " tokens"
-                          : percent(p.used, true)),
+                        (p.person?.name ?? p.app ?? selfName ?? "Me") + " " + count(p.tokens) + " tokens",
                     ),
-                    ...(!folded && w.hermesTokens != null && w.apps?.hermes == null
-                      ? [
-                          "Hermes " +
-                            (w.hermesEstimate != null ? portionPercent(w.hermesEstimate, true) + " · " : "") +
-                            count(w.hermesTokens) +
-                            " tokens",
-                        ]
-                      : []),
-                    ...(plan ? ["Others " + percent(w.others, true)] : []),
                   ]
-                : [];
+                : shared
+                  ? [
+                      ...(!folded && w.apps && plan
+                        ? myParts(w.me, w.apps).flatMap((r) =>
+                            r.app ? [r.app + " " + percent(r.value, true)] : [],
+                          )
+                        : []),
+                      ...(folded ? [] : (w.peers ?? [])).map(
+                        (p) =>
+                          p.name +
+                          " " +
+                          (p.used == null && p.tokens != null
+                            ? count(p.tokens) + " tokens"
+                            : percent(p.used, true)),
+                      ),
+                      ...(!folded && w.hermesTokens != null && w.apps?.hermes == null
+                        ? [
+                            "Hermes " +
+                              (w.hermesEstimate != null
+                                ? portionPercent(w.hermesEstimate, true) + " · "
+                                : "") +
+                              count(w.hermesTokens) +
+                              " tokens",
+                          ]
+                        : []),
+                      ...(plan ? ["Others " + percent(w.others, true)] : []),
+                    ]
+                  : [];
               return (
                 <button
                   type="button"
@@ -524,20 +598,10 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   </span>
                   <span className="aq-period clip">{period}</span>
                   <UsageBar
-                    selfName={"selfName" in w ? w.selfName : undefined}
+                    selfName={selfName}
                     total={value == null ? null : w.total}
                     latestTotal={"latestTotal" in w ? w.latestTotal : undefined}
-                    parts={
-                      w.source === "budget"
-                        ? []
-                        : [
-                            ...myParts("me" in w ? w.me : amount(w), w.apps),
-                            ...(("peers" in w && w.peers) || []).map((p) => ({
-                              value: p.used,
-                              person: p,
-                            })),
-                          ]
-                    }
+                    {...bar}
                     attributed={"others" in w && w.others !== null}
                     cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
                     tone={tone}
@@ -546,8 +610,14 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   <span className="aq-time">
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
-                  {shared && <SharedUsage w={w} folded={folded} />}
-                  {!folded && w.tokens > 0 && (!shared || w.me != null) && (
+                  {byTokens && (
+                    <span className="aq-stamp">
+                      {tokenLabel}
+                      {!folded && partial(w) && " · Partial"}
+                    </span>
+                  )}
+                  {shared && <SharedUsage w={w} folded={folded} byTokens={byTokens} />}
+                  {!byTokens && !folded && w.tokens > 0 && (!shared || w.me != null) && (
                     <span className="aq-stamp">
                       {shortCount(w.tokens)} tokens
                       {w.invitedCap != null && " · Hub cap " + percent(w.invitedCap)}
@@ -577,7 +647,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
         )}
         <Info label="Reading the bars">
           The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
-          and the tick is my quota. Lime green shows usage without a breakdown.
+          and the tick is my quota. Lime green shows usage without a breakdown. When marked “Colors by
+          reported tokens”, colors show the mix of recorded tokens. Their cost can vary by model.
           <small>≈ Estimate · — No reading · ! Stale</small>
         </Info>
       </div>

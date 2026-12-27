@@ -502,6 +502,40 @@ it("includes missing seats and the same provisional balance in the rail and dash
   expect(JSON.stringify(dash)).not.toContain("meterCosts");
 });
 
+it("keeps the member total across devices separate from the local token count on the rail", async () => {
+  const { bb, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", device: 50 });
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    names: { "private-friend": "Alex" },
+    lastSync: now,
+    error: null,
+  });
+  const seat = { cap: 50, tokens: 200000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team",
+    window: w.label,
+    end: w.end,
+    cap: 50,
+    deviceShare: 50,
+    allowance: 25,
+    version: 1,
+    split: "waiting",
+    members: [
+      { ...seat, member: "owner" },
+      { ...seat, member: "private-friend" },
+    ],
+  });
+  await plugin(bb);
+  const [week, short] = (await read()).windows;
+  expect(week).toMatchObject({ tokens: 100000, memberTokens: 200000, blocked: false });
+  expect(short).not.toHaveProperty("memberTokens");
+  expect(JSON.stringify(week)).not.toContain("private-");
+});
+
 it("recovers the last shared bar after restart without reusing it for pauses or leaking IDs", async () => {
   const { bb, harness, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });

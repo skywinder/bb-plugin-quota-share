@@ -378,6 +378,7 @@ export type CompactWindow = Pick<
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
+  memberTokens?: number;
   hermesTokens?: number;
   hermesEstimate?: number;
   savedAt?: number;

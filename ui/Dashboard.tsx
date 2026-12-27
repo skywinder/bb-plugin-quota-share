@@ -13,7 +13,8 @@ import {
   AppList,
   Glyph,
   IconButton,
-  myParts,
+  barBreakdown,
+  tokenLabel,
   separateHermes,
   UsageBar,
   remaining,
@@ -382,6 +383,14 @@ function SubscriptionRow({
         ? w.latestTotal
         : undefined;
   const current = latestTotal ?? total;
+  const bar = barBreakdown(w, now, {
+    me: d.me,
+    peers: d.peers,
+    apps,
+    savedAt: saved?.at,
+    memberTokens: d.localTokens,
+    hermesTokens: w.remoteUsage?.tokens,
+  });
   const over =
     !w.modelEstimate &&
     !stale &&
@@ -441,7 +450,7 @@ function SubscriptionRow({
               {w.policy.pool ? (w.shared ? "Shared" : "Sync pending") : "Local only"}
             </span>
           )}
-          {d.me != null && (
+          {d.me != null && !bar.tokenParts && (
             <span className="qs-tokens" title={count(w.tokens) + " tokens on this device"}>
               {shortCount(w.tokens)} tokens
             </span>
@@ -476,14 +485,15 @@ function SubscriptionRow({
         total={total}
         latestTotal={latestTotal}
         selfName={hub?.selfName}
-        parts={[...myParts(d.me, apps), ...d.peers.map((p) => ({ value: p.used, person: p }))]}
+        {...bar}
         attributed={d.others !== null}
         cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
+      {bar.tokenParts && <small>{tokenLabel}</small>}
       <div className="line">
-        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} />
+        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} byTokens={!!bar.tokenParts} />
         <button
           className="link"
           type="button"

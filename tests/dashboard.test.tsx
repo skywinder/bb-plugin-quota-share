@@ -832,6 +832,33 @@ it("shows current Mac totals when a live local reading replaces a saved app spli
   expect(render({ hub, windows: [{ ...w, stale: true }] })).not.toContain('aria-label="Usage by app"');
 });
 
+it("shows recorded token colors when projected model estimates exceed the plan", () => {
+  const w: QuotaWindow = {
+    ...pooled,
+    deviceShare: 100,
+    split: "waiting",
+    total: 40,
+    source: "unknown",
+    personalUsed: null,
+    tokens: 60000,
+    members: [
+      { ...member, used: null, independent: 36 },
+      { ...friend, used: null, independent: 15, tokens: 30000, projected: true, assumedAstra: true },
+    ],
+    remoteUsage: { tokens: 10000, unpriced: false, awaitingCalibration: true },
+  };
+  const view = { ...hub, roster: [{ pool: "codex", publisher: "owner", members: [] }] };
+  const page = render({ hub: view, windows: [w] });
+  expect(page).toContain('aria-valuenow="40"');
+  expect(page).toContain('class="aq-me" title="Me · 60,000 tokens" style="width:24%"');
+  expect(page).toContain('class="aq-source-2" title="Hermes · 10,000 tokens" style="width:4%"');
+  expect(page).toContain('class="aq-p0" title="friend · 30,000 tokens" style="width:12%"');
+  expect(plain(page)).toContain("30K tok · ≈15% of 15% · Astra assumed");
+  expect(plain(page)).toContain("Separate estimates exceed");
+  for (const change of [{ stale: true }, { end: now }, { source: "budget" as const }])
+    expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Colors by reported tokens");
+});
+
 it("keeps current peer and linked Hermes counts visible when the plan split is unavailable", () => {
   const w: QuotaWindow = {
     ...pooled,
@@ -852,7 +879,9 @@ it("keeps current peer and linked Hermes counts visible when the plan split is u
     windows: [w],
     unassigned: 1001,
   });
-  expect(plain(page)).toContain("Me ≈43.8% of 50% Hermes ≈1.2% Alex ≈25% of 15%");
+  expect(plain(page)).toContain(
+    "Me 10K tok · ≈43.8% of 50% Hermes 17.3M tok · ≈1.2% Alex 20K tok · ≈25% of 15%",
+  );
   expect(page).toContain("17,345,678 tokens");
   expect(page).toContain("20,000 tokens");
   expect(plain(page)).toContain("Separate estimates");
@@ -871,14 +900,15 @@ it("keeps current peer and linked Hermes counts visible when the plan split is u
       ],
     }),
   );
-  expect(pending).toContain("Hermes ≈1.2%");
+  expect(pending).toContain("Hermes 17.3M tok · ≈1.2%");
   expect(pending).toContain("Plan breakdown pending");
   expect(pending).not.toContain("Separate estimates");
   expect(page).toContain('aria-label="Partial data"');
   expect(plain(page)).not.toContain("3 BB records with gaps");
   expect(plain(page)).toContain("Unassigned tokens · 1,001");
-  expect(page).not.toContain('class="aq-p0" title="Alex');
-  expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("Hermes ≈1.2%");
+  expect(page).toContain('class="aq-p0" title="Alex · 20,000 tokens"');
+  expect(page).toContain('aria-valuetext="60% · Colors by reported tokens"');
+  expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("≈1.2%");
   const old = plain(
     render({
       hub,
