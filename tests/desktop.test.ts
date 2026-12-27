@@ -1338,3 +1338,30 @@ it("keeps a verified local subset visible through BB gaps without using it for a
     total: 7,
   });
 });
+
+it.each(["other model", "missing native ID"])(
+  "does not credit a deduplicated BB row with %s",
+  async (kind) => {
+    const { ledger, read } = await sharedBands();
+    if (kind === "other model")
+      ledger.db.prepare("UPDATE aq_events SET model=? WHERE threadId=?").run("gpt-6.1-terra", "thread");
+    else ledger.db.prepare("DELETE FROM qs_scan WHERE thread=?").run("thread");
+    const w = read(now);
+    expect(w.mac?.matchedTokens).toBe(10e6);
+    expect(w.localEstimate).toBeCloseTo(1.5);
+    const panel = panelReading(ledger, w, undefined, "owner");
+    const row = panel.sessions.find((s) => s.threadId === "thread")!;
+    expect(row.portion).toBeUndefined();
+    expect(panel.models.reduce((n, m) => n + (m.portion ?? 0), 0)).toBeCloseTo(0.5);
+  },
+);
+
+it("only credits completed bands in a partial display with a fractional reading", async () => {
+  const { file, ledger, read, poll } = await sharedBands();
+  file("missing-rate", events(now - 1200, 80000, "composer", { model: "unrated", meter: 2 }));
+  poll(now + 100, end, 6.5);
+  await ledger.desktop.refresh();
+  const panel = panelReading(ledger, read(now + 100), undefined, "owner");
+  expect(panel).toMatchObject({ total: 6.5, partialLocal: true, localEstimate: 1.5 });
+  expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(1.5);
+});

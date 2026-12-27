@@ -523,11 +523,10 @@ export class DesktopUsage {
         } else if (cost > 0) {
           const band = Math.floor(e.meter);
           if (completeMeter) meterCosts.set(band, (meterCosts.get(band) ?? 0) + cost);
-          // A gap elsewhere in BB must not erase the steps we can verify.
-          // This subset is solely for the local panel. Require exact counts
-          // even when a native session ID was available for deduplication.
+          // Deduplication can tolerate a time/count match. Charging a specific
+          // BB row also requires proof of the session and the model we priced.
           const bb = candidates?.[match];
-          if (bb && !sameCounts(bb, e)) markGap(e.meter);
+          if (bb && (!bb.native || bb.model !== e.model || !sameCounts(bb, e))) markGap(e.meter);
           else if (verifiedCosts) {
             const key = sessionKey(bb ?? local);
             const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();

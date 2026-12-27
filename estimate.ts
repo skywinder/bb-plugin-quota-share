@@ -105,6 +105,8 @@ export function bandShare(
   let used = 0;
   const points = new Map<number, number>();
   for (const [k, cost] of meterCosts) {
+    // Only the partial panel estimate waits for the next whole tick.
+    if (gaps && k + 1 > total) continue;
     const part = Math.min(1, total - k, cost / rate);
     if (part > 0) points.set(k, part);
     used += part;

@@ -20,7 +20,7 @@ import {
   providerName,
 } from "./Compact.js";
 import { Distribution } from "./Distribution.js";
-import { distribution, panelUsage, person } from "../distribution.js";
+import { panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -197,7 +197,9 @@ function Details({
   const reports = w.shared && data.hub ? w.members : [];
   // Match the current bar. A saved split belongs to an earlier set of rows.
   const budget = w.source === "budget";
-  const personalUsed = budget ? w.personalUsed : distribution({ w, now: data.now, hub: data.hub }).me;
+  const { d, saved } = panelUsage({ w, now: data.now, hub: data.hub });
+  const personalUsed = budget ? w.personalUsed : saved ? null : d.me;
+  const apps = saved ? saved.apps : w.apps;
   return (
     <div className="qs-detail flow">
       {w.incomplete && <small className="warn">Incomplete data · actual usage may be higher</small>}
@@ -275,7 +277,7 @@ function Details({
         </>
       ) : (
         <>
-          {!w.apps && !w.savedSplit?.apps && <MacUsage w={w} />}
+          {!apps && <MacUsage w={w} />}
           {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
             <HermesUsage instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)} />
           )}

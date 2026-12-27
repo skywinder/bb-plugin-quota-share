@@ -99,3 +99,14 @@ it("draws mutually exclusive token segments with percentages and skips empty cat
     ),
   ).not.toMatch(/NaN|Infinity/);
 });
+
+it("preserves known budget points when unpriced usage prevents a personal total", () => {
+  const models = [
+    { ...row, portion: 6, weighted: 5 },
+    { ...row, model: "unrated" },
+  ];
+  const html = renderToStaticMarkup(<Breakdown models={models} personalUsed={null} budget />);
+  expect(html).toContain("Budget 6% · My usage —");
+  expect(html).not.toMatch(/Est. usage|100%|NaN|Infinity/);
+  expect(html).toContain(">—</strong>");
+});

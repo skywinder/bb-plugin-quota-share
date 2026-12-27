@@ -69,14 +69,13 @@ export function usageShares(
 ) {
   const byPortion =
     historyTokens == null &&
-    personalUsed != null &&
-    personalUsed > 0 &&
+    (budget || (personalUsed != null && personalUsed > 0)) &&
     models.some((m) => m.portion != null);
   const weights = models.reduce((n, m) => n + (m.weighted ?? 0), 0);
   const byWeight = historyTokens == null && !byPortion && weights > 0;
   const key = byPortion ? "portion" : byWeight ? "weighted" : "tokens";
   const total = byPortion
-    ? personalUsed
+    ? (personalUsed ?? null)
     : byWeight
       ? weights
       : (historyTokens ?? models.reduce((n, m) => n + m.tokens, 0));
@@ -114,8 +113,9 @@ export function Breakdown({
   const [bySession, setBySession] = useState(!!sessions);
   const [all, showAll] = useState(false);
   const { byPortion, label, hint, share } = usageShares(models, personalUsed, historyTokens, budget);
+  const rank = (row: Stat) => (byPortion ? row.portion : share(row)) ?? -1;
   const rows = [...(bySession && sessions ? sessions : models)].sort(
-    (a, b) => (share(b) ?? -1) - (share(a) ?? -1) || b.tokens - a.tokens,
+    (a, b) => rank(b) - rank(a) || b.tokens - a.tokens,
   );
   const n = all ? rows.length : 8;
   const localTitle = (row: Session) =>

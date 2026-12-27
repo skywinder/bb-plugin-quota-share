@@ -712,3 +712,32 @@ it("shows the invite before roster refresh and hides it on redemption or expiry"
   expect(hermesLink({ ...before, lastSync: now }, pending, now)).toBe("");
   expect(hermesLink(before, pending, now + 1000)).toBe("");
 });
+
+it("shows current Mac totals when a live local reading replaces a saved app split", () => {
+  const w: QuotaWindow = {
+    ...pooled,
+    members: [member, { ...friend, lastSeen: null, used: null }],
+    split: "waiting",
+    source: "unknown",
+    personalUsed: null,
+    used: null,
+    partialLocal: true,
+    localEstimate: 8,
+    mac: {
+      checkedAt: now,
+      status: "ready",
+      bbTokens: 8000,
+      desktopTokens: 2000,
+      bbUsed: null,
+      desktopUsed: null,
+      matchedTokens: 0,
+      beforeInstall: 0,
+      reviewTokens: 0,
+      skipped: 0,
+      duplicates: 0,
+    },
+    savedSplit: { at: now - 5000, total: 55, shares: [24, 12], apps: { bb: 18, desktop: 6 } },
+  };
+  expect(render({ hub, windows: [w] })).toContain('aria-label="Usage by app"');
+  expect(render({ hub, windows: [{ ...w, stale: true }] })).not.toContain('aria-label="Usage by app"');
+});
