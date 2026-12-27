@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.6 — 2026-12-27
+
+### Shared usage
+
+- Choose **Connect and share** once. The Hub supplies the invited subscriptions and BB matches each account as it becomes available. Clear the sharing checkbox for view only. Explicitly disabled shares stay off. Ambiguous matches and combined Mac tracking need manual confirmation.
+- The dashboard and widget show your tokens during gaps and keep **Refresh** available. Check **Shared** or **Local only** beside the period. Open the information icon or **Unassigned tokens** for details.
+- When a Codex percentage is missing, the Hub can show an approximate share using the publisher’s cost per token for the same models and period. Codex entries without a model use the GPT-6.3 Astra rate for display. Named models retain their own rate. Cache and output mixes can differ. This estimate never triggers a pause or changes a quota.
+
+### Upgrade
+
+Back up and update the [Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.6/hub/README.md) first, then update both plugins. For an existing Git install run `bb plugin update quota-share-peers --range '^0.11.6'`. For a [new installation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.6/docs/GUIDE.md), use the Git tag or the BB ZIP. Keep your existing plugin ID and ledger. No new invite is required.
+
+The Hub adds tables for invitation scope and pool-specific account fingerprints. Only published subscriptions send a fingerprint. Email remains optional. Already shared accounts keep syncing. For a previously skipped account, select **Share matching BB usage** once. With calibrated reporting enabled, the publisher can send verified per-model token and percentage subtotals during gaps. Automatic matches share current BB totals by model and enable weighted reports unless already disabled. Messages and titles stay local. Hermes stays at 1.0.1.
+
+[Compare 0.11.5 with 0.11.6](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.5...v0.11.6)
+
 ## 0.11.5 — 2026-12-27
 
 ### Quota Share in BB

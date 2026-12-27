@@ -79,7 +79,7 @@ export function localReading(
   return bandShare(w, plan, meterCosts);
 }
 
-// Only the panel may use a verified subset when the ledger has gaps. Keep
+// Only display estimates may use a verified subset when the ledger has gaps. Keep
 // localShare's completeness checks intact for calibration and Hub reports.
 export function bandShare(
   w: LocalWindow,

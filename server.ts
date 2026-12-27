@@ -96,7 +96,12 @@ const displaySchema = z.strictObject({
 const action = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("hermesQuota"), id: hermesId, subscription: subscriptionId.nullable() }),
   z.strictObject({ type: z.literal("email"), subscription: subscriptionId, email: emailLabel.nullable() }),
-  z.strictObject({ type: z.literal("accept"), code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  z.strictObject({ type: z.literal("confirmMatches") }),
+  z.strictObject({
+    type: z.literal("accept"),
+    code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    autoShare: z.boolean().optional(),
+  }),
   z.strictObject({
     type: z.literal("visibility"),
     subscription: subscriptionId,
@@ -119,6 +124,7 @@ const action = z.discriminatedUnion("type", [
       .trim()
       .regex(/^[a-zA-Z0-9_-]{43}$/),
     pools: z.record(poolId, poolId).optional(),
+    autoShare: z.boolean().optional(),
     share: z.array(subscriptionId).max(32).optional(),
     desktop: z.boolean().optional(),
   }),
@@ -178,6 +184,8 @@ const member = z.object({
   tokens: amount,
   used: nullable,
   independent: amount.optional(),
+  projected: z.boolean().optional(),
+  assumedAstra: z.boolean().optional(),
   previousShare: amount.optional(),
   lastSeen: nullable,
   models: z.array(stat.pick({ model: true, tokens: true })),
@@ -207,6 +215,7 @@ const windowSummary = z.object({
   partialLocal: z.boolean().optional(),
   modelEstimate: z.boolean().optional(),
   latestTotal: amount.optional(),
+  invitedCap: amount.optional(),
   cap: amount,
   allowance: amount,
   source: z.enum(["calibrated", "budget", "unknown", "automatic"]),
@@ -232,6 +241,7 @@ const compact = z.strictObject({
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
+        assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
         savedAt: amount.optional(),
         hermesTokens: amount.optional(),
@@ -242,7 +252,12 @@ const compact = z.strictObject({
           .array(
             person
               .pick({ name: true, color: true })
-              .extend({ used: nullable, tokens: amount.optional(), cap: amount.optional() })
+              .extend({
+                used: nullable,
+                tokens: amount.optional(),
+                cap: amount.optional(),
+                assumedAstra: z.boolean().optional(),
+              })
               .strict(),
           )
           .optional(),
@@ -335,6 +350,7 @@ const dashboard = z.object({
       keyStatus: z.enum(["accepted", "missing", "rejected", "unverified"]).optional(),
       weightedV1: z.boolean().optional(),
       reportsEnabled: z.boolean().optional(),
+      canMatch: z.boolean().optional(),
       selfName: z.string().optional(),
       catalogV1: z.boolean().optional(),
       withdrawing: z.boolean().optional(),
@@ -525,12 +541,32 @@ export default async function plugin(bb: BbPluginApi) {
   const hubView = (): Dashboard["hub"] => {
     const c = peer.connection();
     if (!c) return null;
-    const { names, ...hub } = c;
+    const {
+      names,
+      bindings,
+      autoPools,
+      matchV1,
+      legacyPools,
+      unmappedLegacy,
+      suggestions,
+      invitedCaps,
+      ...hub
+    } = c;
     return {
       ...hub,
+      ...(suggestions?.length && { canMatch: true }),
       selfName: peer.selfName(c),
       people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member))),
     };
+  };
+  // View-only invitations never change the enforced local policy.
+  const invitedQuota = (w: QuotaWindow) => {
+    if (w.policy.pool || w.source === "budget") return {};
+    const c = peer.connection();
+    const cap = c?.invitedCaps?.[w.subscription];
+    return cap != null && !c?.error && c?.lastSync && Date.now() - c.lastSync < STALE_MS
+      ? { invitedCap: cap }
+      : {};
   };
   // The rail is always mounted. Read only cached totals and project an
   // explicit allowlist, without copying sessions, user policy or identities.
@@ -560,13 +596,18 @@ export default async function plugin(bb: BbPluginApi) {
           : {}),
       paused: guard.paused.length,
       windows: visible.map((w) => {
-        const {
-          d: { me, peers, others },
-          saved,
-        } = panelUsage({ w, now, hub });
+        const { d, saved } = panelUsage({ w, now, hub });
+        const { me, peers, others } = d;
         const apps = saved ? saved.apps : w.apps;
         const people = [
-          ...peers.map(({ name, color, used, tokens, cap }) => ({ name, color, used, tokens, cap })),
+          ...peers.map(({ name, color, used, tokens, cap, assumedAstra }) => ({
+            name,
+            color,
+            used,
+            tokens,
+            cap,
+            ...(!saved && used != null && assumedAstra && { assumedAstra: true }),
+          })),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
             name,
             color,
@@ -576,6 +617,8 @@ export default async function plugin(bb: BbPluginApi) {
         ];
         return {
           ...windowSummary.parse(w),
+          ...("assumedAstra" in d && d.assumedAstra && { assumedAstra: true }),
+          ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
           ...(!saved &&
             !hub?.error &&
@@ -602,7 +645,11 @@ export default async function plugin(bb: BbPluginApi) {
           label: displayLabel(w.label),
           stale: isStale(w, now),
           action: w.policy.action ?? "wait",
-          partial: !!w.partialLocal || !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
+          partial:
+            !!w.partialLocal ||
+            w.members.some((m) => m.projected) ||
+            !!w.incomplete ||
+            (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
           estimated: !!w.modelEstimate || w.localEstimate != null || w.estimate?.reliable === false,
           ...(people.length && { peers: people }),
@@ -632,6 +679,7 @@ export default async function plugin(bb: BbPluginApi) {
         ...w
       }) => ({
         ...w,
+        ...invitedQuota(w),
         label: displayLabel(w.label),
         stale: isStale(w, Date.now()),
       }),
@@ -680,6 +728,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     notify();
   };
+  let initialSync = true;
   const collector = startCollector(
     bb,
     {
@@ -693,6 +742,13 @@ export default async function plugin(bb: BbPluginApi) {
       async reconciled(complete) {
         await ledger.desktop.refresh();
         recompute(false, complete);
+        if (initialSync && !disposed && !busy && peer.connection()) {
+          initialSync = false;
+          void peer
+            .sync()
+            .then(() => recompute())
+            .catch(() => bb.log.debug("Quota Share: initial sync deferred"));
+        }
       },
       accountLabel(meta, email) {
         const parsed = emailLabel.safeParse(email);
@@ -834,7 +890,10 @@ export default async function plugin(bb: BbPluginApi) {
         try {
           switch (input.type) {
             case "accept":
-              await peer.accept(input.code);
+              await peer.accept(input.code, input.autoShare);
+              break;
+            case "confirmMatches":
+              peer.confirmMatches();
               break;
             case "email":
               peer.shareEmail(input.subscription, input.email);
@@ -889,6 +948,10 @@ export default async function plugin(bb: BbPluginApi) {
               break;
             }
             case "join": {
+              if (input.autoShare !== undefined) {
+                await peer.join(input.url, input.invite, input.pools, input.autoShare);
+                break;
+              }
               // Check every choice before spending the one-time code.
               const share = (input.share ?? []).map((key) => {
                 const sub = ledger.find(key);
@@ -912,7 +975,7 @@ export default async function plugin(bb: BbPluginApi) {
               });
               if (new Set(share.map((s) => s.policy.pool)).size !== share.length)
                 throw Error("Your link still works. Refresh and check what to share.");
-              await peer.join(input.url, input.invite, input.pools);
+              await peer.join(input.url, input.invite, input.pools, input.share === undefined);
               for (const { key, policy } of share) ledger.configure(key, policy);
               if (share.length) peer.setReports(true);
               if (share.some((s) => s.policy.includeDesktop)) await refresh();

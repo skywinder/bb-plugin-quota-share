@@ -44,7 +44,7 @@ if (/^[a-zA-Z0-9_-]{43}$/.test(code) && params.getAll(key).length === 1 && !url.
     element('alternative').hidden = true
     element('private').textContent = 'The Hub stores timestamps, request type, event hashes, model, provider and token counts. No prompts, replies or provider keys.'
   } else if (share) {
-    document.querySelector('ol').textContent = 'In BB, open Quota Share → Settings → Add subscription. Paste the link, then choose the matching account under Quotas.'
+    document.querySelector('ol').textContent = 'In BB, open Quota Share → Settings → Add subscription. Paste the link. Matching BB accounts share automatically.'
     element('alternative').hidden = true
   }
   element('instructions').hidden = false
@@ -102,10 +102,10 @@ ${plugin ? '' : '<p>Ask the sender for the plugin ZIP.</p>'}
 <p>Ask your agent to enable the plugin, or run for the default profile</p><code>hermes plugins enable astra-quota-share</code>
 <p>Reload the gateway when idle or start a new CLI session. Make one model request. The sender can check usage in Settings → Hermes.</p></section>
 <ol><li>In BB, open <b>Quota Share → Settings → Join a Hub</b>.</li>
-<li>Paste the link into <b>Invite link or code</b>. Check the server and choose what to share.</li>
-<li>Select <b>Connect and share</b>. Check for <b>Key accepted</b> and an upload count.</li></ol>
+<li>Paste the link into <b>Invite link or code</b>. Check the server address.</li>
+<li>Select <b>Connect and share</b>. Matching BB accounts sync automatically.</li></ol>
 <details id="alternative"><summary>Use the one-time code instead</summary>
-<p>Paste both the code and the Hub address in BB. Choose Share under Quotas after connecting.</p>
+<p>Paste both the code and the Hub address in BB. Select Connect and share.</p>
 <input readonly id="code" aria-label="One-time code"><button id="copy">Copy code</button> <button id="server">Copy Hub address</button>
 </details>
 <p id="result" role="status"></p><input id="fallback" hidden readonly aria-label="Copy manually">

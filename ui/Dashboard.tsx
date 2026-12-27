@@ -8,7 +8,7 @@ type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
 import type { Action, Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
-import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
 import {
   AppList,
   Glyph,
@@ -226,14 +226,18 @@ function Details({
           <AppList apps={apps} me={d.me} />
         </>
       )}
-      {w.incomplete && (
-        <small className="warn">
-          Incomplete data ·{" "}
-          {w.gapCount
-            ? count(w.gapCount) + " BB records with gaps in the token counters this period"
-            : "Some models could not be matched to this quota or priced"}
-        </small>
-      )}
+      <small className="row">
+        {count(w.tokens)} tokens on this device
+        {w.incomplete && (
+          <Info label="Partial data">
+            {w.gapCount
+              ? count(w.gapCount) +
+                (w.gapCount === 1 ? " gap" : " gaps") +
+                " in BB counters this period. Only verified tokens are included."
+              : "Some models could not be matched to this quota or priced."}
+          </Info>
+        )}
+      </small>
       {!!reports.length && (
         <details className="flow close">
           <summary>Last reports{w.end && <small> · Resets {dateTime(w.end)}</small>}</summary>
@@ -321,6 +325,8 @@ function Details({
           <div className="flow divide">
             <Breakdown
               key={w.id}
+              provider={w.provider}
+              policy={w.policy}
               personalUsed={personalUsed}
               budget={budget}
               sessions={w.sessions}
@@ -393,7 +399,7 @@ function SubscriptionRow({
       ? d.note
       : over
         ? "Separate estimates exceed the plan reading"
-        : readingStatus(w, now, !!w.policy.pool && (d.me == null || d.others == null), checked);
+        : readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
   const reading =
     (saved || status) &&
     [
@@ -430,6 +436,20 @@ function SubscriptionRow({
           ) : (
             <small>{periodLabel(w)}</small>
           )}
+          {hub && (
+            <span className={"qs-sharing" + (w.policy.pool ? " good" : "")}>
+              {w.policy.pool ? (w.shared ? "Shared" : "Sync pending") : "Local only"}
+            </span>
+          )}
+          {d.me != null && (
+            <span className="qs-tokens" title={count(w.tokens) + " tokens on this device"}>
+              {shortCount(w.tokens)} tokens
+            </span>
+          )}
+          {d.me != null && w.members.some((m) => m.projected) && <small>Partial</small>}
+          {w.incomplete && !stale && !reading && (
+            <Info label="Partial data">BB counters have gaps. Only verified tokens are included.</Info>
+          )}
           {blocked && (
             <b className="danger">
               {blocked.policy.action === "reject" ? "Blocked" : "Paused"}
@@ -446,7 +466,7 @@ function SubscriptionRow({
         </div>
         <div className="row">
           <small className="qs-checked" title={reset + " · " + dateTime(w.end)}>
-            {w.end && w.end > now && <Glyph icon="refresh" />}
+            {w.end && w.end > now && <Glyph icon="clock" />}
             {remaining(w.end, now)}
           </small>
           <strong className={"qs-total " + (tone === "good" ? "" : tone)}>{percent(current)}</strong>
@@ -458,7 +478,7 @@ function SubscriptionRow({
         selfName={hub?.selfName}
         parts={[...myParts(d.me, apps), ...d.peers.map((p) => ({ value: p.used, person: p }))]}
         attributed={d.others !== null}
-        cap={w.source === "budget" ? null : w.cap}
+        cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
@@ -570,12 +590,6 @@ export function DashboardView({
             {failure || data.error}
           </div>
         )}
-        {!settings && data.unassigned > 0 && (
-          <small className="warn">
-            {count(data.unassigned)} BB tokens excluded since installation · Unverified subscription or
-            counter gap
-          </small>
-        )}
         {!settings &&
           data.paused.map((p) => (
             <PauseCard key={p.threadId} pause={p} busy={busy} act={execute} openThread={openThread} />
@@ -642,6 +656,15 @@ export function DashboardView({
           <HermesUsage separate instances={hub.hermes.filter((h) => h.id !== hub.hermesQuota?.id)} />
         )}
         {!settings && hub && remote.length > 0 && <RemoteUsage rows={remote} hub={hub} data={data} />}
+        {data.unassigned > 0 && (
+          <details className="qs-diagnostics">
+            <summary>Unassigned tokens · {shortCount(data.unassigned)}</summary>
+            <small>
+              {count(data.unassigned)} BB tokens since installation. BB could not verify the account or
+              counter change. Excluded from quotas and sharing.
+            </small>
+          </details>
+        )}
       </div>
     </div>
   );

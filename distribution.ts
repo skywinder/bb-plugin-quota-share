@@ -1,17 +1,18 @@
 import type { Dashboard, Member, Person, QuotaWindow } from "./types.js";
+import { displayModel } from "./weights.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
 
 // Hub counters lack the peer's input/cache/output mix. Use the observed
 // points per token for the *same* model on this device. Do not price an
 // unknown model, assign the residual to a person, or use their quota.
-function peerEstimate(peer: Member, models: QuotaWindow["models"]) {
+function peerEstimate(peer: Member, w: QuotaWindow) {
   if (!peer.tokens || !Number.isSafeInteger(peer.tokens)) return null;
   let cost = 0,
     counted = 0;
   for (const row of peer.models) {
     if (!row.tokens) continue;
-    const local = models.find((m) => m.model === row.model);
+    const local = w.models.find((m) => m.model === displayModel(w.provider, row.model));
     if (!local?.tokens || local.portion == null) return null;
     cost += row.tokens * (local.portion / local.tokens);
     counted += row.tokens;
@@ -91,10 +92,12 @@ export function distribution({ w, now, hub }: Props) {
     now - asOf <= 180_000
   ) {
     const me = w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
-    const estimates = peers.map((m) => ({
-      ...m,
-      used: m.lastSeen && m.lastSeen >= w.start && m.lastSeen <= now ? peerEstimate(m, w.models) : null,
-    }));
+    const estimates = peers.map((m) => {
+      const used = m.lastSeen && m.lastSeen >= w.start && m.lastSeen <= now ? peerEstimate(m, w) : null;
+      const assumedAstra =
+        used != null && m.models.some((r) => r.tokens > 0 && displayModel(w.provider, r.model) !== r.model);
+      return { ...m, used, assumedAstra };
+    });
     const rest = total - me - estimates.reduce((n, p) => n + (p.used ?? 0), 0);
     const outdated = estimates.some((p) => p.lastSeen != null && now - p.lastSeen > 120_000);
     return {
@@ -111,6 +114,44 @@ export function distribution({ w, now, hub }: Props) {
     };
   }
   if (w.split === "waiting") {
+    // A model preview from the Hub is display-only. It can fill a gap in
+    // the local counters but never establishes an authoritative remainder.
+    if (
+      own &&
+      currentPeriod &&
+      !hub?.error &&
+      !w.stale &&
+      total &&
+      !w.budget &&
+      asOf &&
+      asOf >= w.start &&
+      asOf <= now &&
+      now - asOf <= 180_000 &&
+      w.members.some((m) => m.projected)
+    ) {
+      const preview = (m: Member) =>
+        m.independent != null &&
+        m.independent <= total &&
+        m.lastSeen != null &&
+        m.lastSeen >= w.start &&
+        m.lastSeen <= now &&
+        now - m.lastSeen <= 120_000
+          ? m.independent
+          : null;
+      const publisher = hub?.roster?.find((r) => r.pool === w.policy.pool)?.publisher;
+      const anchor = w.members.find((m) => m.member === publisher);
+      if (
+        anchor &&
+        preview(anchor) != null &&
+        preview(own) != null &&
+        w.members.some((m) => m.projected && preview(m) != null)
+      )
+        return {
+          ...missing("Estimated from matching models", preview(own)),
+          assumedAstra: !!own.assumedAstra,
+          peers: peers.map((p) => ({ ...p, used: preview(p) })),
+        };
+    }
     const local = w.localEstimate;
     if (
       local != null &&
@@ -231,7 +272,9 @@ export function panelUsage(props: Props) {
     saved.at > now ||
     saved.at < w.start ||
     (w.total != null && w.total < saved.total) ||
-    (d.me != null && d.others != null && (w.localEstimate != null || !hub.error))
+    (d.me != null &&
+      (d.others != null || w.members.some((m) => m.projected)) &&
+      (w.localEstimate != null || !hub.error))
   )
     return { d };
   const me = w.members.findIndex((m) => m.member === hub.member);

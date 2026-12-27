@@ -1,6 +1,7 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
-import type { Action, Pause, Session, Stat } from "../types.js";
+import type { Action, Pause, Policy, Session, Stat } from "../types.js";
+import { displayModel, weightedUnits } from "../weights.js";
 import { TokenMix } from "./TokenMix.js";
 import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 
@@ -96,6 +97,8 @@ export function usageShares(
 }
 
 export function Breakdown({
+  provider = "",
+  policy,
   models,
   sessions,
   openThread,
@@ -103,6 +106,8 @@ export function Breakdown({
   historyTokens,
   budget = false,
 }: {
+  provider?: string;
+  policy?: Policy;
   personalUsed?: number | null;
   historyTokens?: number;
   budget?: boolean;
@@ -112,6 +117,14 @@ export function Breakdown({
 }) {
   const [bySession, setBySession] = useState(!!sessions);
   const [all, showAll] = useState(false);
+  const priced = <T extends Stat>(row: T): T => {
+    const model = displayModel(provider, row.model);
+    if (budget || historyTokens != null || model === row.model) return row;
+    const weighted = weightedUnits({ ...row, model }, policy?.weights, policy?.modelWeights);
+    return { ...row, weighted: weighted ?? undefined };
+  };
+  models = models.map(priced);
+  sessions = sessions?.map(priced);
   const { byPortion, label, hint, share } = usageShares(models, personalUsed, historyTokens, budget);
   const rank = (row: Stat) => (byPortion ? row.portion : share(row)) ?? -1;
   const rows = [...(bySession && sessions ? sessions : models)].sort(
@@ -158,7 +171,12 @@ export function Breakdown({
           </div>
           {rows.slice(0, n).map((row) => {
             const session = bySession && sessions ? (row as Session) : null;
-            const title = session ? localTitle(session) : row.model;
+            const model =
+              !budget && historyTokens == null && !byPortion && row.weighted != null && row.weighted > 0
+                ? displayModel(provider, row.model)
+                : row.model;
+            const display = model === row.model ? model : model + " (assumed)";
+            const title = session ? localTitle(session) : display;
             const value = share(row);
             const portion = byPortion && row.portion != null ? portionPercent(row.portion, !budget) : null;
             const relative = percent(value);
@@ -172,7 +190,7 @@ export function Breakdown({
                     </span>
                     {session && (
                       <small className="clip">
-                        {row.model} · {dateTime(session.last)}
+                        {display} · {dateTime(session.last)}
                       </small>
                     )}
                   </span>

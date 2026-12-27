@@ -125,7 +125,7 @@ function syncLabel(w: Row, now: number) {
       ("latestTotal" in w && w.latestTotal != null ? " · Now " + percent(w.latestTotal) : "")
     );
   }
-  return readingStatus(w, now, w.shared && "me" in w && (w.me == null || w.others == null));
+  return readingStatus(w, now, w.shared && "me" in w && w.me == null);
 }
 const partial = (w: Row) =>
   "partial" in w ? w.partial : w.partialLocal || w.incomplete || (!!w.mac && w.mac.status !== "ready");
@@ -133,7 +133,7 @@ const low = (w: Row) =>
   w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
 const amount = (w: Row) =>
-  "me" in w && (w.savedAt || w.modelEstimate)
+  "me" in w && (w.savedAt || w.modelEstimate || (w.split === "waiting" && w.me != null))
     ? w.me
     : (w.localEstimate ?? (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed));
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
@@ -151,7 +151,7 @@ function summary(w: Row, now: number, hint?: string) {
   const name = [family || providerName(w.provider), hint, period].filter(Boolean).join(" ");
   const label = name.length > 25 ? name.slice(0, 24) + "…" : name;
   const state = w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : "";
-  const parts = [label + (partial(w) ? "*" : ""), state];
+  const parts = [label, state];
   if (expired(w, now) || old(w, now)) parts.push("Stale");
   else {
     if (amount(w) != null)
@@ -371,7 +371,11 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
       <i aria-hidden="true" className={"qs-dot " + color} />
       <span className="clip">{name}</span>
       <strong>
-        {w.modelEstimate || separate || key === "hermes" ? portionPercent(used, true) : percent(used, true)}
+        {used == null && tokens != null
+          ? shortCount(tokens) + " tok"
+          : w.modelEstimate || separate || key === "hermes"
+            ? portionPercent(used, true)
+            : percent(used, true)}
         {!folded && cap != null && (
           <span>
             {used == null && tokens != null ? " · cap " : " of "}
@@ -387,10 +391,11 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
         item(
           "me",
           "aq-me",
-          (w.selfName ?? "Me") + (w.localEstimate != null && !w.savedAt ? " (local)" : ""),
+          (w.selfName ?? "Me") +
+            (w.assumedAstra ? " · Astra assumed" : w.localEstimate != null && !w.savedAt ? " (local)" : ""),
           separate?.local ?? w.me,
           separate ? undefined : w.cap,
-          !folded && w.tokens ? w.tokens : undefined,
+          w.tokens,
         )}
       {!folded && plan && !separate && <AppList apps={w.apps} me={w.me} />}
       {(separate || (!folded && w.hermesTokens != null && w.apps?.hermes == null)) &&
@@ -404,11 +409,16 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
         )}
       {(!folded || separate || w.modelEstimate) &&
         w.peers?.map((p, i) =>
-          item("peer" + i, personClass(p.color), p.name, p.used, separate ? undefined : p.cap, p.tokens),
+          item(
+            "peer" + i,
+            personClass(p.color),
+            p.name + (p.assumedAstra ? " · Astra assumed" : ""),
+            p.used,
+            separate ? undefined : p.cap,
+            p.tokens,
+          ),
         )}
-      {plan &&
-        (w.others != null || !w.peers?.some((p) => p.tokens != null)) &&
-        item("rest", "aq-rest", "Others", w.others)}
+      {plan && w.others != null && item("rest", "aq-rest", "Others", w.others)}
     </span>
   );
 }
@@ -506,9 +516,9 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                         {action(w) === "reject" ? "⊘" : "Ⅱ"}
                       </b>
                     )}
-                    {(stale || partial(w)) && (
+                    {stale && (
                       <b className="warn" aria-hidden="true">
-                        {stale ? "!" : "*"}
+                        !
                       </b>
                     )}
                   </span>
@@ -529,7 +539,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                           ]
                     }
                     attributed={"others" in w && w.others !== null}
-                    cap={w.source === "budget" ? null : w.cap}
+                    cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
                     tone={tone}
                   />
                   <span className={"aq-value " + (tone === "good" ? "" : tone)}>{percent(value)}</span>
@@ -537,6 +547,13 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
                   {shared && <SharedUsage w={w} folded={folded} />}
+                  {!folded && w.tokens > 0 && (!shared || w.me != null) && (
+                    <span className="aq-stamp">
+                      {shortCount(w.tokens)} tokens
+                      {w.invitedCap != null && " · Hub cap " + percent(w.invitedCap)}
+                      {partial(w) && " · Partial"}
+                    </span>
+                  )}
                   {status && <span className="aq-stamp">{status}</span>}
                 </button>
               );
@@ -561,7 +578,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
         <Info label="Reading the bars">
           The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
           and the tick is my quota. Lime green shows usage without a breakdown.
-          <small>≈ Estimate · — No reading · ! Stale · * Partial data</small>
+          <small>≈ Estimate · — No reading · ! Stale</small>
         </Info>
       </div>
     </div>
@@ -656,7 +673,6 @@ export function Mini({
   const [updating, update] = useState(false);
   const [retryAt, setRetryAt] = useState<number>();
   const retry = retryAt === data.now;
-  const waiting = failed || data.attention || data.windows.some((w) => syncLabel(w, data.now));
   async function reload() {
     if (updating || !refresh) return;
     update(true);
@@ -679,9 +695,7 @@ export function Mini({
         )}
         <span className="aq-spacer" />
 
-        {refresh && (waiting || updating || retry) && (
-          <IconButton icon="refresh" label="Refresh" busy={updating} run={reload} />
-        )}
+        {refresh && <IconButton icon="refresh" label="Refresh" busy={updating} run={reload} />}
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
 
         <IconButton
@@ -700,9 +714,13 @@ export function Mini({
         </small>
       )}
       {!failed && data.hubIssue ? (
-        <button type="button" className="link" onClick={() => open()}>
+        <button
+          type="button"
+          className="link"
+          onClick={data.hubIssue === "view" && openSettings ? openSettings : () => open()}
+        >
           {data.hubIssue === "view"
-            ? "Hub · View only"
+            ? "View only · Manage sharing"
             : data.hubIssue === "offline"
               ? "Hub unavailable · Check"
               : "Hub sync issue · Check"}
@@ -750,7 +768,6 @@ export function Mini({
             <span className="clip">
               My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
               {focus.source === "budget" && " budget"}
-              {partial(focus) ? " *" : ""}
             </span>
             <strong className={focus.blocked ? "danger" : ""}>
               {own(focus)} of {percent(focus.cap)}

@@ -4,7 +4,7 @@ import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
 import { localShare } from "./estimate.js";
-import { withInsights } from "./insights.js";
+import { modelReference, withInsights } from "./insights.js";
 import { weightedUnits, weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, matches, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
@@ -73,6 +73,7 @@ export const displayName = z
   .regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u);
 const joinResponse = identity.extend({
   weightedV1: z.boolean().optional(),
+  invited: z.array(id).optional(),
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 export const issue = z.enum(reasons);
@@ -88,6 +89,7 @@ export const roster = z.array(
     members: z.array(seatSummary),
     provider: id.optional(),
     publisher: id.optional(),
+    publishing: z.boolean().optional(),
     email: emailLabel.optional(),
     pendingFor: id.optional(),
   }),
@@ -105,14 +107,33 @@ export const remote = z.array(
     window: z.string().min(1).max(100),
     end: counter,
     ...overview,
-    members: z.array(seatSummary.extend({ used: pct.nullable(), tokens: counter })),
+    members: z.array(
+      seatSummary.extend({
+        used: pct.nullable(),
+        tokens: counter,
+        independent: pct.optional(),
+        projected: z.boolean().optional(),
+        assumedAstra: z.boolean().optional(),
+      }),
+    ),
   }),
 );
 const response = identity.extend({
   catalogV1: z.boolean().optional(),
+  matchV1: z.boolean().optional(),
   contacts: z.array(id).optional(),
   weightedV1: z.boolean().optional(),
-  roster: roster.optional(),
+  roster: z
+    .array(
+      roster.element.extend({
+        scope: id.optional(),
+        match: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      }),
+    )
+    .optional(),
   receipt: receipt.optional(),
   rejected: z.array(counter).max(2048).optional(),
   inviteTargets: z.array(inviteTarget).optional(),
@@ -138,6 +159,8 @@ const response = identity.extend({
           cap: pct,
           used: pct.nullable(),
           independent: pct.optional(),
+          projected: z.boolean().optional(),
+          assumedAstra: z.boolean().optional(),
           tokens: counter,
           lastSeen: counter.nullable(),
           models: z.array(z.object({ model: z.string().max(128), tokens: counter })),
@@ -146,7 +169,22 @@ const response = identity.extend({
     }),
   ),
 });
-type Connection = NonNullable<Dashboard["hub"]>;
+type Connection = NonNullable<Dashboard["hub"]> & {
+  matchV1?: boolean;
+  autoPools?: string[];
+  legacyPools?: string[];
+  unmappedLegacy?: boolean;
+  suggestions?: string[];
+  invitedCaps?: Record<string, number>;
+  bindings?: Record<string, string>;
+};
+// BB host identifiers differ between computers. Only publish a digest
+// bound to this origin and pool, never the account key or a list of accounts.
+function accountMatch(origin: string, pool: string, provider: string, account: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([origin, pool, provider, account]))
+    .digest("hex");
+}
 type Ack = Pick<SharedWindow, "pool" | "window" | "end" | "version">;
 type Report = Pick<SharedRecord, "pool" | "window" | "end" | "tokens"> & {
   scale: string;
@@ -154,10 +192,11 @@ type Report = Pick<SharedRecord, "pool" | "window" | "end" | "tokens"> & {
   meter: number | null;
   points: number | null;
   partial: boolean;
+  reference?: { model: string; points: number; tokens: number }[];
 };
 type Packet = {
-  catalog?: { pool: string; provider: string; email?: string }[];
-  records: SharedRecord[];
+  catalog?: { pool: string; provider: string; email?: string; match?: string }[];
+  records: (SharedRecord & { match?: string })[];
   ack: Ack[];
   reports?: Report[];
   empty?: UploadIssue;
@@ -381,7 +420,7 @@ export class Peer {
   connection(): Connection | null {
     return this.ledger.get<Connection>("connection") ?? null;
   }
-  async join(url: string, invite: string, pools: Record<string, string> = {}) {
+  async join(url: string, invite: string, pools: Record<string, string> = {}, autoShare = true) {
     if (this.connection()) throw Error("Disconnect the current Hub first.");
     const origin = originOnly(url);
     const joined = await this.request(origin, "/v1/join", { invite })
@@ -401,6 +440,7 @@ export class Peer {
       url: origin,
       member: joined.member,
       device: joined.device,
+      autoPools: autoShare ? (joined.invited ?? []).map((scope) => "@" + scope) : [],
       ...(joined.weightedV1 && { weightedV1: true }),
       lastSync: null,
       error: null,
@@ -453,7 +493,15 @@ export class Peer {
   // Turning Share off and on again must find the same pool.
   rememberPool(subscription: string, pool: string) {
     const c = this.connection();
-    if (c) this.ledger.set("connection", { ...c, pools: { ...c.pools, [subscription]: pool } });
+    if (c)
+      this.ledger.set("connection", {
+        ...c,
+        pools: { ...c.pools, [subscription]: pool },
+        autoPools: c.autoPools?.filter((p) => p !== pool),
+        legacyPools: c.legacyPools?.filter((p) => p !== pool),
+        suggestions: c.suggestions?.filter((p) => p !== pool),
+        bindings: Object.fromEntries(Object.entries(c.bindings ?? {}).filter(([p]) => p !== pool)),
+      });
   }
   private labels(c: Connection): Labels {
     return this.ledger.get<Labels>("people:" + c.url) ?? { names: {}, slots: {} };
@@ -555,13 +603,33 @@ export class Peer {
       throw Error("Pending sync. Try creating the link again.");
     return { code: result.code, expiresAt: result.expiresAt };
   }
-  async accept(code: string) {
-    await this.manage(
+  confirmMatches() {
+    const c = this.connection();
+    if (!c?.suggestions?.length) throw Error("Refresh to check for matching accounts.");
+    this.invalidate();
+    this.ledger.set("connection", {
+      ...c,
+      autoPools: [...(c.autoPools ?? []), ...c.suggestions],
+      legacyPools: c.legacyPools?.filter((p) => !c.suggestions!.includes(p)),
+      suggestions: [],
+    });
+  }
+  async accept(code: string, autoShare = false) {
+    const { c, result } = await this.manage(
       "/v1/accept",
       { code },
       z.object({ pool: id }),
       "Link expired, already used or meant for another member.",
     );
+    this.ledger.set("connection", {
+      ...c,
+      autoPools: [
+        ...(c.autoPools ?? []).filter((p) => p !== result.pool),
+        ...(autoShare ? [result.pool] : []),
+      ],
+      legacyPools: c.legacyPools?.filter((p) => p !== result.pool),
+      suggestions: c.suggestions?.filter((p) => p !== result.pool),
+    });
   }
   private requireAdmin() {
     if (!this.connection()?.admin) throw Error("Refresh the Hub connection and try again.");
@@ -850,7 +918,80 @@ export class Peer {
   invalidate() {
     this.epoch++;
   }
-  private async perform() {
+  private matchInvites(c: Connection, result: z.infer<typeof response>) {
+    c.suggestions = [];
+    c.invitedCaps = {};
+    if (!result.matchV1 || !result.catalogV1 || !result.roster) return false;
+    const offers = result.roster.filter(
+      (r) =>
+        r.provider &&
+        r.publisher &&
+        r.publisher !== c.member &&
+        !r.pendingFor &&
+        r.members.some((m) => m.member === c.member),
+    );
+    // Older Join forms persisted exactly the same state for a skipped
+    // checkbox and a missing account. Never infer consent from that state.
+    if (!c.autoPools) {
+      c.autoPools = [];
+      c.legacyPools = Object.values(c.pools ?? {});
+      c.unmappedLegacy = !c.legacyPools.length;
+    }
+    for (const r of offers) {
+      if (!r.scope || !c.autoPools.includes("@" + r.scope)) continue;
+      c.autoPools = [...c.autoPools.filter((p) => p !== "@" + r.scope), r.pool];
+    }
+    const subs = this.ledger.subscriptions();
+    // A transient missing identity suspends the match. Revocation or a
+    // different identity ends it, including while the match is suspended.
+    for (const [pool, fingerprint] of Object.entries(c.bindings ?? {})) {
+      const row = offers.find((r) => r.pool === pool);
+      if (!row || (row.match && row.match !== fingerprint)) {
+        delete c.bindings![pool];
+        c.autoPools = c.autoPools.filter((p) => p !== pool);
+      }
+    }
+    const candidates = offers.filter((r) => r.match && !subs.some((s) => s.policy.pool === r.pool));
+    const matches = candidates.flatMap((r) => {
+      const accounts = subs.filter(
+        (s) =>
+          s.active &&
+          s.provider === r.provider &&
+          s.account &&
+          accountMatch(c.url, r.pool, s.provider, s.account) === r.match,
+      );
+      if (accounts.length !== 1) return [];
+      const [s] = accounts;
+      const email = this.emails.get(s.key);
+      if (
+        s.policy.pool ||
+        s.policy.includeDesktop ||
+        s.last > Date.now() ||
+        Date.now() - s.last > STALE_MS ||
+        (email && r.email && email.toLowerCase() !== r.email.toLowerCase())
+      )
+        return [];
+      return [{ s, pool: r.pool, cap: r.members.find((m) => m.member === c.member)!.cap }];
+    });
+    let changed = false;
+    for (const { s, pool, cap } of matches) {
+      if (matches.some((m) => m.s === s && m.pool !== pool)) continue;
+      c.invitedCaps[s.key] = cap;
+      if (subs.some((sub) => c.pools?.[sub.key] === pool)) continue;
+      if (!c.autoPools.includes(pool)) {
+        if (c.legacyPools?.includes(pool) || (c.unmappedLegacy && !pool.startsWith("s.")))
+          c.suggestions.push(pool);
+        continue;
+      }
+      this.ledger.configure(s.key, { ...s.policy, pool });
+      c.bindings = { ...c.bindings, [pool]: accountMatch(c.url, pool, s.provider, s.account!) };
+      c.autoPools = c.autoPools.filter((p) => p !== pool);
+      changed = true;
+    }
+    if (changed) c.reportsEnabled ??= true;
+    return changed;
+  }
+  private async perform(retryMatch = true): Promise<void> {
     const c = this.connection();
     if (!c) return;
     const epoch = this.epoch;
@@ -922,7 +1063,12 @@ export class Peer {
         : pending;
       if (deferred.size && !queued.length) return;
       const packet: Packet = {
-        records: queued.map((r) => JSON.parse(r.body)),
+        records: queued.map((r) => {
+          const record: SharedRecord = JSON.parse(r.body);
+          return c.bindings && Object.hasOwn(c.bindings, record.pool)
+            ? { ...record, match: c.bindings[record.pool] }
+            : record;
+        }),
         ack: [],
       };
       if (
@@ -944,7 +1090,14 @@ export class Peer {
           const email = this.emails.get(s.key);
           const allowed =
             email && this.ledger.get<string>(this.consentKey(s.key)) === this.consent(s.key, pool, email);
-          return [{ pool, provider: s.provider, ...(allowed && { email }) }];
+          return [
+            {
+              pool,
+              provider: s.provider,
+              ...(allowed && { email }),
+              ...(c.matchV1 && s.account && { match: accountMatch(c.url, pool, s.provider, s.account) }),
+            },
+          ];
         });
       }
       const empty = packet.records.length ? undefined : explainEmpty(all);
@@ -1072,6 +1225,25 @@ export class Peer {
             .update(JSON.stringify([weightSignature(w.policy), rate]))
             .digest("hex")
             .slice(0, 16);
+          // The calibrated publisher can have verified completed intervals
+          // during a gap. These opt-in per-model subtotals are for display
+          // only. Never substitute them for points or counter.used.
+          const reference =
+            c.matchV1 &&
+            ((c.admin && !w.policy.pool.startsWith("s.")) ||
+              c.roster?.some((r) => r.pool === w.policy.pool && r.publishing && r.publisher === c.member)) &&
+            calibrated &&
+            aligned &&
+            w.deviceShare === 100 &&
+            points == null &&
+            w.mac?.checkedAt === w.asOf &&
+            !w.calibrating &&
+            !w.inactive
+              ? modelReference(w, sub.planLabel ?? "")?.map((row) => ({
+                  ...row,
+                  model: publicLabel(row.model, 128),
+                }))
+              : undefined;
           (packet.reports ??= []).push({
             pool: w.policy.pool,
             window: label,
@@ -1081,7 +1253,8 @@ export class Peer {
             at: w.asOf ?? 0,
             meter: w.total,
             points,
-            partial,
+            partial: partial || !!reference?.length,
+            ...(reference?.length && { reference }),
           });
         }
         const prev = this.ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end!));
@@ -1100,7 +1273,8 @@ export class Peer {
         // An older Hub rejects unknown fields before accepting any counters.
         if (
           !(e instanceof Error && e.message === "HTTP 400" && (packet.reports || packet.empty)) ||
-          this.epoch !== epoch
+          this.epoch !== epoch ||
+          packet.records.some((r) => r.match)
         )
           throw e;
         raw = await this.request(
@@ -1131,7 +1305,7 @@ export class Peer {
         }
       }
       this.verified = createHash("sha256").update(token).digest("hex");
-      db.transaction(() => {
+      const matchedInvite = db.transaction(() => {
         // A withdrawn subscription must not leave a stale local allocation
         // or continue sending usage when it later becomes visible again.
         if (result.catalogV1 && result.roster)
@@ -1140,8 +1314,18 @@ export class Peer {
             if (
               pool &&
               c.roster?.some((r) => r.pool === pool && r.publisher && r.publisher !== c.member) &&
-              !result.roster.some((r) => r.pool === pool && r.provider === sub.provider)
+              !result.roster.some(
+                (r) =>
+                  r.pool === pool &&
+                  r.provider === sub.provider &&
+                  (!c.bindings || !Object.hasOwn(c.bindings, pool) || r.match === c.bindings[pool]),
+              )
             ) {
+              const listed = result.roster.find((r) => r.pool === pool && r.provider === sub.provider);
+              if (listed && !listed.match && c.bindings?.[pool]) {
+                // Pause until this same published account can be verified again.
+                c.autoPools = [...(c.autoPools ?? []), pool];
+              } else if (c.bindings) delete c.bindings[pool];
               this.ledger.configure(sub.key, { ...sub.policy, pool: "", shareDesktop: false });
             }
           }
@@ -1249,6 +1433,7 @@ export class Peer {
           count++;
         }
         const { hermesQuota, ...connection } = c;
+        const matchedInvite = this.matchInvites(connection, result);
         this.ledger.set("connection", {
           ...connection,
           ...(hermesQuota && result.hermes?.some((h) => h.id === hermesQuota.id) && { hermesQuota }),
@@ -1257,10 +1442,11 @@ export class Peer {
           reachable: true,
           keyStatus: "accepted",
           catalogV1: !!result.catalogV1,
+          matchV1: !!result.matchV1,
           contacts: result.contacts,
           weightedV1: !!result.weightedV1,
           issue: empty,
-          roster: result.roster,
+          roster: result.roster?.map(({ match, scope, ...row }) => row),
           receipt: result.receipt,
           remote: unmatched.sort(
             (a, b) =>
@@ -1284,7 +1470,11 @@ export class Peer {
                   ? "Check pool ID and device allocation. Local limits apply to unmatched periods."
                   : null,
         });
+        return matchedInvite;
       })();
+      // Send the current window and receive the assigned cap in the same
+      // action, even if BB first discovered the account after joining.
+      if (matchedInvite && retryMatch && epoch === this.epoch) await this.perform(false);
     } catch (e) {
       if (this.epoch === epoch)
         this.ledger.set("connection", {

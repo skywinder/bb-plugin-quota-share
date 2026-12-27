@@ -56,6 +56,8 @@ export const splits = ["waiting", "incompatible", "partial", "weighted"] as cons
 export type Split = (typeof splits)[number];
 export type Member = {
   independent?: number;
+  projected?: boolean;
+  assumedAstra?: boolean;
   previousShare?: number;
   member: string;
   cap: number;
@@ -99,7 +101,7 @@ export type SharedRecord = {
   tokens: number;
   used: number | null;
 };
-// pool is empty until sharing is explicitly enabled on a subscription.
+// A pool is set by an exact invitation match or a manual choice.
 export type Policy = {
   pool: string;
   personal: number;
@@ -161,6 +163,7 @@ export type MacUsage = {
   status: "ready" | "pending" | "partial" | "unavailable";
 };
 export type QuotaWindow = {
+  invitedCap?: number;
   // Panel-only breakdown from the last aligned Codex sample.
   modelEstimate?: boolean;
   latestTotal?: number;
@@ -296,6 +299,7 @@ export type Dashboard = {
     keyStatus?: "accepted" | "missing" | "rejected" | "unverified";
     weightedV1?: boolean;
     reportsEnabled?: boolean;
+    canMatch?: boolean;
     issue?: UploadIssue;
     selfName?: string;
     catalogV1?: boolean;
@@ -303,6 +307,7 @@ export type Dashboard = {
     contacts?: string[];
     roster?: {
       publisher?: string;
+      publishing?: boolean;
       provider?: string;
       email?: string;
       pendingFor?: string;
@@ -358,6 +363,7 @@ export type CompactWindow = Pick<
   | "split"
   | "cap"
   | "allowance"
+  | "invitedCap"
   | "source"
   | "tokens"
   | "blocked"
@@ -368,6 +374,7 @@ export type CompactWindow = Pick<
   partial: boolean;
   budgetWeighted: boolean;
   estimated: boolean;
+  assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
@@ -377,7 +384,12 @@ export type CompactWindow = Pick<
   latestTotal?: number;
   apps?: AppShares;
   me: number | null;
-  peers?: (Pick<Person, "name" | "color"> & { used: number | null; tokens?: number; cap?: number })[];
+  peers?: (Pick<Person, "name" | "color"> & {
+    used: number | null;
+    tokens?: number;
+    cap?: number;
+    assumedAstra?: boolean;
+  })[];
   // Unattributed usage after the displayed shares, including local estimates.
   others: number | null;
 };
@@ -395,7 +407,8 @@ export type Action =
   | { type: "sharedOnly"; enabled: boolean }
   | { type: "hermesQuota"; id: string; subscription: string | null }
   | { type: "reports"; enabled: boolean }
-  | { type: "accept"; code: string }
+  | { type: "confirmMatches" }
+  | { type: "accept"; code: string; autoShare?: boolean }
   | { type: "email"; subscription: string; email: string | null }
   | {
       type: "save";
@@ -409,6 +422,7 @@ export type Action =
       url: string;
       invite: string;
       pools?: Record<string, string>;
+      autoShare?: boolean;
       share?: string[];
       // Also count Codex used outside BB on this computer.
       desktop?: boolean;

@@ -5,7 +5,14 @@ import { Distribution } from "../ui/Distribution.js";
 import { distribution } from "../distribution.js";
 
 const now = Date.UTC(2026, 11, 25);
-const hub = { member: "owner", device: "mac", url: "https://example.org", lastSync: now, error: null };
+const hub = {
+  member: "owner",
+  device: "mac",
+  url: "https://example.org",
+  lastSync: now,
+  error: null,
+  roster: [{ pool: "test", publisher: "guest", members: [] }],
+};
 const me: Member = { member: "owner", cap: 50, tokens: 3500, used: 18, lastSeen: now, models: [] };
 const peer: Member = { ...me, member: "guest", tokens: 8000, used: 11 };
 const window: QuotaWindow = {
@@ -93,7 +100,7 @@ describe("provider usage distribution", () => {
       { ...peer, lastSeen: now - 121000 },
       { ...peer, lastSeen: now + 5000 },
     ]) {
-      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest — of 50% Others —");
+      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest 8,000 tok · cap 50%");
     }
   });
   it("keeps a local remainder separate from reported, expired or incompatible shares", () => {
@@ -122,7 +129,7 @@ describe("provider usage distribution", () => {
   it("marks a partial Mac estimate as uncertain and excludes missing Desktop data", () => {
     const partial = render({ mac: { ...window.mac!, status: "partial", skipped: 5 } });
     expect(partial).toContain("Me ≈23%");
-    expect(partial).toContain("*");
+    expect(partial).not.toContain("*");
     expect(renderToStaticMarkup(view(props({ mac: { ...window.mac!, status: "partial" } })))).toContain(
       "Partial Mac data",
     );
@@ -165,9 +172,7 @@ describe("provider usage distribution", () => {
       const d = distribution(props(override));
       const validPeer = !("end" in override || "approximateStart" in override);
       expect(d).toMatchObject({ me: null, others: null, peers: [{ used: validPeer ? 11 : null }] });
-      expect(render(override)).toContain(
-        validPeer ? "guest ≈11% of 50% Others —" : "guest — of 50% Others —",
-      );
+      expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest 8,000 tok · cap 50%");
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
     expect(distribution(props({ total: 33.99 }))).toMatchObject({ me: 23, others: null });
@@ -175,7 +180,7 @@ describe("provider usage distribution", () => {
   it("labels a local token budget instead of mixing it with the plan", () => {
     const text = render({ source: "budget", budget: 10000 });
     expect(text).toContain("Me 23% of 50% of my token budget");
-    expect(text).toContain("Others —");
+    expect(text).not.toContain("Others");
   });
   it("shows the capped estimate used by auto-pause without inventing a remainder", () => {
     const clipped = props({
@@ -221,4 +226,43 @@ describe("provider usage distribution", () => {
     }
     expect(page("hours")).toContain("Me ≈5% of 50% Others ≈7%");
   });
+});
+
+it("shows Hub model previews across local gaps without inventing an authoritative remainder", () => {
+  const w: Partial<QuotaWindow> = {
+    incomplete: true,
+    split: "waiting",
+    total: 37,
+    source: "unknown",
+    used: null,
+    personalUsed: null,
+    cap: 15,
+    members: [
+      { ...me, cap: 15, tokens: 4000, used: null, independent: 7.4, projected: true },
+      { ...peer, cap: 85, used: null, independent: 27 },
+    ],
+  };
+  expect(render(w)).toContain("Me ≈7.4% of 15% guest ≈27% of 85%");
+  expect(distribution(props(w))).toMatchObject({ me: 7.4, others: null });
+  const assumed = { ...w, members: [{ ...w.members![0], assumedAstra: true }, w.members![1]] };
+  expect(render(w)).not.toContain("Astra assumed");
+  expect(render(assumed)).toContain("Astra assumed");
+  expect(distribution(props(assumed))).toMatchObject({ me: 7.4, assumedAstra: true });
+  const local = {
+    ...assumed,
+    localEstimate: 1.5,
+    partialLocal: true,
+    members: [assumed.members[0], { ...assumed.members[1], lastSeen: now - 121000 }],
+  };
+  expect(distribution(props(local))).not.toHaveProperty("assumedAstra");
+  expect(render(local)).toContain("Me (local) ≈1.5%");
+  expect(render(local)).not.toContain("Astra assumed");
+  expect(render({ ...assumed, stale: true })).not.toContain("Astra assumed");
+  const expiredAnchor = { ...w, members: [w.members![0], { ...w.members![1], lastSeen: now - 121000 }] };
+  expect(distribution(props(expiredAnchor)).me).toBeNull();
+  expect(render(expiredAnchor)).not.toContain("≈7.4%");
+  for (const older of [{ stale: true }, { end: now }, { total: 6 }, { asOf: now - 180001 }]) {
+    expect(distribution(props({ ...w, ...older })).me).toBeNull();
+    expect(render({ ...w, ...older })).not.toContain("≈7.4%");
+  }
 });

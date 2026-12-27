@@ -134,7 +134,7 @@ it("keeps provider and personal percentages separate, including overruns and unk
   expect(render([{ ...codex, total: null }])).toContain("aq-missing");
   expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
   expect(badge(data(many))).toMatchObject({ text: "≈72%", tone: "critical" });
-  expect(badge(data(many))?.label).toBe("Codex 7d* · Paused · ≈71.9%/50% · Plan 97%");
+  expect(badge(data(many))?.label).toBe("Codex 7d · Paused · ≈71.9%/50% · Plan 97%");
   expect(badge(data([{ ...codex, stale: true }]))?.text).toBe("!");
   expect(badge(data([]))).toBeNull();
 });
@@ -182,7 +182,7 @@ it("keeps the BB rail and meter hovers short without discarding accessible detai
     warning: true,
     tokens: 903395468,
   };
-  const label = "Codex 7d* · ≈82.6%/85% · Plan 99%";
+  const label = "Codex 7d · ≈82.6%/85% · Plan 99%";
   expect(badge(data([w]))).toMatchObject({ label, tone: "warning" });
   expect(render([w])).toContain('title="' + label + '"');
   expect(render([w])).toContain("903,395,468 tokens");
@@ -318,7 +318,7 @@ it("marks refresh as busy without changing the button label or adding text", () 
   expect(button(false)).not.toContain("disabled");
 });
 
-it("shows saved shares and a refresh control only while waiting, even in the folded rail", () => {
+it("shows saved shares and an always-visible refresh control, even in the folded rail", () => {
   const row: CompactWindow = {
     ...codex,
     shared: true,
@@ -340,7 +340,7 @@ it("shows saved shares and a refresh control only while waiting, even in the fol
     expect(html).toContain('class="aq-p0" title="P0 ≈1%"');
     expect(html).not.toContain("aq-missing");
   }
-  expect(view(row)).not.toContain('aria-label="Refresh"');
+  for (const folded of [true, false]) expect(view(row, folded)).toContain('aria-label="Refresh"');
   const missing = { ...row, me: null, others: null };
   expect(view(missing)).toContain("Usage split unavailable");
   expect(view({ ...missing, split: "incompatible" })).toContain("Check plan settings");
@@ -356,7 +356,7 @@ it("shows saved shares and a refresh control only while waiting, even in the fol
   expect(local).not.toContain("Waiting for update");
 });
 
-it("keeps counts in tooltips when a percentage is missing and shows priced Hermes separately", () => {
+it("shows token counts directly when a percentage is missing and shows priced Hermes separately", () => {
   const w = {
     ...codex,
     shared: true,
@@ -367,8 +367,8 @@ it("keeps counts in tooltips when a percentage is missing and shows priced Herme
     peers: [{ ...peer(1, null), tokens: 66000000, cap: 15 }, peer(2, null)],
   };
   const html = render([w]);
-  expect(text(html)).toContain("Hermes ≈1.15% P1 — · cap 15% P2 —");
-  expect(text(html)).not.toContain(" tok");
+  expect(text(html)).toContain("Hermes ≈1.15% P1 66M tok · cap 15% P2 —");
+  expect(text(html)).toContain("Me 78M tok · cap 50%");
   expect(html).toContain("P1 66,000,000 tokens");
   expect(text(render([w], true))).not.toContain("Hermes");
 });
@@ -389,6 +389,7 @@ it("keeps separate calibrated device, Hermes and member percentages even when fo
   for (const folded of [false, true]) {
     const html = text(render([row], folded));
     expect(html).toContain("Sky ≈18.5% Hermes ≈1.25% P1 ≈2.75% Others ≈1.5%");
-    expect(html).not.toMatch(/pending|tokens|19.75%/i);
+    expect(html).not.toMatch(/pending|19.75%/i);
+    if (!folded) expect(html).toContain("78M tokens");
   }
 });

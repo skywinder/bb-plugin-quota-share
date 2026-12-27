@@ -292,6 +292,11 @@ export function Styles() {
 .aqs .qs-who {display:flex; align-items:center; gap:4px 9px; flex-wrap:wrap; min-width:0}
 .aqs .qs-who strong {font-size:14px; letter-spacing:-.015em}
 .aqs .qs-who b {font-size:11.5px}
+.aqs :is(.qs-sharing,.qs-tokens,.qs-diagnostics summary) {font-size:11.5px; font-weight:400; color:var(--soft)}
+.aqs .qs-sharing.good {color:var(--qs-accent)}
+.aqs .qs-diagnostics {padding-inline:var(--gutter)}
+.aqs .qs-diagnostics summary {width:fit-content}
+.aqs .qs-diagnostics[open] summary {margin-bottom:4px}
 .aqs .qs-who > small,.aqs .qs-who select {width:auto; max-width:100%; margin:0; padding:2px 6px; color:var(--soft); background:var(--tint); border:1px solid transparent; border-radius:5px; font-size:11.5px}
 .aqs .qs-who select {cursor:pointer; color:var(--ink); border-color:var(--line)}
 .aqs .qs-total {font-size:18px; min-width:36px; text-align:right; letter-spacing:-.025em}

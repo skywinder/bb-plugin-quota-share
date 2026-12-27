@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.5'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.6'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.5'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.6'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.5/Quota-Share-0.11.5.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.6/Quota-Share-0.11.6.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -96,7 +96,9 @@ The operator [starts the Hub](../hub/README.md) and pairs the first device. Part
 - **Add person** appears on the device the Hub operator [put in charge](../hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
 - **Remove** cuts that person's access at once and frees their quota. Their past usage stays in the open period.
 
-**Accept an invite.** Open **Quota Share → Settings**, select **Join a Hub**, paste the link or the whole message and check the Hub address. BB settings provides a shortcut to that panel. In a browser choose **Copy invite link**. You can also use **Copy code** with the HTTPS Hub address. A bare code connects in view-only mode. Then select **Share** under Quotas and save. Each subscription named in the link gets its own checkbox if you have exactly one of that kind. For Codex, tick **Count Codex outside BB on this Mac** if you also use it there. Clear what you don’t want to share and select **Connect and share**.
+**Accept an invite.** Open **Quota Share → Settings → Join a Hub**, paste the message or link and check the address. A code plus the HTTPS address also works. Select **Connect and share** once. The Hub supplies the available subscriptions. BB compares each published account fingerprint locally, including after a delayed provider login. Clear **Share matching BB subscriptions** before connecting for view only.
+
+**After upgrading.** Existing invite connections check published accounts on sync. For older connections without a saved sharing choice, select **Share matching BB usage** once to send this period’s counters and enable reports unless previously disabled. Manual unsharing is remembered. If there are several matches or you count Codex outside BB, confirm the account manually. The Hub and authorized participants receive a digest scoped to this server and pool. An email is sent only with permission.
 
 **Hub pool.** This field appears only when two of your subscriptions would use the same pool or the Hub can’t match one. Enter the name the operator gave that pool.
 
@@ -108,7 +110,7 @@ During a connection loss, the device keeps its last confirmed allowance for that
 
 If the Hub cannot confirm removal of your published subscriptions, uploads stop and your device keeps its key. Retry **Disconnect** once the Hub is reachable. **Forget locally** discards the key without confirmation. Your subscriptions and email may remain visible until a Hub administrator withdraws access.
 
-Use authorized accounts and seats. Hub syncs aliases, pool IDs, windows, models, cumulative tokens and available percentages. With shared estimates enabled it also receives weighted estimates, a scale identifier, meter readings and timestamps, partial coverage flags and upload status. Members may see why an upload was empty. It does not send thread names or IDs, text, project paths or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
+Use authorized accounts and seats. Hub syncs pool-specific account fingerprints for published subscriptions, aliases, pool IDs, windows, models, cumulative tokens and available percentages. With shared estimates enabled it also receives weighted estimates, a scale identifier, meter readings and timestamps, partial coverage flags and upload status. Members may see why an upload was empty. It does not send thread names or IDs, text, project paths or provider credentials. A pool ID does not check whether two accounts share a provider allowance. Only group subscriptions that actually draw on the same limit.
 
 ## Check shared usage
 
@@ -142,11 +144,11 @@ Upgrade your Hub first, then update both installations. Your connection and quot
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 
-For an existing connection, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. Missing data appears as a dash. The provider total and any local estimate are separate from the matched split.
+For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the token count. The provider total and any local estimate are separate from the matched split.
 
-To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Accepting the link does not enable uploads. A subscription link grants no provider access.
+To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Choose **Add and share** for a unique match or **View only** to skip uploads. A subscription link grants no provider access.
 
 
 ### Independent estimates
 
-For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a dash. Calibrated reports are approximate and cannot start an automatic pause on this device.
+For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. During gaps, a publisher also shares verified token and percentage subtotals by model. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a dash. Calibrated reports are approximate and cannot start an automatic pause on this device.

@@ -492,8 +492,8 @@ export class Ledger {
           (waitingAlone || policy.shareCalibrated) && policy.automatic !== false && !budget
             ? new Map<number, number>()
             : undefined;
-        const verifiedCosts: VerifiedCosts | undefined = waitingAlone && meterCosts
-          ? { bands: new Map(), incomplete: new Set(), unlocated: false }
+        const verifiedCosts: VerifiedCosts | undefined = meterCosts
+          ? { bands: new Map(), tokens: new Map(), incomplete: new Set(), unlocated: false }
           : undefined;
         const mac = this.desktop.append(s, p, sessions, family, now, meterCosts, verifiedCosts);
         const models = summarize(sessions),
@@ -527,10 +527,7 @@ export class Ledger {
         // They are an estimate, never evidence of spending by another BB device.
         // This must also hold for saved windows from before an update or unlink.
         const calibratedDevice =
-          policy.shareCalibrated &&
-          policy.automatic !== false &&
-          !budget &&
-          deviceShare === 100;
+          policy.shareCalibrated && policy.automatic !== false && !budget && deviceShare === 100;
         const personalMinimum =
           !calibratedDevice && me?.used != null && synced != null
             ? Math.max(minimum, me.used + minimum - synced)

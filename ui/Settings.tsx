@@ -14,7 +14,7 @@ import {
 import type { Act } from "./Usage.js";
 import { Glyph, grouped, personClass, providerName } from "./Compact.js";
 import { person } from "../distribution.js";
-import { count, dateTime, percent } from "./format.js";
+import { count, dateTime, percent, shortCount } from "./format.js";
 
 type Controls = { act: Act; busy: boolean; offer?: Offer };
 type Hub = NonNullable<Dashboard["hub"]>;
@@ -476,7 +476,7 @@ function SubscriptionForm({
         {sharing && wasShared && desktop && hub?.reportsEnabled && hub.weightedV1 && (
           <label
             className="row"
-            title="Replace the plan estimate with a calibrated percentage. Step logs stay on this Mac."
+            title="Send calibrated estimates, including verified token and percentage subtotals by model during gaps. Step logs stay on this Mac."
           >
             <input
               type="checkbox"
@@ -485,6 +485,7 @@ function SubscriptionForm({
               onChange={(e) => setCalibrated(e.currentTarget.checked)}
             />
             Share calibrated percentage
+            <small>Includes verified totals by model during gaps.</small>
           </label>
         )}
         {sharing && !wasShared && <small>{disclosure(desktop, !!hub?.reportsEnabled)}</small>}
@@ -1059,17 +1060,12 @@ const explanations: Record<UploadIssue, string> = {
   changed: "Settings changed. Check Hub again.",
   unspecified: "Empty upload. Check Share on their device or update the plugin for diagnostics.",
 };
-export function Join({ data, act, busy }: Controls & { data: Dashboard }) {
+export function Join({ act, busy }: Controls & { data: Dashboard }) {
   const [text, setText] = useState("");
-  const [skipped, setSkipped] = useState<string[]>([]);
-  const [outside, setOutside] = useState<boolean>();
+  const [automatic, setAutomatic] = useState(true);
   const [address, setAddress] = useState("");
   const bare = code.test(text.trim());
   const link = invitation(text, address);
-  const matches = link ? shareable(data, link.pools) : [];
-  const chosen = matches.filter((w) => !skipped.includes(w.subscription));
-  const codex = chosen.find((w) => w.provider === "codex" && w.account);
-  const desktop = !!codex && (outside ?? !!codex.policy.includeDesktop);
   return (
     <form
       className="flow close"
@@ -1080,8 +1076,7 @@ export function Join({ data, act, busy }: Controls & { data: Dashboard }) {
         void act({
           type: "join",
           ...link,
-          share: chosen.map((w) => w.subscription),
-          ...(codex && { desktop }),
+          autoShare: automatic,
         });
       }}
     >
@@ -1122,50 +1117,23 @@ export function Join({ data, act, busy }: Controls & { data: Dashboard }) {
       )}
       {link && (
         <>
-          <strong>Connect to {link.url}?</strong>
-          <small>Check this address with the sender before connecting.</small>
-          {matches.map((w) => (
-            <label className="row" key={w.subscription}>
-              <input
-                type="checkbox"
-                checked={!skipped.includes(w.subscription)}
-                onChange={(e) => {
-                  const on = e.currentTarget.checked;
-                  setSkipped((prev) =>
-                    on ? prev.filter((id) => id !== w.subscription) : [...prev, w.subscription],
-                  );
-                }}
-              />
-              Share {providerName(w.provider)} · {link.pools[w.provider]}
-            </label>
-          ))}
-          {codex && (
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={desktop}
-                onChange={(e) => setOutside(e.currentTarget.checked)}
-              />
-              Count Codex outside BB on this Mac
-              <small>· app, terminal and VS Code</small>
-            </label>
-          )}
-          {!chosen.length && (
-            <small className="warn">
-              {bare || !Object.keys(link.pools).length
-                ? "Code without subscription settings."
-                : !data.windows.length
-                  ? "BB has no provider readings yet."
-                  : !matches.length
-                    ? "No single matching subscription."
-                    : "No subscription selected."}{" "}
-              View only. After connecting, choose a subscription under Quotas and save Share.
-            </small>
-          )}
-          {chosen.length > 0 && <small>{disclosure(desktop)}</small>}
+          <strong>{link.url}</strong>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={automatic}
+              onChange={(e) => setAutomatic(e.currentTarget.checked)}
+            />
+            Share matching BB subscriptions
+          </label>
+          <small>
+            {automatic
+              ? "Only matching accounts in this invite. Shares current tokens by model, plan estimates and sync status. Messages and titles stay here."
+              : "View only. No usage sent."}
+          </small>
           <div>
             <button type="submit" className="primary" disabled={busy}>
-              {busy ? "Connecting…" : chosen.length ? "Connect and share" : "Connect in view-only mode"}
+              {busy ? "Connecting…" : automatic ? "Connect and share" : "Connect in view-only mode"}
             </button>
           </div>
         </>
@@ -1468,7 +1436,7 @@ export function HubStatus({
         <div className="row qs-endpoint">
           <strong>
             <Glyph icon="hub" />
-            {hub.url}
+            {settings ? hub.url : hub.url.replace(/^https:\/\//, "")}
           </strong>
           <b
             className={state === "Online" ? "good" : state === "Unavailable" ? "danger" : "warn"}
@@ -1586,33 +1554,36 @@ export function HubStatus({
           </small>
         </div>
       )}
-      {!sharing.length ? (
+      {hub.canMatch && !hub.error && !stale ? (
         <div className="row">
-          <small className="warn">
-            View only · No usage sent.{" "}
-            {data.windows.length
-              ? settings &&
-                !candidates.length &&
-                (hub.catalogV1 ? availableAccounts(hub, data).length : hub.roster?.length)
-                ? hub.catalogV1
-                  ? "Choose your account under Shared with me."
-                  : "Choose Share and a pool under Quotas."
-                : "Enable Share under Quotas and save."
-              : "Connect a provider in BB, then enable Share."}
-          </small>
-          {!settings && (
+          <button type="button" disabled={busy} onClick={() => void act({ type: "confirmMatches" })}>
+            Share matching BB usage
+          </button>
+          <small>Invited accounts only · Current period by model</small>
+        </div>
+      ) : !sharing.length ? (
+        <div className="row">
+          <small>View only</small>
+          {settings ? (
+            <small>
+              {!data.windows.length
+                ? "Connect a provider in BB."
+                : candidates.length
+                  ? "Select a subscription below."
+                  : hub.catalogV1 && availableAccounts(hub, data).length
+                    ? "Choose your account under Shared with me."
+                    : !hub.catalogV1 && hub.roster?.length
+                      ? "Choose Share and a pool under Quotas."
+                      : "Enable Share under Quotas."}
+            </small>
+          ) : (
             <button type="button" className="link" onClick={openSettings}>
-              Set up sharing
+              Manage sharing
             </button>
           )}
         </div>
-      ) : sent === 0 && !hub.error ? (
-        <small className="warn">
-          No usage sent ·{" "}
-          {hub.issue
-            ? explanations[hub.issue]
-            : "Waiting for an active period with a reset time. Refresh provider usage in BB."}
-        </small>
+      ) : settings && sent === 0 && !hub.error ? (
+        <small>{hub.issue ? explanations[hub.issue] : "Waiting for a provider period."}</small>
       ) : null}
     </section>
   );
@@ -1634,6 +1605,15 @@ export function RemoteUsage({
       <h2>Usage from Hub</h2>
       {rows.map((w) => {
         const sharing = data.windows.some((x) => x.policy.pool === w.pool);
+        const publisher = hub.roster?.find((r) => r.pool === w.pool)?.publisher;
+        const anchor = w.members.find((m) => m.member === publisher);
+        const projected = w.members.some((m) => m.projected);
+        const ready =
+          current(data, hub) &&
+          (!projected ||
+            (!!anchor &&
+              fresh(data.now, anchor.lastSeen) &&
+              w.members.some((m) => m.projected && fresh(data.now, m.lastSeen))));
         const budget = / · (T[0-9]+|W[0-9]+-[0-9a-f]{16})$/.test(w.window);
         return (
           <div className="flow close divide" key={JSON.stringify([w.pool, w.window, w.end])}>
@@ -1646,14 +1626,19 @@ export function RemoteUsage({
                 {!budget && w.meter != null && current(data, hub) && <strong>{percent(w.meter)} used</strong>}
               </span>
             </div>
-            <small>
-              {sharing
-                ? "Different period or settings · shown separately"
-                : "View only · Share off for this pool"}
-            </small>
+            <small>{sharing ? "Different period or settings · shown separately" : "View only"}</small>
             {w.members.map((m) => {
               const mine = m.member === hub.member;
               const old = !!m.lastSeen && (!fresh(data.now, m.lastSeen) || !current(data, hub));
+              const estimate =
+                ready &&
+                !old &&
+                !budget &&
+                w.meter != null &&
+                m.independent != null &&
+                m.independent <= w.meter
+                  ? m.independent
+                  : undefined;
               return (
                 <div className="line" key={m.member}>
                   <span>
@@ -1671,9 +1656,16 @@ export function RemoteUsage({
                       )}
                       {m.used == null && (
                         <strong>
-                          {!old && w.preview?.member === m.member
-                            ? percent(w.preview.used, true) + " (estimate)"
-                            : "—"}{" "}
+                          {estimate != null
+                            ? percent(estimate, true) +
+                              " · " +
+                              shortCount(m.tokens) +
+                              " tokens" +
+                              (projected ? " · Partial" : "") +
+                              (m.assumedAstra ? " · Astra assumed" : "")
+                            : !old && w.preview?.member === m.member
+                              ? percent(w.preview.used, true) + " (estimate)"
+                              : count(m.tokens) + " tokens"}{" "}
                         </strong>
                       )}
                       <small className={old ? "warn" : ""}>
@@ -1816,13 +1808,24 @@ function SharedAccounts({
               type="button"
               disabled={!token || busy}
               onClick={() => {
-                void act({ type: "accept", code: token });
+                void act({ type: "accept", code: token, autoShare: true });
                 paste("");
               }}
             >
-              Add
+              Add and share
+            </button>
+            <button
+              type="button"
+              disabled={!token || busy}
+              onClick={() => {
+                void act({ type: "accept", code: token, autoShare: false });
+                paste("");
+              }}
+            >
+              View only
             </button>
           </div>
+          <small>Share sends current BB usage by model for the matching account.</small>
           {text && !token && <small role="alert">Use a subscription link from this Hub.</small>}
         </>
       )}

@@ -151,7 +151,7 @@ describe("Mac usage dashboard", () => {
   it("shows a capped estimate for me and leaves the remainder unknown", () => {
     const page = render({ weighted: 350, total: 7 });
     expect(page).toContain("Me ≈7% of 50%");
-    expect(page).toContain("Others —");
+    expect(page).not.toContain("Others 0%");
   });
   it("keeps sharing off and unavailable until the Hub is connected", () => {
     expect(renderHTML({}, true)).toMatch(

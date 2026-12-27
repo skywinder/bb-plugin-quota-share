@@ -30,6 +30,7 @@ type BBStep = Stat & {
 // Index the display-only evidence by meter band and the exact ledger row.
 export type VerifiedCosts = {
   bands: Map<number, Map<string, number>>;
+  tokens: Map<number, Map<string, number>>;
   incomplete: Set<number>;
   unlocated: boolean;
 };
@@ -688,6 +689,9 @@ export class DesktopUsage {
             const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();
             rows.set(key, (rows.get(key) ?? 0) + cost);
             verifiedCosts.bands.set(band, rows);
+            const tokens = verifiedCosts.tokens.get(band) ?? new Map<string, number>();
+            tokens.set(key, (tokens.get(key) ?? 0) + e.tokens);
+            verifiedCosts.tokens.set(band, tokens);
           }
         }
       }

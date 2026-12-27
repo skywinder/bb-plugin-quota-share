@@ -56,6 +56,47 @@ function fixture() {
   return { bb, harness, ledger, read, usageLimits, now };
 }
 
+it("keeps remote model estimates through dashboard RPC and exposes only the matching cap on the rail", async () => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.set("connection", {
+    url: "https://example.org",
+    member: "guest",
+    device: "bb",
+    lastSync: now,
+    error: null,
+    invitedCaps: { [subKey(meta)]: 15 },
+    remote: [
+      {
+        pool: "codex",
+        window: "7d",
+        end: now + 1000,
+        meter: 36,
+        members: [
+          {
+            member: "guest",
+            cap: 15,
+            tokens: 20000,
+            lastSeen: now,
+            used: null,
+            projected: true,
+            assumedAstra: true,
+            independent: 7.4,
+          },
+        ],
+      },
+    ],
+  });
+  await plugin(bb);
+  const dashboard = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(dashboard.hub?.remote?.[0].members[0]).toMatchObject({
+    projected: true,
+    assumedAstra: true,
+    independent: 7.4,
+  });
+  expect(dashboard.hub).not.toHaveProperty("invitedCaps");
+  expect((await read()).windows[0]).toMatchObject({ invitedCap: 15, cap: 50, shared: false });
+});
+
 it("serves a cached, client-only projection with the same active periods as the dashboard", async () => {
   const { bb, harness, ledger, read, usageLimits, now } = fixture();
   await plugin(bb);
@@ -281,7 +322,7 @@ it("shares exactly the chosen subscriptions when joining and validates them befo
   expect(join).not.toHaveBeenCalled();
   expect(ledger.find(subscription)?.policy.pool).toBe("");
   await harness.callRpc("action", action);
-  expect(join).toHaveBeenCalledWith(action.url, action.invite, action.pools);
+  expect(join).toHaveBeenCalledWith(action.url, action.invite, action.pools, false);
   expect(ledger.find(subscription)?.policy).toMatchObject({
     pool: "team",
     shareDesktop: true,

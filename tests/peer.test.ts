@@ -852,3 +852,153 @@ it("allows explicit local removal after a publisher cannot withdraw", async () =
   expect(owner.secret()).toBeNull();
   expect(owner.peer.connection()).toBeNull();
 });
+
+describe("invitation account matching", () => {
+  async function pair(automatic = true, legacy = false, early: boolean | "empty" = false) {
+    const { hub, computer } = group({ HUB_ADMIN: "alice/mac" });
+    hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+    const owner = computer("alice", "mac", 100);
+    const guest = computer("bob", "work", 100);
+    owner.configure(null);
+    const local = guest.window();
+    guest.ledger.configure(local.subscription, { ...local.policy, budget: null, pool: "" });
+    await owner.connect();
+    if (early === "empty") hub.sync(owner.secret(), { records: [], catalog: [] });
+    if (!early) {
+      await owner.peer.sync();
+      await owner.peer.sync();
+    }
+    const code = hub.invite("bob", "work");
+    await guest.peer.join(endpoint, code, {}, automatic);
+    if (legacy) {
+      const c = guest.peer.connection()!;
+      delete c.autoPools;
+      guest.ledger.set("connection", { ...c, pools: { codex: pool }, lastSync: start - 1000 });
+    }
+    const match = (host = "guest") => {
+      const account = { provider: "codex", host, account: owner.window().account };
+      guest.ledger.limits({ ...account, at: start, windows: [{ label: "7d", end: start + week, used: 37 }] });
+      return subKey(account);
+    };
+    return { owner, guest, match, hub };
+  }
+  it.each([true, false])(
+    "survives an empty catalog before joining by bare code (upgrade %s)",
+    async (legacy) => {
+      const { guest, owner, match } = await pair(true, legacy, "empty");
+      const key = match();
+      if (legacy) guest.ledger.set("connection", { ...guest.peer.connection(), pools: undefined });
+      await guest.peer.sync();
+      expect(guest.ledger.find(key)!.policy.pool).toBe("");
+      expect(guest.peer.connection()!.roster).toEqual([]);
+      await owner.peer.sync();
+      await owner.peer.sync();
+      await guest.peer.sync();
+      if (legacy) {
+        expect(guest.packets.every((p) => !p.records.length)).toBe(true);
+        expect(guest.peer.connection()!.suggestions).toEqual([pool]);
+        guest.peer.confirmMatches();
+        await guest.peer.sync();
+      }
+      expect(guest.ledger.find(key)!.policy.pool).toBe(pool);
+    },
+  );
+  it("keeps invited pools until publication, and only resumes the original identity", async () => {
+    const { owner, guest, match, hub } = await pair(true, false, true);
+    const key = match();
+    const linked = () => guest.ledger.find(key)!.policy.pool;
+    await guest.peer.sync();
+    expect(linked()).toBe("");
+    await owner.peer.sync();
+    await owner.peer.sync();
+    await guest.peer.sync();
+    expect(linked()).toBe(pool);
+    const suspend = async (fingerprint?: string) => {
+      hub.sync(owner.secret(), {
+        records: [],
+        catalog: [{ pool, provider: "codex", ...(fingerprint && { match: fingerprint }) }],
+      });
+      await guest.peer.sync();
+      expect(linked()).toBe("");
+      await guest.peer.sync();
+      expect(guest.packets.at(-1)?.records).toEqual([]);
+    };
+    await suspend();
+    await owner.peer.sync();
+    await guest.peer.sync();
+    expect(linked()).toBe(pool);
+    await suspend("0".repeat(64));
+    await owner.peer.sync();
+    await guest.peer.sync();
+    expect(linked()).toBe("");
+  });
+  it("shows the matching invite cap even in view only without changing the local limit", async () => {
+    const { guest, match } = await pair(false);
+    const key = match();
+    await guest.peer.sync();
+    expect(guest.peer.connection()?.invitedCaps?.[key]).toBe(15);
+    expect(guest.ledger.find(key)!.policy).toMatchObject({ pool: "", personal: 50 });
+    expect(guest.peer.connection()?.suggestions).toEqual([]);
+  });
+  it("requires confirmation for a legacy invite with a skipped checkbox", async () => {
+    const { guest, match } = await pair(true, true);
+    const key = match();
+    await guest.peer.sync();
+    await guest.peer.sync();
+    expect(guest.packets.every((p) => !p.records.length)).toBe(true);
+    expect(guest.ledger.find(key)!.policy.pool).toBe("");
+    expect(guest.peer.connection()!.suggestions).toEqual([pool]);
+    guest.peer.confirmMatches();
+    await guest.peer.sync();
+    expect(guest.peer.connection()).toMatchObject({ reportsEnabled: true, receipt: { accepted: 1 } });
+    expect(guest.ledger.find(key)!.policy.pool).toBe(pool);
+  });
+  it("syncs a late exact BB match and cap immediately after joining", async () => {
+    const { owner, guest, match } = await pair();
+    await guest.peer.sync();
+    expect(guest.packets.at(-1)?.records).toEqual([]);
+    expect(JSON.stringify(owner.packets)).not.toContain(owner.window().account);
+    expect(JSON.stringify(guest.peer.connection())).not.toContain('"match"');
+    const key = match();
+    const w = () => guest.ledger.windows(start, "bob", key)[0];
+    await guest.peer.sync();
+    expect(w()).toMatchObject({ shared: true, cap: 15, policy: { pool } });
+    expect(guest.peer.connection()).toMatchObject({ reportsEnabled: true, receipt: { accepted: 1 } });
+    expect(
+      guest.ledger
+        .subscriptions()
+        .filter((s) => s.key !== key)
+        .map((s) => s.policy.pool),
+    ).toEqual([""]);
+    guest.ledger.configure(key, { ...w().policy, pool: "" });
+    guest.peer.rememberPool(key, pool);
+    await guest.peer.sync();
+    await guest.peer.sync();
+    expect(w().policy.pool).toBe("");
+    expect(guest.packets.at(-1)?.records).toEqual([]);
+  });
+  it.each(["view only", "ambiguous", "desktop", "email conflict", "stale", "withdrawn"])(
+    "does not upload on %s",
+    async (scenario) => {
+      const { guest, owner, match } = await pair(scenario !== "view only");
+      const key = match();
+      const s = guest.ledger.find(key)!;
+      if (scenario === "ambiguous") match("another host");
+      if (scenario === "desktop") guest.ledger.configure(key, { ...s.policy, includeDesktop: true });
+      if (scenario === "email conflict") {
+        owner.peer.emails.set(owner.window().subscription, "owner@example.org");
+        owner.peer.shareEmail(owner.window().subscription, "owner@example.org");
+        guest.peer.emails.set(key, "guest@example.org");
+        await owner.peer.sync();
+      }
+      if (scenario === "stale") vi.setSystemTime(start + 181000);
+      if (scenario === "withdrawn") {
+        owner.ledger.configure(owner.window().subscription, { ...owner.window().policy, pool: "" });
+        await owner.peer.sync();
+      }
+      await guest.peer.sync();
+      expect(guest.ledger.find(key)!.policy.pool).toBe("");
+      expect(guest.packets.every((p) => !p.records.length)).toBe(true);
+    },
+  );
+});

@@ -126,7 +126,7 @@ function displayPortions(w: LocalWindow) {
   return { ...w, sessions, models };
 }
 
-function partialReading(w: LocalWindow, plan: string) {
+function partialReading(w: LocalWindow, plan: string, verifiedTokens?: Map<string, number>) {
   if (!w.verifiedCosts) return;
   const totals = new Map<number, number>();
   for (const [band, rows] of w.verifiedCosts.bands)
@@ -136,11 +136,30 @@ function partialReading(w: LocalWindow, plan: string) {
     );
   const estimate = bandShare(w, plan, totals, w.verifiedCosts);
   if (!estimate) return;
+  if (verifiedTokens) {
+    const models = new Map(w.sessions.map((s) => [sessionKey(s), s.model]));
+    for (const [band, points] of estimate.points) {
+      if (points <= 0) continue;
+      for (const [key, count] of w.verifiedCosts.tokens.get(band) ?? []) {
+        const model = models.get(key);
+        if (model) verifiedTokens.set(model, (verifiedTokens.get(model) ?? 0) + count);
+      }
+    }
+  }
   return displayPortions({
     ...w,
     localPortions: bandPortions(w, estimate.points, totals),
     localEstimate: estimate.used,
     partialLocal: true,
+  });
+}
+
+// Use only tokens from the same completed intervals as the measured cost.
+export function modelReference(w: LocalWindow, plan: string) {
+  const verified = new Map<string, number>();
+  return partialReading(w, plan, verified)?.models.flatMap(({ model, portion }) => {
+    const tokens = verified.get(model);
+    return tokens && portion && portion > 0 && portion <= 100 ? [{ model, tokens, points: portion }] : [];
   });
 }
 

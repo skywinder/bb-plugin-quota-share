@@ -71,9 +71,10 @@ export function validateSync(payload) {
   if (Object.hasOwn(payload, 'catalog')) {
     requireThat(Array.isArray(payload.catalog) && payload.catalog.length <= 128)
     for (const item of payload.catalog) {
-      fields(item, ['pool','provider',...(Object.hasOwn(item ?? {},'email') ? ['email'] : [])])
+      fields(item, ['pool','provider',...['email','match'].filter(k => Object.hasOwn(item ?? {}, k))])
       identifier(item.pool)
       identifier(item.provider)
+      if (Object.hasOwn(item,'match')) requireThat(typeof item.match === 'string' && /^[a-f0-9]{64}$/.test(item.match))
       if (Object.hasOwn(item,'email')) requireThat(label(item.email,254) && /^[^\s@\p{C}]+@[^\s@\p{C}]+$/u.test(item.email))
     }
   }
@@ -82,7 +83,18 @@ export function validateSync(payload) {
   if (Object.hasOwn(payload, 'reports')) {
     requireThat(Array.isArray(payload.reports) && payload.reports.length <= records.length, 'invalid_reports')
     for (const r of payload.reports) {
-      fields(r, ['pool','window','end','tokens','points','scale','meter','at','partial'])
+      fields(r, ['pool','window','end','tokens','points','scale','meter','at','partial',...(Object.hasOwn(r ?? {},'reference') ? ['reference'] : [])])
+      if (Object.hasOwn(r,'reference')) {
+        requireThat(r.points === null && r.partial === true && Array.isArray(r.reference) &&
+          r.reference.length && r.reference.length <= 512, 'invalid_reference')
+        const models = new Set()
+        for (const row of r.reference) {
+          fields(row,['model','points','tokens'])
+          requireThat(label(row.model,128) && !models.has(row.model) && percent(row.points) && row.points>0 &&
+            Number.isSafeInteger(row.tokens) && row.tokens>0,'invalid_reference')
+          models.add(row.model)
+        }
+      }
       windowKey(r)
       requireThat(Number.isSafeInteger(r.tokens) && r.tokens >= 0 && Number.isSafeInteger(r.at) && r.at >= 0 &&
         (r.points === null || (Number.isFinite(r.points) && r.points >= 0 && r.points <= 1e12)) &&
@@ -91,7 +103,8 @@ export function validateSync(payload) {
     }
   }
   for (const r of records) {
-    fields(r, ['pool', 'window', 'end', 'model', 'seq', 'tokens', 'used'])
+    fields(r, ['pool', 'window', 'end', 'model', 'seq', 'tokens', 'used', ...(Object.hasOwn(r ?? {}, 'match') ? ['match'] : [])])
+    if (Object.hasOwn(r,'match')) requireThat(typeof r.match === 'string' && /^[a-f0-9]{64}$/.test(r.match))
     windowKey(r)
     requireThat(label(r.model, 128), 'invalid_model')
     requireThat(Number.isSafeInteger(r.seq) && r.seq >= 0 && Number.isSafeInteger(r.tokens) && r.tokens >= 0, 'invalid_counter')

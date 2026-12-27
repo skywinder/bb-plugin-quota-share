@@ -165,8 +165,20 @@ describe("usage", () => {
     const stale = render({ windows: [{ ...sample, stale: true }] });
     expect(stale).toContain("Stale");
     expect(stale).not.toContain('role="meter"');
-    expect(render({ windows: [{ ...sample, incomplete: true }] })).toContain("Incomplete data");
+    expect(render({ windows: [{ ...sample, incomplete: true }] })).toContain('aria-label="Partial data"');
   });
+  it.each(["unknown", "auto", "default"])(
+    "labels only the Codex estimated display fallback for %s",
+    (model) => {
+      const row = { ...session, model };
+      const w = { ...sample, models: [row], sessions: [row], personalUsed: null, used: null };
+      expect(plain(render({ windows: [w] }))).toContain("gpt-6.3-astra (assumed)");
+      expect(row.model).toBe(model);
+      expect(render({ windows: [{ ...w, source: "budget" }] })).not.toContain("(assumed)");
+      expect(render({ windows: [{ ...w, provider: "other" }] })).not.toContain("(assumed)");
+      expect(render({ windows: [sample] })).not.toContain("(assumed)");
+    },
+  );
   it("offers one override only for queued or confirmed stops", () => {
     const pause = (state: Pause["state"]) =>
       render({ paused: [{ threadId: "abc", title: "A", reason: "Limit", state, count: 1 }] });
@@ -518,7 +530,7 @@ it("shows remote usage, a visible endpoint and a sharing remedy even with no loc
     remote: [{ pool: "codex", window: "7d", end: now + 1000, members: [friend] }],
   };
   const page = plain(render({ hub: view, windows: [] }));
-  expect(page).toContain("https://example.org Online");
+  expect(page).toContain("example.org Online");
   expect(page).not.toContain("Check Hub");
   expect(page).toContain("View only");
   expect(page).toContain("Sky · quota 15%");
@@ -530,6 +542,38 @@ it("shows remote usage, a visible endpoint and a sharing remedy even with no loc
   expect(plain(render({ hub: offline }, true))).toContain("Unavailable");
   expect(plain(render({ hub: offline }, true))).not.toContain("Sky Online");
   expect(plain(render({ hub: view, now: now + 125000, windows: [] }))).not.toContain("20,000 tokens");
+});
+
+it("expires a remote model preview if either participant stops reporting", () => {
+  const remote = (a = now, b = now) =>
+    plain(
+      render({
+        windows: [],
+        hub: {
+          ...hub,
+          roster: [{ pool: "codex", publisher: "owner", members: [member, friend] }],
+          remote: [
+            {
+              pool: "codex",
+              window: "7d",
+              end: now + 60000,
+              meter: 36,
+              members: [
+                { ...member, used: null, lastSeen: a, independent: 25 },
+                { ...friend, used: null, lastSeen: b, independent: 7.4, projected: true, assumedAstra: true },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  expect(remote()).toContain("≈7.4%");
+  expect(remote()).toContain("Astra assumed");
+  for (const page of [remote(now - 121000), remote(now, now - 121000)]) {
+    expect(page).not.toContain("≈7.4%");
+    expect(page).not.toContain("Astra assumed");
+    expect(page).toContain("20,000 tokens");
+  }
 });
 
 it("distinguishes a saved key, accepted credentials, view-only uploads and rejections", () => {
@@ -830,8 +874,9 @@ it("keeps current peer and linked Hermes counts visible when the plan split is u
   expect(pending).toContain("Hermes ≈1.2%");
   expect(pending).toContain("Plan breakdown pending");
   expect(pending).not.toContain("Separate estimates");
-  expect(plain(page)).toContain("3 BB records with gaps");
-  expect(plain(page)).toContain("1,001 BB tokens excluded since installation");
+  expect(page).toContain('aria-label="Partial data"');
+  expect(plain(page)).not.toContain("3 BB records with gaps");
+  expect(plain(page)).toContain("Unassigned tokens · 1,001");
   expect(page).not.toContain('class="aq-p0" title="Alex');
   expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("Hermes ≈1.2%");
   const old = plain(
@@ -872,7 +917,8 @@ it("leads with additive plan percentages and keeps the shared personal quota in 
   );
   const top = view.split("Hide")[0];
   expect(top).toContain("Sky ≈18.5% Hermes ≈1.25% Alex ≈2.78% Others ≈1.48%");
-  expect(top).not.toMatch(/tokens|19.75%/i);
+  expect(top).not.toMatch(/19.75%/i);
+  expect(top).toContain("10K tokens");
   expect(view).toContain("Sky + Hermes · ≈19.75% of 50%");
   expect(view).toContain("Local model estimates");
   expect(view).toContain("Plan (My usage)");

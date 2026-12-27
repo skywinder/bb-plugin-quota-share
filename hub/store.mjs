@@ -76,10 +76,25 @@ export class Hub {
       CREATE TABLE IF NOT EXISTS publications (
         pool TEXT PRIMARY KEY, member TEXT, device TEXT, provider TEXT, email TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS account_matches (
+        pool TEXT PRIMARY KEY, fingerprint TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS invite_scopes (
+        member TEXT, device TEXT, pool TEXT, scope TEXT NOT NULL,
+        PRIMARY KEY(member,device,pool)
+      ) STRICT;
+      CREATE TEMP TABLE model_reference (
+        pool TEXT, label TEXT, reset INTEGER, seen INTEGER, costs TEXT,
+        PRIMARY KEY(pool,label,reset)
+      ) STRICT;
+      CREATE TRIGGER IF NOT EXISTS clear_account_match AFTER DELETE ON publications
+        BEGIN DELETE FROM account_matches WHERE pool=OLD.pool; END;
       CREATE TABLE IF NOT EXISTS links (
         pool TEXT PRIMARY KEY, member TEXT, device TEXT, recipient TEXT, code TEXT UNIQUE, expires INTEGER
       ) STRICT;
       CREATE TABLE IF NOT EXISTS plans (pool TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT;
+      CREATE TRIGGER IF NOT EXISTS clear_invite_scope AFTER DELETE ON plans
+        BEGIN DELETE FROM invite_scopes WHERE pool=OLD.pool; END;
       CREATE TABLE IF NOT EXISTS names (member TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS allocations (
         pool TEXT, label TEXT, reset INTEGER, member TEXT, state TEXT NOT NULL,
@@ -235,6 +250,8 @@ export class Hub {
       if (!(link ? sameDevice(link,caller) : this.isAdmin(caller))) continue
       const item = items.get(row.pool)
       save.run(row.pool,caller.member,caller.device,item?.provider ?? null,item?.email ?? null)
+      this.db.prepare('DELETE FROM account_matches WHERE pool=?').run(row.pool)
+      if (item?.match) this.db.prepare('INSERT INTO account_matches VALUES (?,?)').run(row.pool,item.match)
       if (link && !item) this.db.prepare('UPDATE links SET code=NULL WHERE pool=?').run(row.pool)
     }
   }
@@ -271,12 +288,17 @@ export class Hub {
         }
         return {member, cap, lastSeen, ...(issue && Object.keys(devices).length === 1 && {issue})}
       })
-      const pub = this.db.prepare('SELECT * FROM publications WHERE pool=?').get(pool)
+      const pub = this.db.prepare('SELECT * FROM publications LEFT JOIN account_matches USING(pool) WHERE pool=?').get(pool)
       const link = this.db.prepare('SELECT * FROM links WHERE pool=?').get(pool)
       const mine = link ? sameDevice(link,caller) : this.isAdmin(caller)
       if (!mine && !this.visible(pool,caller)) continue
       if (mine && link && !pub?.provider) continue
+      const scope = pub?.provider && this.db.prepare(
+        'SELECT scope FROM invite_scopes WHERE pool=? AND member=? AND device=?'
+      ).get(pool,caller.member,caller.device)?.scope
       pools.push({pool, members, ...(pub?.provider && {publisher:pub.member,provider:pub.provider,...(pub.email && {email:pub.email})}),
+        ...(scope && {scope}), ...(pub?.provider && sameDevice(pub,caller) && {publishing:true}),
+        ...(pub?.provider && pub.fingerprint && {match:pub.fingerprint}),
         ...(link && mine && link.expires !== null && {pendingFor:link.recipient})})
     }
     return pools
@@ -521,7 +543,18 @@ export class Hub {
 
   paired(token, seat) {
     this.db.prepare('DELETE FROM upload_issues WHERE member=? AND device=?').run(seat.member, seat.device)
-    return {token, ...seat, weightedV1: true}
+    // Freeze membership at redemption even if the publisher has not synced.
+    // Only reveal the corresponding pool once its publication is visible.
+    // Reverse links have their own explicit acceptance flow.
+    this.db.prepare('DELETE FROM invite_scopes WHERE member=? AND device=?').run(seat.member,seat.device)
+    const invited = []
+    for (const row of this.db.prepare('SELECT pool,config FROM plans WHERE pool NOT IN (SELECT pool FROM links)').all()) {
+      if (!inPlan(JSON.parse(row.config),seat)) continue
+      const scope = randomBytes(16).toString('hex')
+      this.db.prepare('INSERT INTO invite_scopes VALUES (?,?,?,?)').run(seat.member,seat.device,row.pool,scope)
+      invited.push(scope)
+    }
+    return {token, ...seat, weightedV1: true, invited}
   }
 
   join(invite) {
@@ -745,6 +778,55 @@ export class Hub {
     return anchor[0].reset
   }
 
+  // Only decorate the response. Keep usage(), grants and persisted counters
+  // independent of a model's average cost on somebody else's device.
+  modelPreview(key, members, readings) {
+    const pub = this.db.prepare("SELECT member,device FROM publications WHERE pool=? AND provider='codex'").get(key[0])
+    if (!pub || / · (T\d+|W\d+-[a-f0-9]{16})$/.test(key[1])) return
+    const anchor = readings.find(r => sameDevice(r,pub))
+    if (!anchor) return
+    const plan = this.config(key[0])
+    const current = r => Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 &&
+      this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0').get(r.member,r.device)
+    if (!current(anchor)) return
+    const sample = anchor.points == null && this.db.prepare(
+      'SELECT costs FROM model_reference WHERE pool=? AND label=? AND reset=? AND seen=?'
+    ).get(...key,anchor.seen)
+    const costs = sample && new Map(JSON.parse(sample.costs).map(row=>[row.model,row]))
+    if (anchor.points == null && !costs) return
+    const rates = new Map()
+    let sum = 0
+    for (const row of this.rows(key, pub.member)) {
+      if (row.device !== pub.device || row.seen !== anchor.seen) return
+      const subset = costs && costs.get(row.model)
+      const used = costs ? subset?.points ?? 0 : row.used
+      const tokens = subset ? subset.tokens : row.tokens
+      if (used == null || tokens > row.tokens) return
+      sum += used
+      if (tokens && used > 0 && row.model !== 'unknown') rates.set(row.model,used / tokens)
+    }
+    if (!(sum > 0 && sum <= anchor.meter) || (!costs && Math.abs(sum - anchor.points) > 1e-8)) return
+    for (const m of members) {
+      if (m.member === pub.member || m.independent != null || !m.tokens) continue
+      const r = readings.find(r => r.member === m.member)
+      if (!r || r.points != null || !current(r) || Math.abs(r.meter - anchor.meter) > 1) continue
+      const rows = this.rows(key, m.member)
+      // Use Astra only for unlabelled Codex usage in this display preview.
+      // Keep counters unchanged, and never substitute for a named model.
+      const assumed = x => ['unknown','default','auto'].includes(x.model.toLowerCase())
+      const price = x => rates.get(assumed(x) ? 'gpt-6.3-astra' : x.model)
+      if (rows.some(x => x.device !== r.device || x.seen !== r.seen ||
+        (x.tokens && !price(x)))) continue
+      const points = rows.reduce((n,x) => n + (price(x) ?? 0) * x.tokens, 0)
+      if (points > 0 && points <= Math.min(r.meter,anchor.meter)) {
+        m.independent = points
+        m.projected = true
+        if (rows.some(x => x.tokens > 0 && assumed(x))) m.assumedAstra = true
+        members.find(x => x.member === pub.member).independent = sum
+      }
+    }
+  }
+
   snapshot(member, device, now, requested = new Map()) {
     const active = this.db.prepare('SELECT pool,label,reset,state FROM allocations WHERE member=? AND reset>? ORDER BY reset,pool,label').all(member, now)
     const windows = []
@@ -759,11 +841,12 @@ export class Hub {
       const usage = this.usage(key, now)
       // An unmatched viewer may still see the provider meter. Never add
       // individual estimates to this reading or use it to grant quota.
-      const readings = this.db.prepare(`SELECT member,meter,points,partial,seen,tokens FROM estimates
+      const readings = this.db.prepare(`SELECT member,device,meter,points,partial,seen,tokens FROM estimates
         WHERE pool=? AND label=? AND reset=? AND meter IS NOT NULL AND seen>=? AND at BETWEEN ? AND ?`)
         .all(...key,now-FRESH,now-180000,now+RESET_JITTER)
         .filter(r=>usage.members.some(m=>m.member===r.member && r.seen===m.lastSeen && r.tokens===m.tokens))
       const latest = readings.sort((a,b)=>b.seen-a.seen)[0]
+      if (usage.split === 'waiting') this.modelPreview(key,usage.members,readings)
       const preview = latest && usage.split === 'waiting' && readings.length === 1 &&
         !latest.partial && latest.points > 0 && latest.points < latest.meter &&
         usage.members.every(m=>m.member===latest.member || !m.lastSeen || m.lastSeen<now-FRESH)
@@ -811,6 +894,12 @@ export class Hub {
         if (r.end <= now) { receipt.expired++; continue }
         const key = resolve(r)
         const id = JSON.stringify(key)
+        if (r.match && this.db.prepare('SELECT fingerprint FROM account_matches WHERE pool=?').get(r.pool)?.fingerprint !== r.match) {
+          windows.set(id,false)
+          rejected.push(index)
+          receipt.excluded++
+          continue
+        }
         if (!windows.has(id)) windows.set(id, this.visible(r.pool,owner) && this.open(key, member, device))
         const state = windows.get(id)
         if (!state || !Object.hasOwn(state.devices, device)) { rejected.push(index); receipt.excluded++; continue }
@@ -830,15 +919,24 @@ export class Hub {
         reports.set(id, r)
       }
       const failed = new Set(rejected.map(i => JSON.stringify(resolve(payload.records[i]))))
+      this.db.prepare('DELETE FROM model_reference WHERE seen<?').run(now-FRESH)
       for (const id of accepted) {
         const key = JSON.parse(id)
         const r = reports.get(id)
+        const publishing = this.db.prepare(
+          "SELECT 1 FROM publications WHERE pool=? AND member=? AND device=? AND provider='codex'"
+        ).get(key[0],member,device)
+        if (publishing) this.db.prepare('DELETE FROM model_reference WHERE pool=? AND label=? AND reset=?').run(...key)
         if (!r) {
           this.db.prepare('DELETE FROM estimates WHERE pool=? AND label=? AND reset=? AND member=? AND device=?')
             .run(...key, member, device)
           continue
         }
         const rows = this.rows(key, member)
+        if (r.reference && publishing && !failed.has(id) && windows.get(id).devices[device] === 100 &&
+          rows.every(x => x.device === device && x.seen === now) && rows.reduce((n,x)=>n+x.tokens,0) === r.tokens) {
+          this.db.prepare('INSERT INTO model_reference VALUES (?,?,?,?,?)').run(...key,now,JSON.stringify(r.reference))
+        }
         const usable = !failed.has(id) && windows.get(id).devices[device] === 100 &&
           rows.every(x => x.device === device && x.seen === now && x.used !== null) &&
           rows.reduce((n, x) => n + x.tokens, 0) === r.tokens
@@ -848,7 +946,7 @@ export class Hub {
       this.db.prepare('DELETE FROM upload_issues WHERE member=? AND device=?').run(member, device)
       if (!payload.records.length) {
         this.db.prepare('INSERT INTO upload_issues VALUES (?,?,?)').run(member, device, payload.empty ?? 'unspecified')
-        this.db.prepare('UPDATE estimates SET points=NULL WHERE member=? AND device=? AND reset>?').run(member, device, now)
+        this.db.prepare('UPDATE estimates SET points=NULL,meter=NULL WHERE member=? AND device=? AND reset>?').run(member, device, now)
       }
       for (const ack of payload.ack ?? []) {
         if (ack.end <= now) continue
@@ -858,6 +956,7 @@ export class Hub {
       this.db.prepare('UPDATE devices SET lastSeen=? WHERE member=? AND device=?').run(now, member, device)
       const result = this.snapshot(member, device, now, requested)
       result.catalogV1 = true
+      result.matchV1 = true
       result.contacts = this.contacts(owner)
       // Keep only the latest packet counts for the local operator. No request
       // bodies, unknown pool names or other devices' diagnostics go to peers.

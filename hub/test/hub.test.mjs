@@ -566,12 +566,12 @@ test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
   const invite = hub.invite('test','new')
   const [status, joined] = await post('/v1/join',{invite})
   assert.equal(status,200)
-  assert.deepEqual(Object.keys(joined).sort(),['device','member','token','weightedV1'])
+  assert.deepEqual(Object.keys(joined).sort(),['device','invited','member','token','weightedV1'])
   assert.equal((await post('/v1/join',{invite}))[0],401)
   assert.equal((await post('/v1/plan',config,joined.token))[0],404)
   assert.equal((await post('/v1/sync',{records:[]}))[0],401)
   assert.equal((await post('/v1/sync',{records:[],member:'friend'},joined.token))[0],400)
-  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],catalogV1:true,contacts:[],weightedV1:true,roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
+  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],catalogV1:true,matchV1:true,contacts:[],weightedV1:true,roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
   hub.revoke('test','new')
   assert.equal((await post('/v1/sync',{records:[]},joined.token))[0],401)
 })
@@ -774,4 +774,87 @@ test('legacy weight reports of 30 and 20 cannot allocate a 15 percent meter', t 
   const result = send(mac,20)
   assert.equal(result.split,'waiting')
   assert.deepEqual(result.members.map(m=>m.used),[null,null])
+})
+
+test('snapshot estimates gaps using only fresh matching publisher models, never for grants', t => {
+  const {hub, desktop, mac, advance} = setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:85,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}}})
+  const body = (rows, points, meter=37) => ({
+    records:rows, reports:[{...week, tokens:rows.reduce((n,r)=>n+r.tokens,0), points,
+      meter, at:start, scale:'a'.repeat(16), partial:true}]
+  })
+  const owner = {...body([record(26,800), record(1,50,1,week,'m2')],27),
+    catalog:[{pool:'codex',provider:'codex'}]}
+  hub.sync(desktop,owner)
+  const guest = body([record(null,200),record(null,10,1,week,'m2')],null)
+  const read = payload => find(hub.sync(mac,payload))
+  const row = read(guest)
+  assert.equal(row.split,'waiting')
+  assert.equal(row.allowance,15)
+  assert.equal(row.members[0].independent,6.7)
+  assert.equal(row.members[0].projected,true)
+  assert.equal(row.members[1].independent,27)
+  assert.deepEqual(row.members.map(m=>m.used),[null,null])
+  assert.equal(hub.usage(['codex','7d',week.end],start).members[0].independent,undefined)
+  assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
+  assert.equal(read(body(guest.records,null,34)).members[0].projected,undefined)
+  assert.equal(read(guest).members[0].independent,6.7)
+  assert.equal(read({records:[],empty:'share-off'}).members[0].projected,undefined)
+  assert.equal(read(guest).members[0].projected,true)
+  advance(120001)
+  assert.equal(read(guest).members[0].projected,undefined)
+  hub.sync(desktop,owner)
+  assert.equal(read(body([...guest.records,record(null,1,1,week,'other')],null)).members[0].projected,undefined)
+})
+
+test('publisher can report verified model subtotals while both complete estimates are missing', t => {
+  const {hub, desktop, mac} = setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:85,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}}})
+  const packet = tokens => ({
+    records:[record(null,tokens)],
+    reports:[{...week,tokens,points:null,meter:37,at:start,scale:'a'.repeat(16),partial:true}]
+  })
+  const owner = {...packet(800),catalog:[{pool:'codex',provider:'codex'}]}
+  const report = owner.reports[0]
+  report.reference = [{model:'m1',tokens:400,points:13}]
+  hub.sync(desktop,owner)
+  const read = () => find(hub.sync(mac,packet(200)))
+  const row = read()
+  assert.equal(row.members[0].independent,6.5)
+  assert.equal(row.members[0].projected,true)
+  assert.deepEqual(row.members.map(m=>m.used),[null,null])
+  assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
+  report.reference.push({model:'m1',tokens:20,points:1})
+  assert.throws(()=>hub.sync(desktop,owner),/invalid_reference/)
+  hub.sync(desktop,{records:[],empty:'share-off'})
+  assert.equal(read().members[0].projected,undefined)
+  hub.sync(desktop,packet(800))
+  assert.equal(read().members[0].projected,undefined)
+})
+
+for (const label of ['unknown','auto','default','gpt-6.3-astra']) test('reverse-link Astra preview preserves label and marks assumptions: '+label, t => {
+  const {hub,desktop,mac} = setup(t,{HUB_ADMIN:'me/desktop'})
+  const {pool,code} = hub.offer(mac,{pool:null,member:'me'})
+  const catalog = [{pool,provider:'codex'}]
+  const listing = hub.sync(mac,{records:[],catalog})
+  assert.equal(listing.roster.find(r=>r.pool===pool).publishing,true)
+  hub.accept(desktop,{code})
+  const key = {...week,pool}
+  const astra = 'gpt-6.3-astra'
+  const packet = (tokens,model,reference) => ({
+    records:[record(null,tokens,1,key,model)],
+    reports:[{...key,tokens,points:null,meter:37,at:start,scale:'a'.repeat(16),partial:true,
+      ...(reference && {reference})}]
+  })
+  hub.sync(mac,{...packet(800,astra,[{model:astra,tokens:400,points:12}]),catalog})
+  const read = () => find(hub.sync(desktop,packet(200,label,[{model:astra,tokens:100,points:1}])),key)
+  const guest = read().members.find(m=>m.member==='me')
+  assert.equal(guest.independent,6)
+  assert.equal(guest.projected,true)
+  assert.equal(guest.used,null)
+  assert.equal(guest.assumedAstra,label === astra ? undefined : true)
+  assert.deepEqual(guest.models,[{model:label,tokens:200}])
+  assert.equal(read().members.find(m=>m.member==='me').independent,6)
+  hub.sync(mac,packet(800,astra))
+  assert.equal(read().members.find(m=>m.member==='me').projected,undefined)
 })

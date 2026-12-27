@@ -620,7 +620,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const guest = new Ledger(db, root);
   const q = await peerFor(guest, "friend", "bb");
   await p.sync();
-  expect(render().text).toBe("Me (local) ≈30% of 85% friend — of 15% Others ≈20% *");
+  expect(render().text).toBe("Me (local) ≈30% of 85% friend — of 15% Others ≈20%");
   expect(render().d).toMatchObject({ me: 30, localTokens: 12_000_000, others: 20, peers: [] });
   expect(render().w).toMatchObject({ used: null, personalUsed: null, split: "waiting", blocked: false });
   const usage = (total: number) =>
@@ -1267,8 +1267,8 @@ it("counts verified steps in mixed bands but excludes those bands from the media
   expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(panel.localEstimate!);
 });
 
-it("keeps a verified local subset visible through BB gaps without using it for a hold or Hub report", async () => {
-  const { ledger, file, read, peer, packets, poll } = await sharedBands();
+it("only shares verified model subtotals for display with calibrated reporting enabled", async () => {
+  const { ledger, file, read, peer, packets, poll } = await sharedBands(true);
   ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
   ledger.ingest({
     ...meta,
@@ -1305,7 +1305,7 @@ it("keeps a verified local subset visible through BB gaps without using it for a
   expect(panel.sessions.find((r) => r.model === "unknown")?.portion).toBeUndefined();
   expect(panel.sessions.reduce((n, r) => n + (r.portion ?? 0), 0)).toBeCloseTo(panel.localEstimate!);
   expect(w.sessions.every((r) => r.portion == null)).toBe(true);
-  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, reference: [{ model, points: 1.5, tokens: 10200000 }] }] });
   expect(JSON.stringify(packets)).not.toMatch(/verifiedCosts|partialLocal|localEstimate/);
   for (const override of [{ stale: true }, { waitingAlone: false }, { deviceShare: 50 }, { total: 2 }]) {
     expect(panelReading(ledger, { ...w, ...override }, panel, "owner").localEstimate).toBeUndefined();
