@@ -12,7 +12,7 @@ import {
   type QuotaWindow,
 } from "../types.js";
 import type { Act } from "./Usage.js";
-import { grouped, personClass, providerName } from "./Compact.js";
+import { Glyph, grouped, personClass, providerName } from "./Compact.js";
 import { person } from "../distribution.js";
 import { count, dateTime, percent } from "./format.js";
 
@@ -136,9 +136,15 @@ function SubscriptionForm({
   const pauseChanged = paused !== pausing(policy);
   const linkOnly = sharing && hub?.catalogV1 && !choices?.length && !wasShared;
   const localChanged =
-    simple || rough || pauseChanged || calibrated !== !!policy.shareCalibrated ||
-    desktop !== !!policy.includeDesktop || (!wasShared && +mine !== policy.personal);
-  const changed = localChanged || sharing !== wasShared ||
+    simple ||
+    rough ||
+    pauseChanged ||
+    calibrated !== !!policy.shareCalibrated ||
+    desktop !== !!policy.includeDesktop ||
+    (!wasShared && +mine !== policy.personal);
+  const changed =
+    localChanged ||
+    sharing !== wasShared ||
     (sharing ? capsChanged || pool !== savedPool : +mine !== policy.personal);
   const valid =
     (linkOnly || !clash) &&
@@ -176,8 +182,16 @@ function SubscriptionForm({
     setSimple(false);
     setRough(false);
   }
-  const field = (id: string, label: string, value: string, min: number, set: (v: string) => void) => (
-    <label key={id} className="row">
+  const field = (
+    id: string,
+    label: string,
+    value: string,
+    min: number,
+    set: (v: string) => void,
+    color: string,
+  ) => (
+    <label key={id} className="qs-allocation">
+      <i className={"qs-dot " + color} aria-hidden="true" />
       {label}
       <span className="qs-percent">
         <input
@@ -196,6 +210,7 @@ function SubscriptionForm({
   return (
     <form
       className="qs-set"
+      data-dirty={changed}
       aria-label={name}
       onSubmit={(e) => {
         e.preventDefault();
@@ -233,9 +248,8 @@ function SubscriptionForm({
         });
       }}
     >
-      <div className="row">
+      <div className="qs-identity">
         <strong className="qs-set-name">{name}</strong>
-        {localEmail && <small>{localEmail}</small>}
         {rules.length > 0 && !simple && (
           <button
             type="button"
@@ -246,12 +260,14 @@ function SubscriptionForm({
             onClick={() => setShowRules(!showRules)}
           >
             Rules
+            <Glyph icon={showRules ? "up" : "down"} />
           </button>
         )}
+        {localEmail && <small>{localEmail}</small>}
       </div>
-      <div className="row qs-quotas">
+      <div className="qs-quotas">
         {!sharing ? (
-          field("local", "My quota", mine, 1, setMine)
+          field("local", "My quota", mine, 1, setMine, "aq-me")
         ) : plan ? (
           members.map((m) =>
             field(
@@ -260,6 +276,7 @@ function SubscriptionForm({
               quota(m),
               least(m),
               (value) => setEdits((prev) => ({ ...prev, [m]: value })),
+              m === hub?.member ? "aq-me" : personClass(person(hub, m).color),
             ),
           )
         ) : (
@@ -280,23 +297,28 @@ function SubscriptionForm({
           </span>
         )}
       </div>
-      <div className="row qs-toggles">
-        <label className="row" title={hub ? undefined : "Connect with an invite link first"}>
+      <div className="qs-toggles">
+        <label className="row" title={hub ? "Share " + name : "Connect with an invite link first"}>
           <input
             type="checkbox"
             checked={sharing}
             disabled={!hub && !sharing}
             onChange={(e) => setSharing(e.currentTarget.checked)}
           />
-          Share
+          <span className="qs-inline-label">Share</span>
         </label>
         <label className="row">
           <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.currentTarget.checked)} />
-          {policy.action === "reject" && !simple ? "Reject at quota" : "Pause at quota"}
+          <span>
+            {policy.action === "reject" && !simple ? "Reject" : "Pause"}
+            <span className="qs-inline-label"> at quota</span>
+          </span>
         </label>
         <label className="row">
           <input
             type="checkbox"
+            role="switch"
+            title={"Show " + name + " in Usage"}
             aria-label={"Show " + name}
             checked={visible}
             disabled={busy}
@@ -308,10 +330,10 @@ function SubscriptionForm({
               })
             }
           />
-          Show
+          <span className="qs-inline-label">Show</span>
         </label>
       </div>
-      <div className="qs-set-notes flow close">
+      <div className="qs-set-notes">
         {w.provider === "codex" && (
           <label className="row" title={policy.pool ? "Stop sharing to change" : "App, terminal and VS Code"}>
             <input
@@ -451,7 +473,6 @@ function SubscriptionForm({
             )}
           </span>
         )}
-        {members.length > 1 && sum > 100 && <small className="warn">Quotas add up to {percent(sum)}</small>}
         {sharing && wasShared && desktop && hub?.reportsEnabled && hub.weightedV1 && (
           <label
             className="row"
@@ -492,6 +513,11 @@ function SubscriptionForm({
             <button type="button" disabled={busy} onClick={reset}>
               Cancel
             </button>
+            {members.length > 1 && sum > 100 + 1e-9 && (
+              <small role="alert" className="warn">
+                Quotas add up to {Number(sum.toFixed(2))}%
+              </small>
+            )}
           </div>
         )}
       </div>
@@ -695,7 +721,7 @@ function Invitation({
     );
   }
   return (
-    <div className="line">
+    <div className="line qs-person">
       <span>
         {label}
         {pending ? <small> · Invite pending</small> : !target.paired && <small> · Not connected</small>}
@@ -762,13 +788,13 @@ function PersonRow({
   const label = self ? (
     <>
       <i aria-hidden="true" className="qs-dot aq-me" />
-      {p.name}
-      {p.name !== "Me" && <small> · Me</small>}
+      <strong>{p.name}</strong>
+      {p.name !== "Me" && <small className="qs-self">Me</small>}
     </>
   ) : (
     <>
       <i aria-hidden="true" className={"qs-dot " + personClass(p.color)} />
-      {p.name}{" "}
+      <strong>{p.name}</strong>{" "}
       <small className={online ? "good" : ""}>
         {online
           ? "Online"
@@ -858,7 +884,7 @@ function PersonRow({
       {!self && hub.admin && hub.quotas?.some((q) => Object.hasOwn(q.caps, p.member)) && (
         <button
           type="button"
-          className="link"
+          className="link danger"
           aria-label={"Remove " + p.name}
           disabled={busy}
           onClick={() => setMode("remove")}
@@ -870,7 +896,7 @@ function PersonRow({
   );
   if (!targets.length)
     return (
-      <div className="line">
+      <div className="line qs-person">
         <span>{label}</span>
         <div className="row">{actions}</div>
       </div>
@@ -911,11 +937,10 @@ function AddPerson({ data, hub, act, busy }: Controls & { data: Dashboard; hub: 
   if (!hub.admin || !plans.length) return null;
   if (!open)
     return (
-      <div>
-        <button type="button" disabled={busy} onClick={() => setOpen(true)}>
-          Add person
-        </button>
-      </div>
+      <button className="link" type="button" disabled={busy} onClick={() => setOpen(true)}>
+        <Glyph icon="plus" />
+        Add person
+      </button>
     );
   const rows = plans.map((q) => {
     const w = data.windows.find((x) => x.policy.pool === q.pool);
@@ -1160,10 +1185,17 @@ function Connected({
   hub: Hub;
   issueInvite?: IssueInvite;
 }) {
-  const [confirm, setConfirm] = useState(false);
   const people = hub.people ?? [];
   return (
     <>
+      <div className="line">
+        <h2>
+          <Glyph icon="people" />
+          Friends
+        </h2>
+        {/* Reset the editor only after the roster actually changes. */}
+        <AddPerson key={people.map((p) => p.member).join()} data={data} hub={hub} act={act} busy={busy} />
+      </div>
       <PersonRow
         data={data}
         person={{ member: hub.member, name: hub.selfName ?? "Me", color: 0 }}
@@ -1183,44 +1215,48 @@ function Connected({
           issueInvite={issueInvite}
         />
       ))}
-      <div className="line">
-        {/* A successful addition closes the form. A failed one keeps the input. */}
-        <AddPerson key={people.map((p) => p.member).join()} data={data} hub={hub} act={act} busy={busy} />
-        {confirm ? (
-          <span className="row">
-            <small>
-              {hub.withdrawing
-                ? "Forgetting locally can leave subscriptions and email visible on the Hub."
-                : "Sharing stops. The Hub keeps past totals."}
-            </small>
-            {hub.withdrawing && (
-              <button type="button" className="danger" disabled={busy}
-                onClick={() => void act({ type: "disconnect", forgetLocally: true })}>
-                Forget locally
-              </button>
-            )}
-            <button
-              type="button"
-              className="danger"
-              disabled={busy}
-              onClick={() => {
-                setConfirm(false);
-                void act({ type: "disconnect" });
-              }}
-            >
-              Disconnect
-            </button>
-            <button type="button" onClick={() => setConfirm(false)}>
-              Cancel
-            </button>
-          </span>
-        ) : (
-          <button type="button" className="link" disabled={busy} onClick={() => setConfirm(true)}>
-            Disconnect
-          </button>
-        )}
-      </div>
     </>
+  );
+}
+
+function Disconnect({ hub, act, busy }: Controls & { hub: Hub }) {
+  const [confirm, setConfirm] = useState(false);
+  return confirm ? (
+    <span className="row">
+      <small>
+        {hub.withdrawing
+          ? "Forgetting locally can leave subscriptions and email visible on the Hub."
+          : "Sharing stops. The Hub keeps past totals."}
+      </small>
+      {hub.withdrawing && (
+        <button
+          type="button"
+          className="danger"
+          disabled={busy}
+          onClick={() => void act({ type: "disconnect", forgetLocally: true })}
+        >
+          Forget locally
+        </button>
+      )}
+      <button
+        type="button"
+        className="danger"
+        disabled={busy}
+        onClick={() => {
+          setConfirm(false);
+          void act({ type: "disconnect" });
+        }}
+      >
+        Disconnect
+      </button>
+      <button type="button" onClick={() => setConfirm(false)}>
+        Cancel
+      </button>
+    </span>
+  ) : (
+    <button type="button" className="link danger" disabled={busy} onClick={() => setConfirm(true)}>
+      Disconnect
+    </button>
   );
 }
 
@@ -1232,6 +1268,7 @@ export function Settings({
   offer,
 }: Controls & { data: Dashboard; issueInvite?: IssueInvite }) {
   const { hub } = data;
+  const [adding, setAdding] = useState(false);
   const [created, setCreated] = useState<{
     url: string;
     member: string;
@@ -1295,34 +1332,50 @@ export function Settings({
             <small>Quota Share → Settings → Add subscription</small>
           </section>
         )}
-      <section className="box flow" aria-label="Friends">
-        <h2>{hub ? "Friends" : "Join a Hub"}</h2>
-        {!hub && data.keyStored && (
-          <small className="warn">
-            Device key stored · No Hub connected. Paste a fresh invitation below to replace the saved key.
-          </small>
-        )}
-        {hub ? (
-          <Connected data={data} hub={hub} act={act} busy={busy} issueInvite={issueInvite} />
-        ) : (
-          <Join data={data} act={act} busy={busy} />
-        )}
-      </section>
-      {hub?.catalogV1 && <SharedAccounts hub={hub} data={data} busy={busy} act={act} />}
-      {data.windows.length > 0 && (
-        <section className="box flow close" aria-label="Quotas">
-          <div className="line">
-            <h2>Quotas</h2>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={!!data.display?.sharedOnly}
-                disabled={busy}
-                onChange={(e) => void act({ type: "sharedOnly", enabled: e.currentTarget.checked })}
-              />
-              Show only shared in Usage
-            </label>
+      {(data.windows.length > 0 || hub?.catalogV1) && (
+        <section className="box qs-plans" aria-label="Quotas">
+          <div className="line qs-plans-title">
+            <h2>
+              <Glyph icon="quotas" />
+              Quotas
+            </h2>
+            <div className="row">
+              {data.windows.length > 0 && (
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={!!data.display?.sharedOnly}
+                    disabled={busy}
+                    onChange={(e) => void act({ type: "sharedOnly", enabled: e.currentTarget.checked })}
+                  />
+                  Show only shared in Usage
+                </label>
+              )}
+              {hub?.catalogV1 && (
+                <button
+                  type="button"
+                  className="link"
+                  aria-expanded={adding}
+                  onClick={() => setAdding(!adding)}
+                >
+                  <Glyph icon="plus" />
+                  Add subscription
+                </button>
+              )}
+            </div>
           </div>
+          {hub?.catalogV1 && <SharedAccounts hub={hub} data={data} busy={busy} act={act} adding={adding} />}
+          {data.windows.length > 0 && (
+            <div className="qs-labels" aria-hidden="true">
+              <span>Subscription</span>
+              <span>Allocation</span>
+              <div className="qs-toggles">
+                <span>Share</span>
+                <span>At quota</span>
+                <span>Show</span>
+              </div>
+            </div>
+          )}
           {grouped(data.windows).map((group) => {
             const windows = group.rows as QuotaWindow[];
             const { policy } = windows[0];
@@ -1342,6 +1395,24 @@ export function Settings({
           })}
         </section>
       )}
+      <section className="box flow qs-friends" aria-label={hub ? "Friends" : "Join a Hub"}>
+        {!hub && (
+          <h2>
+            <Glyph icon="hub" />
+            Join a Hub
+          </h2>
+        )}
+        {!hub && data.keyStored && (
+          <small className="warn">
+            Device key stored · No Hub connected. Paste a fresh invitation below to replace the saved key.
+          </small>
+        )}
+        {hub ? (
+          <Connected data={data} hub={hub} act={act} busy={busy} issueInvite={issueInvite} />
+        ) : (
+          <Join data={data} act={act} busy={busy} />
+        )}
+      </section>
     </>
   );
 }
@@ -1392,10 +1463,13 @@ export function HubStatus({
           ? "Key accepted"
           : "Key unverified";
   return (
-    <section className="flow close" aria-label="Hub connection">
+    <section className="flow close qs-hub" aria-label="Hub connection">
       <div className="line">
-        <div className="row">
-          <strong>{hub.url}</strong>
+        <div className="row qs-endpoint">
+          <strong>
+            <Glyph icon="hub" />
+            {hub.url}
+          </strong>
           <b
             className={state === "Online" ? "good" : state === "Unavailable" ? "danger" : "warn"}
             role="status"
@@ -1403,29 +1477,20 @@ export function HubStatus({
             {state}
           </b>
           <small title="Syncs every 30s">Last sync {dateTime(hub.lastSync)}</small>
-          {settings && (
-            <small role="status" title={data.keyStored ? "Device key stored" : undefined}>
-              {data.keyStored && key !== "Key accepted" && "Device key stored · "}
-              {key} · {hub.member} / {hub.device}
-            </small>
-          )}
-          {settings && sharing.length > 0 && sent !== undefined && sent > 0 && !hub.error && !stale && (
-            <small>
-              {sent} {sent === 1 ? "record" : "records"} accepted
-            </small>
-          )}
-          {hub.error && latest && <small>Checked {dateTime(latest)}</small>}
         </div>
-        {(hub.error || stale) && (
-          <button
-            className="link"
-            type="button"
-            disabled={busy}
-            onClick={() => void act({ type: "checkHub" })}
-          >
-            Check Hub
-          </button>
-        )}
+        <div className="row">
+          {(hub.error || stale) && (
+            <button
+              className="link"
+              type="button"
+              disabled={busy}
+              onClick={() => void act({ type: "checkHub" })}
+            >
+              Check Hub
+            </button>
+          )}
+          {settings && <Disconnect key={hub.url} hub={hub} busy={busy} act={act} />}
+        </div>
       </div>
       {hub.error && (
         <small className="warn" role="alert">
@@ -1440,25 +1505,41 @@ export function HubStatus({
       {settings && hub.weightedV1 === false && !!sharing.length && (
         <small className="warn">Update the Hub for weighted shares and upload diagnostics.</small>
       )}
-      {settings && hub.weightedV1 && (!!sharing.length || hub.reportsEnabled !== undefined) && (
-        <div className="flow close">
-          <label className="row">
-            <input
-              type="checkbox"
-              disabled={busy}
-              checked={!!hub.reportsEnabled}
-              onChange={(e) => void act({ type: "reports", enabled: e.currentTarget.checked })}
-            />
-            Share weighted estimates and upload status
-          </label>
-          {!hub.reportsEnabled && (
-            <small>
-              Applies to all shared subscriptions on this Hub. Sends weighted usage, scale ID, coverage, plan
-              meter, reading time and upload status. Members can see why an upload is empty.
+      <div className="line qs-report">
+        {settings && hub.weightedV1 && (!!sharing.length || hub.reportsEnabled !== undefined) && (
+          <div className="flow close">
+            <label className="row">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={!!hub.reportsEnabled}
+                onChange={(e) => void act({ type: "reports", enabled: e.currentTarget.checked })}
+              />
+              Share weighted estimates and upload status
+            </label>
+            {!hub.reportsEnabled && (
+              <small>
+                Applies to all shared subscriptions on this Hub. Sends weighted usage, scale ID, coverage,
+                plan meter, reading time and upload status. Members can see why an upload is empty.
+              </small>
+            )}
+          </div>
+        )}
+        <div className="row qs-receipt">
+          {settings && (
+            <small role="status" title={data.keyStored ? "Device key stored" : undefined}>
+              {data.keyStored && key !== "Key accepted" && "Device key stored · "}
+              {key} · {hub.member} / {hub.device}
             </small>
           )}
+          {settings && sharing.length > 0 && sent !== undefined && sent > 0 && !hub.error && !stale && (
+            <small>
+              {sent} {sent === 1 ? "record" : "records"} accepted
+            </small>
+          )}
+          {hub.error && latest && <small>Checked {dateTime(latest)}</small>}
         </div>
-      )}
+      </div>
       {candidates.length > 0 && (
         <details>
           <summary className="qs-setup">Set up sharing</summary>
@@ -1510,7 +1591,9 @@ export function HubStatus({
           <small className="warn">
             View only · No usage sent.{" "}
             {data.windows.length
-              ? settings && !candidates.length && (hub.catalogV1 ? availableAccounts(hub, data).length : hub.roster?.length)
+              ? settings &&
+                !candidates.length &&
+                (hub.catalogV1 ? availableAccounts(hub, data).length : hub.roster?.length)
                 ? hub.catalogV1
                   ? "Choose your account under Shared with me."
                   : "Choose Share and a pool under Quotas."
@@ -1690,12 +1773,20 @@ function OfferLink({
 }
 
 function availableAccounts(hub: Hub, data: Dashboard) {
-  return hub.roster?.filter(
-    (r) => r.publisher && r.publisher !== hub.member && !data.windows.some((w) => w.policy.pool === r.pool),
-  ) ?? [];
+  return (
+    hub.roster?.filter(
+      (r) => r.publisher && r.publisher !== hub.member && !data.windows.some((w) => w.policy.pool === r.pool),
+    ) ?? []
+  );
 }
 
-function SharedAccounts({ hub, data, act, busy }: Controls & { hub: Hub; data: Dashboard }) {
+function SharedAccounts({
+  hub,
+  data,
+  act,
+  busy,
+  adding,
+}: Controls & { hub: Hub; data: Dashboard; adding: boolean }) {
   const [text, paste] = useState("");
   const [selected, select] = useState<Record<string, string>>({});
   const available = availableAccounts(hub, data);
@@ -1705,8 +1796,36 @@ function SharedAccounts({ hub, data, act, busy }: Controls & { hub: Hub; data: D
     const value = new URLSearchParams(link.hash.slice(1)).get("subscription") ?? "";
     if (link.origin === hub.url && code.test(value)) token = value;
   } catch {}
+  if (!adding && !available.length) return null;
   return (
-    <section className="box flow close" aria-label="Shared with me">
+    <section className="flow close qs-shared" aria-label="Shared with me">
+      {adding && (
+        <>
+          <div className="row">
+            <input
+              className="qs-pool"
+              aria-label="Subscription link"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Paste subscription link"
+              value={text}
+              onChange={(e) => paste(e.currentTarget.value)}
+            />
+            <button
+              type="button"
+              disabled={!token || busy}
+              onClick={() => {
+                void act({ type: "accept", code: token });
+                paste("");
+              }}
+            >
+              Add
+            </button>
+          </div>
+          {text && !token && <small role="alert">Use a subscription link from this Hub.</small>}
+        </>
+      )}
       {!!available.length && <h2>Shared with me</h2>}
       {available.map((r) => {
         const options = grouped(
@@ -1758,29 +1877,6 @@ function SharedAccounts({ hub, data, act, busy }: Controls & { hub: Hub; data: D
           </div>
         );
       })}
-      <details>
-        <summary>Add subscription</summary>
-        <div className="row">
-          <input
-            className="qs-pool"
-            aria-label="Subscription link"
-            placeholder="Paste subscription link"
-            value={text}
-            onChange={(e) => paste(e.currentTarget.value)}
-          />
-          <button
-            type="button"
-            disabled={!token || busy}
-            onClick={() => {
-              void act({ type: "accept", code: token });
-              paste("");
-            }}
-          >
-            Add
-          </button>
-        </div>
-        {text && !token && <small role="alert">Use a subscription link from this Hub.</small>}
-      </details>
     </section>
   );
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.5 — 2026-12-27
+
+### Quota Share in BB
+
+- Open **Settings** on the dashboard to manage subscriptions, sharing, friends, Hermes and display options directly in BB’s plugin settings. Existing settings links still work.
+- Refresh all subscriptions next to the last check time. The refresh arrow spins in place in the dashboard and bottom-left widget. The reading status sits next to the period, with an info button on narrow panels.
+- The dashboard and sidebar separate local usage, linked Hermes usage and other members. **Details** shows the combined personal share and the breakdown by app. Session and model rows lead with percentages. Calendar history measures shares of recorded BB tokens.
+
+### Codex accounting
+
+- Delegated turns have independent counters. With Mac tracking enabled, Quota Share can recover a missing model name from a verified child session. A request made while a worktree is starting retains its subscription only if the account was already observed and remains unchanged.
+- Recognized fork replays and late events from the same verified session cause fewer false gaps. Late child events no longer reset the parent counter. A child model queued for sharing as unknown stays in that category even if you later enable Mac tracking. Historical Hub totals are unchanged.
+- When another member reports token counts without a compatible percentage, **Local model estimates** can use this Mac’s observed costs for matching models. Different cache and output patterns can affect accuracy. These display estimates stay on this device and do not trigger pauses.
+
+### Upgrade
+
+For an existing Git installation run `bb plugin update quota-share-peers --range '^0.11.5'`. For a [new installation](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.5/docs/GUIDE.md), use the Git tag or the BB ZIP. Keep your existing plugin ID to retain settings and history. The [Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.5/hub/README.md) API and schema are unchanged from 0.11.2. The plugin adds a local table to remember queued classifications automatically. No new pairing is required. The Hermes plugin remains at 1.0.1.
+
+[Compare 0.11.2 with 0.11.5](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.2...v0.11.5)
+
 ## 0.11.2 — 2026-12-27
 
 ### Usage details

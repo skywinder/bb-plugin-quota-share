@@ -34,8 +34,7 @@ function fixture() {
     createdAt: time - 1000,
     updatedAt: time,
   };
-  const source: Array<{ seq: number; createdAt: number; type: string; data: object; scope: object }> =
-    [];
+  const source: Array<{ seq: number; createdAt: number; type: string; data: object; scope: object }> = [];
   function push(type: string, data: object, turnId: string | null = "one", createdAt = Date.now()) {
     const scope = turnId === null ? { kind: "thread" } : { kind: "turn", turnId };
     source.push({ seq: source.length + 1, createdAt, type, data, scope });
@@ -144,9 +143,7 @@ describe("provider usage accounting", () => {
       cacheWrite: 15,
       output: 20,
     });
-    expect(
-      tokenCounts({ ...raw(120, 20, 80), inputTokens: 20, cacheWriteInputTokens: 80 }),
-    ).toMatchObject({
+    expect(tokenCounts({ ...raw(120, 20, 80), inputTokens: 20, cacheWriteInputTokens: 80 })).toMatchObject({
       tokens: 120,
       input: 20,
       cacheRead: 0,
@@ -263,6 +260,7 @@ describe("provider usage accounting", () => {
     f.start();
     f.request("gpt-a");
     f.usage(500, 10);
+    vi.setSystemTime(time + 20); // A live event can precede the first response.
     await f.fire();
     expect(f.limits[0].windows[0]).toMatchObject({ label: "Sonnet · 7d", model: "Sonnet" });
     expect(f.events[0].account).toBeTruthy();
@@ -426,9 +424,7 @@ describe("provider usage accounting", () => {
     f.db.exec(`CREATE TABLE qs_bindings(provider TEXT NOT NULL, host TEXT NOT NULL,
       account TEXT, since INTEGER NOT NULL, PRIMARY KEY(provider, host));
       CREATE TABLE qs_scan(thread TEXT PRIMARY KEY, state TEXT NOT NULL);`);
-    f.db
-      .prepare("INSERT INTO qs_bindings VALUES (?,?,?,?)")
-      .run("acp-antigravity", "mac", null, time - 1000);
+    f.db.prepare("INSERT INTO qs_bindings VALUES (?,?,?,?)").run("acp-antigravity", "mac", null, time - 1000);
     f.request("gemini");
     f.usage(500, 500);
     f.db.prepare("INSERT INTO qs_scan VALUES(?,?)").run(
@@ -690,5 +686,144 @@ describe("queued BB requests", () => {
     await c.refresh();
     expect(prepare).toHaveBeenCalledTimes(2);
     expect(f.events).toHaveLength(1);
+  });
+});
+
+describe("Codex delegation and provisioning", () => {
+  it("keeps simultaneous child counters independent of the parent across reloads", async () => {
+    const f = fixture();
+    const initial = f.start();
+    f.request("gpt-6.3-astra");
+    f.usage(27500000, 27500000);
+    f.push("turn/started", { providerThreadId: "x", parentToolCallId: "delegation" }, "child");
+    f.usage(40000, 40000, "child");
+    f.push("turn/started", { providerThreadId: "x", parentToolCallId: "delegation-2" }, "child2");
+    f.usage(27538000, 38000);
+    await initial.refresh();
+    initial.dispose();
+    const next = f.start();
+    f.usage(8000, 8000, "child2");
+    f.usage(83000, 43000, "child");
+    f.push("turn/completed", {}, "child");
+    f.usage(27577000, 39000);
+    f.push("turn/completed", {}, "child2");
+    await next.refresh();
+    expect(f.events.map((e) => e.tokens)).toEqual([27500000, 40000, 38000, 8000, 43000, 39000]);
+    expect(f.events.every((e) => !e.incomplete && !e.ambiguous)).toBe(true);
+    expect(f.events.map((e) => e.model)).toEqual([
+      "gpt-6.3-astra",
+      "unknown",
+      "gpt-6.3-astra",
+      "unknown",
+      "unknown",
+      "gpt-6.3-astra",
+    ]);
+    expect(f.events[1].session).toMatch(/^child-/);
+    expect(f.events.at(-1)?.session).toBe(f.events[0].session);
+    expect(
+      JSON.parse(f.db.prepare("select state from qs_scan").pluck().get() as string).children,
+    ).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    "binds a request before worktree creation only to a stable host account (changed: %s)",
+    async (changed) => {
+      const f = fixture();
+      const c = f.start();
+      Object.assign(f.thread, { environmentId: null });
+      f.push("client/turn/requested", { requestId: "r", execution: { model: "gpt-6.3-astra" } }, null);
+      await c.refresh();
+      vi.setSystemTime(time + 1000);
+      if (changed) {
+        const result = await f.usageLimits();
+        result.codex.accountKey = "account-b";
+        f.usageLimits.mockResolvedValue(result);
+      }
+      Object.assign(f.thread, { environmentId: "env-1" });
+      f.push("turn/started", { providerThreadId: "x" });
+      f.push("turn/input/accepted", { providerThreadId: "x", clientRequestId: "r" });
+      f.usage(100, 100);
+      await c.refresh();
+      expect(f.events[0]).toMatchObject({
+        ambiguous: changed,
+        account: changed ? null : f.limits[0].account,
+        model: "gpt-6.3-astra",
+      });
+    },
+  );
+
+  it("isolates late and replayed delegated steps after completion and restart", async () => {
+    const f = fixture();
+    const c = f.start();
+    f.request("gpt-6.3-astra");
+    f.usage(1000, 1000);
+    f.push("turn/started", { providerThreadId: "x", parentToolCallId: "d" }, "child");
+    f.usage(100, 100, "child");
+    f.push("turn/completed", {}, "child");
+    await c.refresh();
+    c.dispose();
+    const next = f.start();
+    f.usage(120, 20, "child");
+    f.usage(100, 100, "child");
+    f.usage(120, 20, "child");
+    f.usage(1020, 20);
+    await next.refresh();
+    expect(f.events.map((e) => e.tokens)).toEqual([1000, 100, 20, 20]);
+    expect(f.events[2].session).toBe(f.events[1].session);
+    expect(f.events.at(-1)?.session).toBe(f.events[0].session);
+  });
+
+  it("bounds retired counters and never resets an idle parent from an evicted child", async () => {
+    const f = fixture(),
+      c = f.start();
+    f.request("gpt-a");
+    f.usage(1000, 1000);
+    for (let i = 0; i < 33; i++) {
+      f.push("turn/started", { providerThreadId: "x", parentToolCallId: "d" }, "child" + i);
+      f.usage(1, 1, "child" + i);
+      f.push("turn/completed", {}, "child" + i);
+    }
+    f.push("turn/completed", {});
+    f.usage(10, 9, "child0");
+    f.request("gpt-a", "two");
+    f.usage(1020, 20, "two");
+    await c.refresh();
+    expect(f.events).toHaveLength(35);
+    expect(f.events.at(-1)?.tokens).toBe(20);
+    const state = JSON.parse(f.db.prepare("SELECT state FROM qs_scan").pluck().get() as string);
+    expect(state.recentChildren).toHaveLength(32);
+  });
+
+  it("keeps the true first observation for unassigned requests across restart", async () => {
+    const f = fixture();
+    const c = f.start();
+    Object.assign(f.thread, { environmentId: null });
+    f.push("client/turn/requested", { requestId: "r", execution: { model: "gpt-a" } }, null);
+    vi.setSystemTime(time + 20);
+    await c.refresh();
+    c.dispose();
+    Object.assign(f.thread, { environmentId: "env-1" });
+    const next = f.start();
+    f.push("turn/started", { providerThreadId: "x" });
+    f.push("turn/input/accepted", { providerThreadId: "x", clientRequestId: "r" });
+    f.usage(100, 100);
+    await next.refresh();
+    expect(f.events[0]).toMatchObject({ model: "gpt-a", account: null, ambiguous: true });
+  });
+
+  it("does not infer the account at provisioning from the first successful poll after an outage", async () => {
+    const f = fixture();
+    const c = f.start();
+    Object.assign(f.thread, { environmentId: null });
+    f.usageLimits.mockRejectedValueOnce(Error("offline"));
+    f.push("client/turn/requested", { requestId: "r", execution: { model: "gpt-a" } }, null);
+    await c.refresh();
+    vi.setSystemTime(time + 1000);
+    Object.assign(f.thread, { environmentId: "env-1" });
+    f.push("turn/started", { providerThreadId: "x" });
+    f.push("turn/input/accepted", { providerThreadId: "x", clientRequestId: "r" });
+    f.usage(100, 100);
+    await c.refresh();
+    expect(f.events[0]).toMatchObject({ model: "gpt-a", account: null, ambiguous: true });
   });
 });

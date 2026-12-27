@@ -2,6 +2,23 @@ import type { Dashboard, Member, Person, QuotaWindow } from "./types.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
 
+// Hub counters lack the peer's input/cache/output mix. Use the observed
+// points per token for the *same* model on this device. Do not price an
+// unknown model, assign the residual to a person, or use their quota.
+function peerEstimate(peer: Member, models: QuotaWindow["models"]) {
+  if (!peer.tokens || !Number.isSafeInteger(peer.tokens)) return null;
+  let cost = 0,
+    counted = 0;
+  for (const row of peer.models) {
+    if (!row.tokens) continue;
+    const local = models.find((m) => m.model === row.model);
+    if (!local?.tokens || local.portion == null) return null;
+    cost += row.tokens * (local.portion / local.tokens);
+    counted += row.tokens;
+  }
+  return counted === peer.tokens && cost > 0 && cost <= 100 ? cost : null;
+}
+
 export function person(hub: Dashboard["hub"], member: string): Person {
   return hub?.people?.find((p) => p.member === member) ?? { member, name: member, color: 0 };
 }
@@ -59,6 +76,40 @@ export function distribution({ w, now, hub }: Props) {
     others: null as number | null,
     note,
   });
+  if (
+    w.modelEstimate &&
+    w.apps &&
+    own &&
+    hub &&
+    !hub.error &&
+    currentPeriod &&
+    !w.stale &&
+    total != null &&
+    total > 0 &&
+    asOf &&
+    asOf <= now &&
+    now - asOf <= 180_000
+  ) {
+    const me = w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
+    const estimates = peers.map((m) => ({
+      ...m,
+      used: m.lastSeen && m.lastSeen >= w.start && m.lastSeen <= now ? peerEstimate(m, w.models) : null,
+    }));
+    const rest = total - me - estimates.reduce((n, p) => n + (p.used ?? 0), 0);
+    const outdated = estimates.some((p) => p.lastSeen != null && now - p.lastSeen > 120_000);
+    return {
+      localTokens,
+      me,
+      peers: estimates,
+      others: rest < -1e-9 || outdated ? null : Math.max(0, rest),
+      note:
+        rest < -1e-9
+          ? "Estimates exceed the plan reading"
+          : outdated
+            ? "Last reported member counts"
+            : "Estimated from local model usage",
+    };
+  }
   if (w.split === "waiting") {
     const local = w.localEstimate;
     if (

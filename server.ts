@@ -28,7 +28,7 @@ import {
   receipt,
 } from "./sync.js";
 import { Guard } from "./guard.js";
-import { panelReading, withInsights } from "./insights.js";
+import { modelPanel, panelReading, withInsights } from "./insights.js";
 import { panelUsage, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
@@ -205,6 +205,8 @@ const windowSummary = z.object({
   personalUsed: nullable,
   localEstimate: amount.max(100).optional(),
   partialLocal: z.boolean().optional(),
+  modelEstimate: z.boolean().optional(),
+  latestTotal: amount.optional(),
   cap: amount,
   allowance: amount,
   source: z.enum(["calibrated", "budget", "unknown", "automatic"]),
@@ -232,7 +234,8 @@ const compact = z.strictObject({
         estimated: z.boolean(),
         selfName: z.string().optional(),
         savedAt: amount.optional(),
-        latestTotal: amount.optional(),
+        hermesTokens: amount.optional(),
+        hermesEstimate: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
         peers: z
@@ -255,8 +258,14 @@ const dashboard = z.object({
   since: amount.optional(),
   windows: z.array(
     windowSummary.extend({
+      gapCount: amount.int().optional(),
       remoteUsage: z
-        .object({ tokens: amount, unpriced: z.boolean(), awaitingCalibration: z.boolean() })
+        .object({
+          estimate: amount.optional(),
+          tokens: amount,
+          unpriced: z.boolean(),
+          awaitingCalibration: z.boolean(),
+        })
         .optional(),
       apps: appShares.optional(),
       savedSplit: z
@@ -469,12 +478,8 @@ export default async function plugin(bb: BbPluginApi) {
   const panelWindows = (previous: typeof windows = []) => {
     const connection = peer.connection();
     return windows.map((w) => {
-      const aligned = panelReading(
-        ledger,
-        w,
-        previous.find((p) => p.id === w.id),
-        connection?.member,
-      );
+      const prior = previous.find((p) => p.id === w.id);
+      const aligned = panelReading(ledger, w, prior, connection?.member);
       // Only the two usage views can access the dated split. The CLI, sync,
       // historical accounting and guard continue to receive live windows.
       if (
@@ -483,7 +488,6 @@ export default async function plugin(bb: BbPluginApi) {
         w.policy.pool &&
         w.end &&
         w.split &&
-        w.split !== "incompatible" &&
         !w.inactive &&
         !w.calibrating &&
         !w.budget &&
@@ -492,7 +496,11 @@ export default async function plugin(bb: BbPluginApi) {
         w.source !== "calibrated"
       ) {
         const stored = ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end));
-        const last = stored && savedSplit(stored, connection.member);
+        if (stored && !connection.error && !connection.hermesUnavailable) {
+          const modeled = modelPanel(ledger, aligned, stored, connection.member, Date.now(), prior);
+          if (modeled) return modeled;
+        }
+        const last = stored && w.split !== "incompatible" && savedSplit(stored, connection.member);
         if (
           last &&
           last.at >= w.start &&
@@ -568,6 +576,15 @@ export default async function plugin(bb: BbPluginApi) {
         ];
         return {
           ...windowSummary.parse(w),
+          ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
+          ...(!saved &&
+            !hub?.error &&
+            !w.stale &&
+            w.remoteUsage?.estimate != null &&
+            w.members.some(
+              (m) =>
+                m.member === hub?.member && m.lastSeen && m.lastSeen <= now && now - m.lastSeen <= 120_000,
+            ) && { hermesEstimate: w.remoteUsage.estimate }),
           ...(apps &&
             me != null && {
               apps: {
@@ -587,7 +604,7 @@ export default async function plugin(bb: BbPluginApi) {
           action: w.policy.action ?? "wait",
           partial: !!w.partialLocal || !!w.incomplete || (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
-          estimated: w.localEstimate != null || w.estimate?.reliable === false,
+          estimated: !!w.modelEstimate || w.localEstimate != null || w.estimate?.reliable === false,
           ...(people.length && { peers: people }),
           me,
           others,
@@ -632,7 +649,12 @@ export default async function plugin(bb: BbPluginApi) {
     notify();
     return snapshot();
   }
-  registerCli(bb, ledger, () => snapshot(windows));
+  registerCli(
+    bb,
+    ledger,
+    () => snapshot(windows),
+    () => snapshot(),
+  );
   const recompute = (stage = false, learn = false) => {
     if (disposed) return;
     const previous = windows.filter((w) => w.blocked);
@@ -785,8 +807,13 @@ export default async function plugin(bb: BbPluginApi) {
         clientOnly(ctx);
         return {
           ...ledger.thread(threadId, summaryOnly),
-          periods: windows.flatMap((w) => {
-            if (w.stale || w.incomplete || w.source === "unknown") return [];
+          periods: displayed.flatMap((w) => {
+            if (
+              isStale(w, Date.now()) ||
+              w.incomplete ||
+              (w.source === "unknown" && !w.modelEstimate && !w.localEstimate)
+            )
+              return [];
             const sessions = w.sessions.filter((row) => !row.origin && row.threadId === threadId);
             if (!sessions.length || sessions.some((row) => row.portion === undefined)) return [];
             return [

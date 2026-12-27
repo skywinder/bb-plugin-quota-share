@@ -22,6 +22,7 @@ type PendingRequest = {
   account: string | null;
   host: string;
   boundSince?: number;
+  provisioningAt?: number;
   ambiguous: boolean;
 };
 const requestKey = (id: string) => createHash("sha256").update(id).digest("hex");
@@ -40,6 +41,9 @@ type Cursor = {
   opening?: { seq: number; providerThreadId: string; previousModel: string };
   changed?: boolean;
   resumed?: boolean;
+  children?: Cursor[];
+  recentChildren?: Cursor[];
+  completedTurn?: string;
 };
 type Binding = { account: string | null; since: number; inactive: number };
 
@@ -171,7 +175,8 @@ export function startCollector(
     CREATE TABLE IF NOT EXISTS qs_signed_out(
       provider TEXT NOT NULL, host TEXT NOT NULL, PRIMARY KEY(provider,host));
   `);
-  db.prepare("INSERT OR IGNORE INTO qs_scan_meta VALUES (1,?,?)").run(now, now);
+  const fresh = db.prepare("INSERT OR IGNORE INTO qs_scan_meta VALUES (1,?,?)").run(now, now).changes > 0;
+  const startupBindings = new Map<string, number>();
   const { installed } = db.prepare("SELECT installed FROM qs_scan_meta WHERE id=1").get() as {
     installed: number;
   };
@@ -224,7 +229,8 @@ export function startCollector(
       if (!old || old.inactive || old.account !== account) {
         // Backlogged events between an old account and a newly observed one
         // must not be stamped with the new identity.
-        bind.run(provider, host, account, old ? at : installed);
+        bind.run(provider, host, account, at);
+        if (fresh && !old && !firstInventoryDone) startupBindings.set(JSON.stringify([provider, host]), at);
         if (old?.inactive) markIn.run(provider, host);
       }
     }
@@ -261,11 +267,19 @@ export function startCollector(
 
   // Only store the numeric running total, provider/model identifiers and
   // sequence. Never persist client/turn/requested bodies or provider errors.
-  function consume(thread: Thread, host: string, cur: Cursor, rows: Row[]) {
+  function consume(thread: Thread, host: string, root: Cursor, rows: Row[]) {
+    let cur = root;
     const provider = thread.providerId;
     const current = binding.get(provider, host) as Binding | undefined;
     const account = current?.account ?? null;
     const unavailable = !!current?.inactive;
+    // Live events on an assigned host can arrive during the first inventory
+    // of a fresh install. Keep their original coverage without backdating
+    // the observation used to authorize a request from an unassigned host.
+    const since =
+      current && startupBindings.get(JSON.stringify([provider, host])) === current.since
+        ? installed
+        : current?.since;
     const bindTurn = (at: number) => {
       if (
         cur.account !== account ||
@@ -276,7 +290,7 @@ export function startCollector(
       cur.boundSince = current?.since;
       cur.account = account;
       cur.host = host;
-      cur.ambiguous = unavailable || (!!current && current.since > installed && at < current.since);
+      cur.ambiguous = unavailable || (since != null && since > installed && at < since);
     };
     const selectModel = (name: string) => {
       const model = name.trim() || "unknown";
@@ -290,9 +304,33 @@ export function startCollector(
       if (index >= 0) return cur.requests.splice(index, 1)[0];
     };
     for (const row of rows) {
-      if (row.seq <= cur.seq) continue;
+      if (row.seq <= root.seq) continue;
       const at = row.createdAt;
       const turnId = row.scope.kind === "turn" ? row.scope.turnId : undefined;
+      // BB multiplexes delegated Codex runs under the parent's providerThreadId.
+      // Each child has its own cumulative counter, model and account binding.
+      cur = root;
+      if (provider === "codex" && turnId) {
+        let child = root.children?.find((c) => c.turnId === turnId);
+        if (!child && row.type === "turn/started" && row.data.parentToolCallId) {
+          child = { seq: 0, model: "unknown", turnId };
+          root.children = [...(root.children ?? []), child];
+          cur = child;
+          bindTurn(at);
+        }
+        if (child) cur = child;
+        else if (row.type === "thread/tokenUsage/updated") {
+          const recent = root.recentChildren?.find((c) => c.turnId === turnId);
+          const parent = root.turnId ?? root.completedTurn;
+          if (recent) cur = recent;
+          else if (parent && turnId !== parent) {
+            // A truncated or evicted delegation cannot establish a new
+            // baseline for an unrelated turn in the same provider session.
+            root.seq = row.seq;
+            continue;
+          }
+        }
+      }
       if (row.type === "client/turn/requested") {
         // A queued request can arrive before the previous turn's final usage.
         // Only the acceptance links the request to its actual turn. Even a
@@ -309,7 +347,9 @@ export function startCollector(
               account,
               host,
               boundSince: current?.since,
-              ambiguous: unavailable || (!!current && current.since > installed && at < current.since),
+              // A worktree request can precede assignment to a real host.
+              ...(!thread.environmentId && !thread.environmentHostId && !current && { provisioningAt: at }),
+              ambiguous: unavailable || (since != null && since > installed && at < since),
             },
           ].slice(-32);
         } else {
@@ -363,11 +403,18 @@ export function startCollector(
               cur.model = opening.previousModel;
               selectModel(request.model);
             }
+            const provisioned =
+              request.provisioningAt != null &&
+              !!thread.environmentId &&
+              current &&
+              !current.inactive &&
+              current.since <= request.provisioningAt;
             if (
               request.ambiguous ||
-              request.host !== host ||
-              request.account !== account ||
-              request.boundSince !== current?.since
+              (!provisioned &&
+                (request.host !== host ||
+                  request.account !== account ||
+                  request.boundSince !== current?.since))
             )
               cur.ambiguous = true;
           } else {
@@ -382,13 +429,19 @@ export function startCollector(
         const before = providerThreadId === cur.providerThreadId ? cur.cumulative : undefined;
         const cumulative = tokenCounts(tokenUsage.total);
         const last = tokenCounts(tokenUsage.last);
+        // A late replay of an older snapshot cannot reset a finished child's
+        // high-water mark. Real resets on live turns still follow tokenDelta.
+        if (before && cumulative.tokens < before.tokens && root.recentChildren?.includes(cur)) {
+          root.seq = row.seq;
+          continue;
+        }
         const delta = tokenDelta(before, cumulative, last);
         if (delta && at >= installed) {
           const ambiguous =
             !!cur.opening ||
             unavailable ||
             !!cur.ambiguous ||
-            (!!current && at < current.since) ||
+            (since != null && at < since) ||
             (cur.boundSince !== undefined && cur.boundSince !== current?.since) ||
             (cur.account !== undefined && cur.account !== account) ||
             (cur.host !== undefined && cur.host !== host) ||
@@ -398,7 +451,8 @@ export function startCollector(
             at,
             threadId: thread.id,
             session: providerThreadId
-              ? createHash("sha256")
+              ? (cur === root ? "" : "child-") +
+                createHash("sha256")
                   .update(JSON.stringify([thread.id, providerThreadId]))
                   .digest("hex")
                   .slice(0, 16)
@@ -449,7 +503,10 @@ export function startCollector(
           } else {
             // The prefix before a first retained sample may predate installation.
             // Record only the last known step and disallow calibrating on it.
+            // A resumed delegation starts a new BB turn with a pre-existing
+            // counter. Its prefix belongs to a previous delegated turn.
             const incomplete =
+              (cur === root || !!before) &&
               cumulative.tokens !== last.tokens &&
               (!before || before.tokens + delta.tokens !== cumulative.tokens || delta.tokens < last.tokens);
             sink.usage({ ...event, ...delta, ...(incomplete && { incomplete }) });
@@ -472,17 +529,27 @@ export function startCollector(
       ) {
         if (at >= installed) sink.finished(thread.id, turnId ?? cur.turnId);
         if (!turnId || turnId === cur.turnId || !cur.turnId) {
-          cur.turnId = undefined;
-          cur.opening = undefined;
-          cur.requested = false;
-          if (row.type === "system/thread/interrupted") cur.requests = undefined;
+          // Final usage can follow completion, even across a restart. Keep
+          // the child turn ID and last counter for late deltas and replays.
+          if (root.children?.length && (cur !== root || !turnId)) {
+            const finished = cur === root ? root.children : [cur];
+            root.recentChildren = [...(root.recentChildren ?? []), ...finished].slice(-32);
+            root.children = cur === root ? [] : root.children.filter((c) => c !== cur);
+          }
+          if (cur === root) {
+            if (provider === "codex" && cur.turnId) cur.completedTurn = cur.turnId;
+            cur.turnId = undefined;
+            cur.opening = undefined;
+            cur.requested = false;
+            if (row.type === "system/thread/interrupted") cur.requests = undefined;
+          }
         }
       }
-      cur.seq = row.seq;
+      root.seq = row.seq;
     }
     // Sink commits before checkpoint. A crash here only replays the same
     // deterministic event ids, which the ledger ignores.
-    save.run(thread.id, JSON.stringify(cur));
+    save.run(thread.id, JSON.stringify(root));
   }
 
   async function scan(thread: Thread) {

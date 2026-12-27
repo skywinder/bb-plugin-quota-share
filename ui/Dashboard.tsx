@@ -1,3 +1,4 @@
+import { version as pluginVersion } from "../package.json";
 import { isVisible } from "../types.js";
 import { Info } from "./Info.js";
 import { useState, useEffect, type ReactNode } from "react";
@@ -6,11 +7,14 @@ import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
-import type { Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
-import { count, dateTime, percent } from "./format.js";
+import type { Action, Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
+import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 import {
   AppList,
+  Glyph,
+  IconButton,
   myParts,
+  separateHermes,
   UsageBar,
   remaining,
   readingStatus,
@@ -33,7 +37,8 @@ type Props = {
   issueInvite?: (target: InviteTarget) => Promise<IssuedInvite>;
   loadHistory?: ReadHistory;
   preview?: (subscription: string, windowId: string) => Promise<EarlierUsage>;
-  startSettings?: boolean;
+  settings?: boolean;
+  openSettings: () => void;
   detailId?: string;
   data: Dashboard;
   act: Act;
@@ -83,7 +88,7 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
         result && (
           <>
             <div className="line">
-              <strong>{count(result.tokens)} tokens</strong>
+              <small>{count(result.tokens)} tokens</small>
               <small>
                 {result.start < result.end
                   ? dateTime(result.start) + " — " + dateTime(result.end)
@@ -97,7 +102,10 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
             {result.models.map((m) => (
               <div className="line" key={m.model}>
                 <span>{m.model}</span>
-                <span>{count(m.tokens)}</span>
+                <strong>
+                  {percent(ratio(m.tokens, result.tokens))}{" "}
+                  <small>of earlier tokens · {count(m.tokens)}</small>
+                </strong>
               </div>
             ))}
           </>
@@ -160,8 +168,12 @@ function MacUsage({ w }: { w: QuotaWindow }) {
   const row = (label: string, tokens: number | null, value: number | null) => (
     <tr>
       <th scope="row">{label}</th>
-      <td>{tokens === null ? "—" : count(tokens)}</td>
-      <td>{percent(value, approximate)}</td>
+      <td>
+        <strong>{portionPercent(value, approximate)}</strong>
+      </td>
+      <td>
+        <small>{tokens === null ? "—" : count(tokens) + " tokens"}</small>
+      </td>
     </tr>
   );
   return (
@@ -200,9 +212,28 @@ function Details({
   const { d, saved } = panelUsage({ w, now: data.now, hub: data.hub });
   const personalUsed = budget ? w.personalUsed : saved ? null : d.me;
   const apps = saved ? saved.apps : w.apps;
+  const linked = separateHermes(d.me, apps);
   return (
     <div className="qs-detail flow">
-      {w.incomplete && <small className="warn">Incomplete data · actual usage may be higher</small>}
+      {linked && (
+        <>
+          <small>
+            {data.hub?.selfName ?? "Me"} + Hermes · {portionPercent(d.me, true)} of {percent(w.cap)}
+            {d.peers.map(
+              (p) => " · " + p.name + " " + portionPercent(p.used, true) + " of " + percent(p.cap),
+            )}
+          </small>
+          <AppList apps={apps} me={d.me} />
+        </>
+      )}
+      {w.incomplete && (
+        <small className="warn">
+          Incomplete data ·{" "}
+          {w.gapCount
+            ? count(w.gapCount) + " BB records with gaps in the token counters this period"
+            : "Some models could not be matched to this quota or priced"}
+        </small>
+      )}
       {!!reports.length && (
         <details className="flow close">
           <summary>Last reports{w.end && <small> · Resets {dateTime(w.end)}</small>}</summary>
@@ -230,7 +261,9 @@ function Details({
                       {w.source === "budget" ? " of budget" : ""} ·{" "}
                     </strong>
                   )}
-                  {count(m.tokens)} tokens · {dateTime(m.lastSeen)}
+                  <small>
+                    {count(m.tokens)} tokens · {dateTime(m.lastSeen)}
+                  </small>
                 </span>
               )}
             </div>
@@ -279,7 +312,11 @@ function Details({
         <>
           {!apps && <MacUsage w={w} />}
           {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
-            <HermesUsage instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)} />
+            <HermesUsage
+              instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)}
+              share={linked?.hermes}
+              usage={!saved ? w.remoteUsage : undefined}
+            />
           )}
           <div className="flow divide">
             <Breakdown
@@ -307,9 +344,7 @@ function SubscriptionRow({
   data,
   open,
   pick,
-  refresh,
-  busy,
-  refreshing,
+  checked,
   select,
   children,
 }: {
@@ -319,9 +354,7 @@ function SubscriptionRow({
   data: Dashboard;
   open: boolean;
   pick?: string;
-  refresh: () => void;
-  busy: boolean;
-  refreshing: boolean;
+  checked: number;
   select: (id: string, expanded: boolean) => void;
   children: (w: QuotaWindow) => ReactNode;
 }) {
@@ -336,9 +369,40 @@ function SubscriptionRow({
   const { d, saved } = panelUsage({ w, now, hub });
   const apps = saved ? saved.apps : w.apps;
   const total = saved?.total ?? (stale ? null : w.total);
-  const latestTotal = saved && !stale && w.total != null && w.total > saved.total ? w.total : undefined;
+  const latestTotal =
+    !stale && saved && w.total != null && w.total > saved.total
+      ? w.total
+      : !stale
+        ? w.latestTotal
+        : undefined;
   const current = latestTotal ?? total;
-  const status = readingStatus(w, now, !!w.policy.pool && (d.me == null || d.others == null));
+  const over =
+    !w.modelEstimate &&
+    !stale &&
+    !hub?.error &&
+    w.split === "waiting" &&
+    w.total != null &&
+    w.members.reduce(
+      (sum, m) =>
+        sum + (m.lastSeen && m.lastSeen <= now && now - m.lastSeen <= 120000 ? (m.independent ?? 0) : 0),
+      0,
+    ) >
+      w.total + 1e-9;
+  const status =
+    w.modelEstimate && d.others == null
+      ? d.note
+      : over
+        ? "Separate estimates exceed the plan reading"
+        : readingStatus(w, now, !!w.policy.pool && (d.me == null || d.others == null), checked);
+  const reading =
+    (saved || status) &&
+    [
+      saved && "Last reading · " + dateTime(saved.at),
+      latestTotal != null && "Plan now " + percent(latestTotal),
+      hub?.error ? "Sync unavailable" : status,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
   const tone =
     blocked || (current ?? 0) >= 100 ? "danger" : w.warning || (current ?? 0) >= 85 ? "warn" : "good";
@@ -373,10 +437,16 @@ function SubscriptionRow({
             </b>
           )}
           {stale && !saved && <b className="warn">Stale</b>}
+          {reading && (
+            <span className="qs-reading" role="status">
+              <small>{reading}</small>
+              {!saved && <Info label="Reading status">{reading}</Info>}
+            </span>
+          )}
         </div>
         <div className="row">
-          <small title={reset + " · " + dateTime(w.end)}>
-            {w.end && w.end > now && "↻ "}
+          <small className="qs-checked" title={reset + " · " + dateTime(w.end)}>
+            {w.end && w.end > now && <Glyph icon="refresh" />}
             {remaining(w.end, now)}
           </small>
           <strong className={"qs-total " + (tone === "good" ? "" : tone)}>{percent(current)}</strong>
@@ -393,7 +463,7 @@ function SubscriptionRow({
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
       <div className="line">
-        <Distribution d={d} w={w} hub={hub} saved={!!saved} />
+        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} />
         <button
           className="link"
           type="button"
@@ -402,28 +472,11 @@ function SubscriptionRow({
           onClick={() => select(w.id, !open)}
         >
           {open ? "Hide" : "Details"}
+          <Glyph icon={open ? "up" : "down"} />
         </button>
       </div>
-      <AppList apps={apps} me={d.me} />
+      {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
       {remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
-      {(saved || status) && (
-        <div className="row aq-sync">
-          <small role="status">
-            {refreshing
-              ? "Updating…"
-              : [
-                  saved && "Last reading · " + dateTime(saved.at),
-                  latestTotal != null && "Plan now " + percent(latestTotal),
-                  hub?.error ? "Sync unavailable" : status,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-          </small>
-          <button type="button" className="link" disabled={busy} onClick={refresh}>
-            Refresh
-          </button>
-        </div>
-      )}
       {open && children(w)}
     </section>
   );
@@ -440,7 +493,8 @@ export function DashboardView({
   preview,
   placement,
   offer,
-  startSettings = false,
+  settings = false,
+  openSettings,
   detailId,
 }: Props) {
   const linked = data.windows.find((w) => w.id === detailId);
@@ -448,9 +502,8 @@ export function DashboardView({
   const [picks, setPicks] = useState<Record<string, string>>(
     linked ? { [linked.subscription]: linked.id } : {},
   );
-  const [settings, showSettings] = useState(startSettings);
-  const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [pending, setPending] = useState<Action["type"]>();
+  const busy = pending !== undefined;
   const [failure, setFailure] = useState("");
   const rows = data.windows.filter((row) => isVisible(row, data.display));
   const hub = data.hub;
@@ -458,39 +511,50 @@ export function DashboardView({
   const execute: Act = async (action) => {
     if (busy) return;
     setFailure("");
-    setRefreshing(action.type === "refresh");
-    setBusy(true);
+    setPending(action.type);
     try {
       await act(action);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : "Action failed");
     } finally {
-      setRefreshing(false);
-      setBusy(false);
+      setPending(undefined);
     }
   };
   const checked = Math.max(0, ...rows.map((w) => w.asOf ?? 0));
   return (
-    <div
-      className="aqs aq-main"
-      lang="en"
-      style={{ height: "100%", minHeight: 0, flex: 1, overflowY: "auto" }}
-    >
+    <div className={settings ? "aqs qs-settings" : "aqs aq-main"} lang="en">
       <Styles />
       <div className="pad flow">
-        <div className="line">
-          <div className="switch">
-            <button type="button" aria-pressed={!settings} onClick={() => showSettings(false)}>
-              Usage
-            </button>
-            <button type="button" aria-pressed={settings} onClick={() => showSettings(true)}>
-              Settings
-            </button>
+        {!settings && (
+          <div className="line qs-toolbar">
+            <div className="row">
+              <h2>
+                <Glyph icon="usage" />
+                Usage
+              </h2>
+              <small title="Quota Share version">v{pluginVersion}</small>
+            </div>
+            <div className="row">
+              {checked > 0 && (
+                <small className="qs-checked" title={"Last checked " + dateTime(checked)}>
+                  <Glyph icon="clock" />
+                  {dateTime(checked).split(", ").at(-1)}
+                </small>
+              )}
+              <IconButton
+                icon="refresh"
+                label="Refresh"
+                busy={pending === "refresh"}
+                disabled={busy}
+                run={() => void execute({ type: "refresh" })}
+              />
+              <button type="button" onClick={openSettings}>
+                <Glyph icon="settings" />
+                Settings
+              </button>
+            </div>
           </div>
-          <div className="row">
-            {checked > 0 && <small title="Checked">{dateTime(checked).split(", ").at(-1)}</small>}
-          </div>
-        </div>
+        )}
         {hub && (
           <HubStatus
             data={data}
@@ -498,7 +562,7 @@ export function DashboardView({
             busy={busy}
             act={execute}
             settings={settings}
-            openSettings={() => showSettings(true)}
+            openSettings={openSettings}
           />
         )}
         {(failure || data.error) && (
@@ -507,11 +571,15 @@ export function DashboardView({
           </div>
         )}
         {!settings && data.unassigned > 0 && (
-          <small className="warn">Some usage has no matching subscription or model.</small>
+          <small className="warn">
+            {count(data.unassigned)} BB tokens excluded since installation · Unverified subscription or
+            counter gap
+          </small>
         )}
-        {data.paused.map((p) => (
-          <PauseCard key={p.threadId} pause={p} busy={busy} act={execute} openThread={openThread} />
-        ))}
+        {!settings &&
+          data.paused.map((p) => (
+            <PauseCard key={p.threadId} pause={p} busy={busy} act={execute} openThread={openThread} />
+          ))}
         {settings ? (
           <>
             <Settings data={data} busy={busy} act={execute} issueInvite={issueInvite} offer={offer} />
@@ -539,9 +607,7 @@ export function DashboardView({
                 data={data}
                 open={open === id}
                 pick={picks[id]}
-                busy={busy}
-                refreshing={refreshing}
-                refresh={() => void execute({ type: "refresh" })}
+                checked={checked}
                 select={(windowId, expanded) => {
                   setPicks((prev) => ({ ...prev, [id]: windowId }));
                   setOpen(expanded ? id : open === id ? undefined : open);
@@ -562,7 +628,7 @@ export function DashboardView({
         ) : data.windows.length ? (
           <div className="box line">
             <span>All subscriptions are hidden</span>
-            <button type="button" className="link" onClick={() => showSettings(true)}>
+            <button type="button" className="link" onClick={openSettings}>
               Choose what to show
             </button>
           </div>

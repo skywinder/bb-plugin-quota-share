@@ -150,11 +150,11 @@ export function Breakdown({
         <div className={byPortion ? "qs-breakdown qs-dual" : "qs-breakdown"}>
           <div className="cell note">
             <span>{bySession ? "Session and model" : "Model"}</span>
-            <span>Total</span>
             <span title={hint}>
               {label}
               {byPortion && <span className="qs-relative"> (My usage)</span>}
             </span>
+            <span>Tokens</span>
           </div>
           {rows.slice(0, n).map((row) => {
             const session = bySession && sessions ? (row as Session) : null;
@@ -176,7 +176,6 @@ export function Breakdown({
                       </small>
                     )}
                   </span>
-                  <span>{count(row.tokens)}</span>
                   {description ? (
                     <span role="group" aria-label={description} title={description}>
                       <strong>{portion}</strong>
@@ -185,6 +184,7 @@ export function Breakdown({
                   ) : (
                     <strong title={value == null ? "No usage estimate yet" : hint}>{relative}</strong>
                   )}
+                  <small>{count(row.tokens)}</small>
                 </summary>
                 <div className="qs-expanded">
                   <TokenMix row={row} />

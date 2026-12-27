@@ -57,7 +57,7 @@ const window: QuotaWindow = {
   },
 };
 const view = (p: { w: QuotaWindow; now: number; hub: Dashboard["hub"] }) => (
-  <Distribution d={distribution(p)} w={p.w} hub={p.hub} />
+  <Distribution d={distribution(p)} w={p.w} hub={p.hub} now={p.now} />
 );
 const props = (override: Partial<QuotaWindow> = {}) => ({ w: { ...window, ...override }, now, hub });
 const text = (html: string) =>
@@ -206,7 +206,13 @@ describe("provider usage distribution", () => {
     const page = (id?: string) =>
       text(
         renderToStaticMarkup(
-          <DashboardView data={data} detailId={id} act={async () => {}} openThread={() => {}} />,
+          <DashboardView
+            data={data}
+            detailId={id}
+            act={async () => {}}
+            openThread={() => {}}
+            openSettings={() => {}}
+          />,
         ),
       );
     for (const view of [page(), page("week")]) {

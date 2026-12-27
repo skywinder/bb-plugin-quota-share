@@ -56,13 +56,19 @@ function Days({ data }: { data: History }) {
       hint:
         dayLabel.format(day.start) +
         " · " +
-        (missing ? "—" : shortCount(day.tokens) + (partial ? "*" : "")),
+        (missing
+          ? "—"
+          : percent(ratio(day.tokens, data.tokens)) + " · " + shortCount(day.tokens) + (partial ? "*" : "")),
       label:
         dayLabel.format(day.start) +
         " · " +
         (missing
           ? "before tracking"
-          : count(day.tokens) + " tokens" + (partial ? " · partial day" : "")),
+          : percent(ratio(day.tokens, data.tokens)) +
+            " · " +
+            count(day.tokens) +
+            " tokens" +
+            (partial ? " · partial day" : "")),
     };
   });
   return (
@@ -116,14 +122,17 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
   return (
     <div className="flow history">
       <style>{`
-   .aqs .history .days {display:flex; align-items:stretch; height:84px; border-bottom:1px solid var(--line); background:linear-gradient(transparent 49%,var(--line) 49%,var(--line) 50%,transparent 50%)}
+   .aqs .history {gap:16px}
+   .aqs .history .box {gap:14px}
+   .aqs .history .columns > div {display:grid; gap:4px; min-width:0; grid-template-columns:minmax(0,1fr)}
+   .aqs .history .days {display:flex; align-items:stretch; height:92px; border-bottom:1px solid var(--line); background:linear-gradient(transparent 49%,var(--line) 49%,var(--line) 50%,transparent 50%)}
    .aqs .history .days button {display:flex; flex:1 1 0; min-width:0; padding:0; justify-content:center; border:0; border-radius:4px; background:transparent}
    .aqs .history .day-col {display:flex; align-items:flex-end; height:100%; width:78%; max-width:48px}
    .aqs .history .day-col[data-missing=true] {background:repeating-linear-gradient(130deg,var(--line) 0 1px,transparent 1px 5px)}
-   .aqs .history .day-col span {display:block; background:var(--brand); opacity:.55; border-radius:3px 3px 0 0; width:100%}
-   .aqs .history .days button[aria-pressed=true] {background:var(--tint)}
+   .aqs .history .day-col span {display:block; background:var(--qs-accent); opacity:.55; border-radius:3px 3px 0 0; width:100%}
+   .aqs .history .days button[aria-pressed=true] {background:var(--accent-wash)}
    .aqs .history .days button[aria-pressed=true] span {opacity:1}
-   .aqs .history .line > .clip {flex:1}
+   .aqs .history .line > .clip {flex:1; text-align:left}
   `}</style>
       <div className="flow box">
         {data.incomplete && (
@@ -137,10 +146,8 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
         ) : (
           <>
             <div className="line">
-              <div>
-                <small>BB tokens</small>
-                <div className="num">{count(data.tokens)}</div>
-              </div>
+              <strong>Share of BB tokens in this range</strong>
+              <small>{count(data.tokens)} tokens</small>
             </div>
             <TokenMix
               row={{
@@ -195,7 +202,13 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
           />
           {query.trim() && (
             <small role="status">
-              {rows.sessions.length ? "Matches · " + count(rows.tokens) + " tokens" : "No matches"}
+              {rows.sessions.length
+                ? "Matches · " +
+                  percent(ratio(rows.tokens, data.tokens)) +
+                  " · " +
+                  count(rows.tokens) +
+                  " tokens"
+                : "No matches"}
             </small>
           )}
           {!!rows.sessions.length && (

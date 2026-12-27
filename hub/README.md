@@ -4,9 +4,9 @@ Hub lets a trusted group compare usage and divide a quota across computers. Each
 
 Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
 
-## Upgrade to 0.11.2
+## Upgrade to 0.11.5
 
-The Hub API and database schema are unchanged from 0.11.1. The usage display fixes run in BB. Hermes stays at 1.0.1.
+The Hub API and database schema are unchanged from 0.11.2. The usage display fixes run in BB. Hermes stays at 1.0.1.
 
 Back up SQLite with its backup API or stop the Hub before copying the database and WAL. Keep your Compose project, volume, environment and admin identity. Extract the Hub ZIP over the existing service files, then rebuild the service as shown below. Existing devices and paired agents keep their keys. If you build from Git, first run `python3 scripts/pack_hermes.py` from the repository root to include the invitation download. The release ZIP already contains it.
 

@@ -3,23 +3,27 @@ import { originOnly } from "../invite.js";
 import type { Dashboard, HermesCounters, HermesInstance, IssuedInvite, RemoteUsage } from "../types.js";
 import { panelUsage } from "../distribution.js";
 import { guestHue } from "../types.js";
-import { priority, guestColor } from "./Compact.js";
+import { Glyph, priority, guestColor } from "./Compact.js";
 import { TokenMix } from "./TokenMix.js";
-import { count, dateTime, percent, ratio, shortCount } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
 
 const tokens = (m: HermesCounters) => m.input + m.cacheRead + m.cacheWrite + m.output;
 
 export function HermesUsage({
   instances,
   separate = false,
+  share,
+  usage,
 }: {
   instances: HermesInstance[];
   separate?: boolean;
+  share?: number;
+  usage?: RemoteUsage;
 }) {
   const paired = instances.filter((instance) => instance.pendingUntil === null);
   if (!paired.length) return null;
   return (
-    <div className="flow close" aria-label="Hermes usage">
+    <div className={separate ? "box flow close" : "flow close"} aria-label="Hermes usage">
       {separate && <small>Hermes · Separate from subscription quotas</small>}
       {paired.map((instance) => (
         <details key={instance.id}>
@@ -29,11 +33,15 @@ export function HermesUsage({
               style={separate ? { background: guestColor(guestHue(instance.id)) } : undefined}
             />
             <strong>{instance.name}</strong> ·{" "}
-            <span title={count(tokens(instance.week))}>
-              {instance.week.requests
-                ? shortCount(tokens(instance.week)) + " tokens · 7 days"
-                : "No usage in 7 days"}
-            </span>
+            {!separate && <strong>{portionPercent(share ?? null, true)} of plan</strong>}
+            {!separate && usage && <small> · {count(usage.tokens)} tokens this period</small>}
+            {separate && (
+              <small title={count(tokens(instance.week))}>
+                {instance.week.requests
+                  ? shortCount(tokens(instance.week)) + " tokens · 7 days"
+                  : "No usage in 7 days"}
+              </small>
+            )}
             {instance.revoked && <small> · Disconnected</small>}
           </summary>
           <div className="flow close">
@@ -48,8 +56,8 @@ export function HermesUsage({
                 <thead>
                   <tr>
                     <th>Provider / model</th>
-                    <th>Total</th>
                     <th>Token share</th>
+                    <th>Tokens</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -58,8 +66,12 @@ export function HermesUsage({
                       <th scope="row">
                         {model.provider} · {model.model}
                       </th>
-                      <td>{count(tokens(model))}</td>
-                      <td>{percent(ratio(tokens(model), tokens(instance.month)))}</td>
+                      <td>
+                        <strong>{percent(ratio(tokens(model), tokens(instance.month)))}</strong>
+                      </td>
+                      <td>
+                        <small>{count(tokens(model))}</small>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -163,10 +175,14 @@ export function HermesSettings({
     }
   }
   return (
-    <section className="box flow" aria-label="Connect Hermes">
+    <section className="box flow qs-hermes" aria-label="Connect Hermes">
       <div className="line">
-        <h2>Hermes</h2>
+        <h2>
+          <Glyph icon="agent" />
+          Hermes
+        </h2>
         <button className="link" type="button" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          {!adding && <Glyph icon="plus" />}
           {adding ? "Close" : "Create invite"}
         </button>
       </div>
@@ -250,8 +266,8 @@ export function HermesSettings({
       {hub.hermes
         ?.filter((instance) => !instance.revoked || hub.hermesQuota?.id === instance.id)
         .map((instance) => (
-          <div className="line" key={instance.id}>
-            <span>
+          <div className="line qs-agent" key={instance.id}>
+            <span className="qs-agent-name">
               <i
                 className={"qs-dot" + (hub.hermesQuota?.id === instance.id ? " aq-me" : "")}
                 style={
@@ -260,7 +276,7 @@ export function HermesSettings({
                     : { background: guestColor(guestHue(instance.id)) }
                 }
               />
-              {instance.name} <small>· {connectionLabel(instance, data.now)}</small>
+              <strong>{instance.name}</strong> <small>{connectionLabel(instance, data.now)}</small>
               {!instance.pendingUntil &&
                 hub.hermesQuota?.id !== instance.id &&
                 instance.week.requests > 0 && (
@@ -273,7 +289,11 @@ export function HermesSettings({
                     : !w || !options.has(w.subscription)
                       ? "Paused"
                       : [
-                          share == null ? "" : percent(share, true) + (last ? " · " + dateTime(last.at) : ""),
+                          share == null
+                            ? ""
+                            : portionPercent(share, true) +
+                              " of plan" +
+                              (last ? " · " + dateTime(last.at) : ""),
                           remoteNote(w.remoteUsage),
                         ]
                           .filter(Boolean)
@@ -332,7 +352,12 @@ export function HermesSettings({
                 </button>
               </div>
             ) : (
-              <button type="button" className="link" disabled={busy} onClick={() => setConfirm(instance.id)}>
+              <button
+                type="button"
+                className="link danger"
+                disabled={busy}
+                onClick={() => setConfirm(instance.id)}
+              >
                 {instance.pendingUntil ? "Cancel invite" : "Disconnect"}
               </button>
             )}

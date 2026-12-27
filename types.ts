@@ -67,10 +67,16 @@ export type Member = {
 // Ordered like the matching Hub roster. For display only.
 export type AppShares = { bb: number; desktop: number; hermes?: number; hermesTokens?: number };
 export type SavedSplit = { at: number; total: number; shares: number[]; apps?: AppShares };
-export type RemoteUsage = { tokens: number; unpriced: boolean; awaitingCalibration: boolean };
+export type RemoteUsage = {
+  estimate?: number;
+  tokens: number;
+  unpriced: boolean;
+  awaitingCalibration: boolean;
+};
 export type SharedWindow = {
   remoteUsage?: RemoteUsage;
   apps?: AppShares;
+  appsAt?: number;
   savedSplit?: SavedSplit;
   reading?: number;
   rate?: number;
@@ -155,6 +161,9 @@ export type MacUsage = {
   status: "ready" | "pending" | "partial" | "unavailable";
 };
 export type QuotaWindow = {
+  // Panel-only breakdown from the last aligned Codex sample.
+  modelEstimate?: boolean;
+  latestTotal?: number;
   remoteUsage?: RemoteUsage;
   apps?: AppShares;
   savedSplit?: SavedSplit;
@@ -172,6 +181,7 @@ export type QuotaWindow = {
   inactive?: boolean;
   approximateStart?: boolean;
   incomplete?: boolean;
+  gapCount?: number;
   budgetKey?: string;
   budget?: number | null;
   policy: Policy;
@@ -344,6 +354,7 @@ export type CompactWindow = Pick<
   | "personalUsed"
   | "localEstimate"
   | "partialLocal"
+  | "modelEstimate"
   | "split"
   | "cap"
   | "allowance"
@@ -360,6 +371,8 @@ export type CompactWindow = Pick<
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
+  hermesTokens?: number;
+  hermesEstimate?: number;
   savedAt?: number;
   latestTotal?: number;
   apps?: AppShares;

@@ -26,8 +26,8 @@ export function percent(value: number | null, estimate = false) {
 }
 
 // A small session can consume much less than a tenth of the whole plan.
-export function portionPercent(value: number, estimate: boolean) {
-  if (!Number.isFinite(value)) return "—";
+export function portionPercent(value: number | null, estimate: boolean) {
+  if (value === null || !Number.isFinite(value)) return "—";
   if (value > 0 && value < 0.01) return "<0.01%";
   if (value >= 99.995 && value < 100) return "<100%";
   return (estimate && value !== 0 ? "≈" : "") + hundredths.format(value) + "%";

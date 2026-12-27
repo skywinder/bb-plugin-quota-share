@@ -13,7 +13,7 @@ import type { CompactSnapshot, Dashboard } from "./types.js";
 import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
-import { Mini, badge, grouped, planTotal, priority } from "./ui/Compact.js";
+import { Glyph, Mini, badge, grouped, planTotal, priority } from "./ui/Compact.js";
 
 const path = "quota-share-peers";
 const offline = "BB offline. Showing the last reading.";
@@ -81,6 +81,22 @@ function Status({ failed, reload }: { failed: boolean; reload: () => void }) {
 
 function Panel({ subPath }: PluginNavPanelProps) {
   const nav = useBbNavigate();
+  useEffect(() => {
+    if (subPath !== "settings") return;
+    // Keep old bookmarks working without sending Back into another redirect.
+    nav.toPluginPanel(path, { replace: true });
+    nav.experimental_toSettings();
+  }, [nav, subPath]);
+  if (subPath === "settings") return null;
+  return <QuotaShare key={subPath} detailId={subPath.startsWith("window/") ? subPath.slice(7) : undefined} />;
+}
+
+function PluginSettings() {
+  return <QuotaShare settings />;
+}
+
+function QuotaShare({ settings = false, detailId }: { settings?: boolean; detailId?: string }) {
+  const nav = useBbNavigate();
   const snap = useSnapshot<Dashboard>("dashboard", (rpc) => rpc.call("dashboard"));
   const rpc = useRpc<typeof rpcContract>();
   const readHistory = useCallback(
@@ -92,7 +108,9 @@ function Panel({ subPath }: PluginNavPanelProps) {
   const data = snap.failed ? { ...snap.data, error: offline } : snap.data;
   return (
     <DashboardView
-      key={subPath}
+      settings={settings}
+      openSettings={() => nav.experimental_toSettings()}
+      detailId={detailId}
       loadHistory={readHistory}
       inviteHermes={async (name) => {
         const result = await rpc.call("inviteHermes", { name });
@@ -113,8 +131,6 @@ function Panel({ subPath }: PluginNavPanelProps) {
         }
       }}
       placement={<DisplaySettings />}
-      startSettings={subPath === "settings"}
-      detailId={subPath.startsWith("window/") ? subPath.slice(7) : undefined}
       data={data}
       act={snap.act}
       openThread={(id) => nav.toThread(id)}
@@ -168,7 +184,15 @@ function BarsIcon({ className }: { className?: string }) {
         const value = level?.value ?? 0;
         return (
           <g key={y}>
-            <rect x="1" y={y - 1.5} width="18" height="3" rx="1.5" fill="currentColor" opacity=".27" />
+            <rect
+              x="1"
+              y={y - 1.5}
+              width="18"
+              height="3"
+              rx="1.5"
+              fill="currentColor"
+              opacity={level ? ".22" : ".12"}
+            />
             {value > 0 && (
               <rect
                 x="1"
@@ -181,10 +205,11 @@ function BarsIcon({ className }: { className?: string }) {
             )}
             {level?.cap != null && level.cap > 0 && level.cap < 100 && (
               <rect
-                x={0.5 + level.cap * 0.18}
+                x={0.25 + level.cap * 0.18}
                 y={y - 2.5}
-                width="1"
+                width="1.5"
                 height="5"
+                rx=".5"
                 fill="currentColor"
                 stroke="var(--background, Canvas)"
                 strokeWidth=".5"
@@ -232,6 +257,10 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
         data={snap.data}
         failed={snap.failed}
         refresh={() => snap.act({ type: "refresh" })}
+        openSettings={() => {
+          dismiss();
+          nav.experimental_toSettings();
+        }}
         initialFold={readFlag(foldKey)}
         saveFold={(value) => writeFlag(foldKey, value)}
         open={(id) => {
@@ -242,24 +271,19 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
     </div>
   );
 }
-function PluginSettings() {
-  const nav = useBbNavigate();
-  return (
-    <button type="button" onClick={() => nav.toPluginPanel(path, { subPath: "settings" })}>
-      Open Quota Share settings
-    </button>
-  );
-}
 function DisplaySettings() {
   const [initial] = useState(readPlacement);
   const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
   const changed = placement.footer !== initial.footer || placement.navigation !== initial.navigation;
   return (
-    <div className="box flow">
-      <strong>Display</strong>
+    <section className="box qs-display" aria-label="Display">
+      <h2>
+        <Glyph icon="display" />
+        Display
+      </h2>
       <form
-        className="aqs flow"
+        className="row"
         lang="en"
         onSubmit={(event) => {
           event.preventDefault();
@@ -277,7 +301,7 @@ function DisplaySettings() {
             checked={placement.footer}
             onChange={(event) => setPlacement({ ...placement, footer: event.target.checked })}
           />
-          Show in bottom-left footer
+          Bottom-left footer
         </label>
         <label className="row">
           <input
@@ -285,16 +309,16 @@ function DisplaySettings() {
             checked={placement.navigation}
             onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
           />
-          Show in left navigation
+          Left navigation
         </label>
         <div className="row">
-          <button type="submit" disabled={!changed}>
+          <button className={changed ? "primary" : ""} type="submit" disabled={!changed}>
             Apply and reload
           </button>
         </div>
         {error && <small role="alert">BB couldn’t save your display settings.</small>}
       </form>
-    </div>
+    </section>
   );
 }
 
@@ -312,9 +336,7 @@ export default definePluginApp((app) => {
   });
   app.slots.settingsSection({
     id: "quota-share-settings",
-    title: "Quota Share",
     component: PluginSettings,
-    description: "Display, quotas and sharing.",
   });
   if (footer) {
     const disclosure = app.experimental_sidebarFooter.register({

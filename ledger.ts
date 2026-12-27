@@ -159,6 +159,7 @@ export class Ledger {
         "CREATE TABLE IF NOT EXISTS aq_events (id TEXT PRIMARY KEY,at INTEGER NOT NULL,sub TEXT,threadId TEXT NOT NULL,title TEXT NOT NULL,model TEXT NOT NULL,input INTEGER,output INTEGER,cacheRead INTEGER,cacheWrite INTEGER,reasoning INTEGER,tokens INTEGER,session TEXT NOT NULL DEFAULT '');" +
         "CREATE INDEX IF NOT EXISTS aq_sub_at ON aq_events(sub,at);CREATE INDEX IF NOT EXISTS aq_thread ON aq_events(threadId);" +
         "CREATE TABLE IF NOT EXISTS aq_gaps (id TEXT PRIMARY KEY, sub TEXT, at INTEGER NOT NULL);" +
+        "CREATE TABLE IF NOT EXISTS aq_fixed_children (id TEXT PRIMARY KEY);" +
         "CREATE INDEX IF NOT EXISTS aq_gaps_at ON aq_gaps(sub,at);" +
         "CREATE TABLE IF NOT EXISTS aq_pending (k TEXT PRIMARY KEY, pool TEXT NOT NULL,body TEXT NOT NULL);",
     );
@@ -468,13 +469,14 @@ export class Ledger {
             ? Math.max(p.start, windowStart(p.label, now, /session|сесси/i.test(p.label) ? now : p.start))
             : p.start;
         const until = Math.min(now + 1, p.end ?? now + 1);
-        const gap = !!this.db
-          .prepare("SELECT 1 FROM aq_gaps WHERE sub=? AND at>=? AND at<? LIMIT 1")
-          .get(s.key, start, until);
+        const gapCount = this.db
+          .prepare("SELECT COUNT(*) FROM aq_gaps WHERE sub=? AND at>=? AND at<?")
+          .pluck()
+          .get(s.key, start, until) as number;
         const rows = this.db
           .prepare(query + "WHERE sub=? AND at>=? AND at<?" + group)
           .all(s.key, start, until) as Session[];
-        const incomplete = gap || (!!family && rows.some((r) => r.model === "unknown"));
+        const incomplete = gapCount > 0 || (!!family && rows.some((r) => r.model === "unknown"));
         const sessions = rows.filter((r) => matches(r.model, family));
         const sw =
           member && policy.pool && p.end
@@ -550,6 +552,7 @@ export class Ledger {
           budgetKey,
           budget,
           approximateStart: p.end === null,
+          ...(gapCount > 0 && { gapCount }),
           incomplete: incomplete || (!!budget && !known),
           minimum,
           personalMinimum,

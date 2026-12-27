@@ -106,7 +106,8 @@ function renderHTML(
       }}
       act={async () => {}}
       openThread={() => {}}
-      startSettings={settings}
+      openSettings={() => {}}
+      settings={settings}
     />,
   );
 }
@@ -118,7 +119,7 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
 describe("Mac usage dashboard", () => {
   it("splits BB and other Codex once, without log internals or private titles", () => {
     const page = render();
-    expect(page).toContain("BB24,000≈4%Codex outside BB13,000≈3%");
+    expect(page).toContain("BB≈4%24,000 tokensCodex outside BB≈3%13,000 tokens");
     expect(page).not.toMatch(/auto-review|matched|Skipped|Tracking since|private|internal/);
     expect(page.match(/Open thread/g)).toHaveLength(1);
   });
@@ -140,12 +141,12 @@ describe("Mac usage dashboard", () => {
         used: null,
         personalUsed: null,
       });
-      expect(page).toContain("BB12,000—Codex outside BB——");
+      expect(page).toContain("BB—12,000 tokensCodex outside BB——");
       expect(page).toContain("BB only");
     }
     const partial = render({ mac: { ...snapshot, status: "partial" } });
     expect(partial).not.toMatch(/Partial Codex log|minimum usage shown/);
-    expect(partial).toContain("Codex outside BB13,000≈3%");
+    expect(partial).toContain("Codex outside BB≈3%13,000 tokens");
   });
   it("shows a capped estimate for me and leaves the remainder unknown", () => {
     const page = render({ weighted: 350, total: 7 });
@@ -153,9 +154,13 @@ describe("Mac usage dashboard", () => {
     expect(page).toContain("Others —");
   });
   it("keeps sharing off and unavailable until the Hub is connected", () => {
-    expect(renderHTML({}, true)).toMatch(/<input[^>]*disabled[^>]*>Share<\/label>/);
+    expect(renderHTML({}, true)).toMatch(
+      /<input[^>]*disabled[^>]*><span class="qs-inline-label">Share<\/span><\/label>/,
+    );
     const connected = renderHTML({}, true, true);
-    expect(connected).toMatch(/<input type="checkbox"\/?>Share<\/label>/);
+    expect(connected).toMatch(
+      /<input type="checkbox"\/?><span class="qs-inline-label">Share<\/span><\/label>/,
+    );
     expect(connected).not.toContain(">Save");
   });
   it("offers Codex outside BB only for Codex and locks it while shared", () => {
@@ -164,12 +169,12 @@ describe("Mac usage dashboard", () => {
     const policy = { ...active.policy, pool: "team", shareDesktop: true };
     const html = renderHTML({ shared: true, policy }, true);
     expect(html).toMatch(/<input[^>]*disabled=""[^>]*>Count Codex outside BB on this Mac/);
-    expect(html).toMatch(/<input[^>]*checked[^>]*>Share<\/label>/);
+    expect(html).toMatch(/<input[^>]*checked[^>]*><span class="qs-inline-label">Share<\/span><\/label>/);
     expect(html).not.toMatch(/Others will see|>Save/);
   });
   it("does not treat an old pool without Desktop consent as shared", () => {
     const html = renderHTML({ policy: { ...active.policy, pool: "team" } }, true);
-    expect(html).toMatch(/<input type="checkbox"\/?>Share<\/label>/);
+    expect(html).toMatch(/<input type="checkbox"\/?><span class="qs-inline-label">Share<\/span><\/label>/);
   });
   it("adds model portions on source selection only when every session has a known estimate", () => {
     expect(filterHistory([bb, prior], "").models[0]).toMatchObject({

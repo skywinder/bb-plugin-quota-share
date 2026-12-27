@@ -17,8 +17,11 @@ type Native = {
   path: string;
   originator: string;
   created: number;
+  parent?: string | null;
 };
 type BBStep = Stat & {
+  id: string;
+  parentKey?: string;
   at: number;
   threadId: string;
   session: string;
@@ -35,7 +38,14 @@ export const sessionKey = (r: Pick<Session, "threadId" | "session" | "model">) =
 type Parsed = Awaited<ReturnType<typeof parseRollout>>;
 type FileData = { row: Native; data: Parsed };
 // Only counters and pseudonyms are persisted. No native paths, titles, account or turn IDs.
-type Entry = Stat & { at: number; key: string; uid: string; desktop: boolean; meter?: number };
+type Entry = Stat & {
+  parentKey?: string;
+  at: number;
+  key: string;
+  uid: string;
+  desktop: boolean;
+  meter?: number;
+};
 type Snapshot = {
   start: number;
   end: number;
@@ -115,10 +125,13 @@ async function inventory(root: string, start: number): Promise<Native[]> {
   const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
   try {
     db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
+    const parent = db.prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='source'").get()
+      ? "CASE WHEN json_valid(source) THEN json_extract(source,'$.subagent.thread_spawn.parent_thread_id') END"
+      : "NULL";
     return db
       .prepare(
         `SELECT id, creator_account_id account, rollout_path path, originator,
-      COALESCE(created_at_ms,created_at*1000) created FROM threads WHERE updated_at>=?
+      COALESCE(created_at_ms,created_at*1000) created, ${parent} parent FROM threads WHERE updated_at>=?
       AND creator_account_id IS NOT NULL AND originator IN (${origins.map(() => "?").join()}) ORDER BY created, id`,
       )
       .all(Math.floor(start / 1000) - 1, ...origins) as unknown as Native[];
@@ -130,24 +143,30 @@ async function inventory(root: string, start: number): Promise<Native[]> {
 function bbSteps(l: Ledger, sub: string, start: number, until: number) {
   const events = l.db
     .prepare(
-      `SELECT e.threadId, e.session,e.at,e.model,e.tokens,e.input,e.output,
+      `SELECT e.id,e.threadId, e.session,e.at,e.model,e.tokens,e.input,e.output,
     e.cacheRead,e.cacheWrite,e.reasoning,json_extract(q.state,'$.providerThreadId') native
     FROM aq_events e LEFT JOIN qs_scan q ON q.thread=e.threadId
     WHERE e.sub=? AND e.at>=? AND e.at<=? ORDER BY e.at`,
     )
     .all(sub, start, until) as BBStep[];
-  for (const e of events)
-    if (!e.native || digest([e.threadId, e.native]).slice(0, 16) !== e.session) e.native = null;
+  for (const e of events) {
+    if (!e.native) continue;
+    const session = digest([e.threadId, e.native]).slice(0, 16);
+    // A delegated event names its parent. It cannot anchor the profile or
+    // match an ordinary step in that parent's own log.
+    if ("child-" + session === e.session) e.parentKey = digest(e.native).slice(0, 24);
+    if (session !== e.session) e.native = null;
+  }
   return events;
 }
 
 // Only the current in-memory scan can confirm that a missing BB event
 // belongs to an excluded native step. Never persist failed matches.
-const exclusions = new WeakMap<Snapshot, { key: string | null; step: RolloutStep }[]>();
+const exclusions = new WeakMap<Snapshot, { key: string | null; parentKey?: string; step: RolloutStep }[]>();
 
 function collect(files: FileData[], p: Period, plan: string, failed: boolean): Snapshot {
   const entries: Entry[] = [];
-  const omitted: { key: string | null; step: RolloutStep }[] = [];
+  const omitted: { key: string | null; parentKey?: string; step: RolloutStep }[] = [];
   const seen = new Set<string>();
   let skipped = 0,
     skippedTokens = 0,
@@ -156,23 +175,16 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
     partial = failed;
   for (const { row, data } of files) {
     const key = digest(row.id).slice(0, 24);
+    const parentKey =
+      row.originator === "bb" && typeof row.parent === "string" && row.parent
+        ? digest(row.parent).slice(0, 24)
+        : undefined;
     skipped += data.invalid;
     const inside = (at: number) => at >= p.start && at <= p.asOf! && at < p.end!;
     duplicates += data.duplicateTimes.filter(inside).length;
-    counterGaps += data.partialTimes.filter(inside).length;
-    partial ||= data.invalid > 0 || counterGaps > 0;
+    partial ||= data.invalid > 0;
     for (const step of data.steps) {
       if (step.at < p.start || step.at > p.asOf! || step.at >= p.end!) continue;
-      if (step.at < row.created) {
-        duplicates++;
-        continue;
-      }
-      if (!verified(step, p, plan)) {
-        omitted.push({ key: row.originator === "bb" ? key : null, step });
-        skipped++;
-        skippedTokens += step.tokens;
-        continue;
-      }
       // Forks can repeat earlier turns. Identical counts in two unrelated
       // turns are legitimate, even if both landed in the same millisecond.
       const fingerprint = digest([step.turn || step.at, step.total, ...fields.map((k) => step[k])]).slice(
@@ -180,10 +192,23 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         32,
       );
       if (seen.has(fingerprint)) {
+        // A fork can begin with its parent's final cumulative snapshot.
+        // A verified replay is neither new usage nor a missing prefix.
         duplicates++;
         continue;
       }
-      seen.add(fingerprint);
+      if (step.at < row.created) {
+        if (step.missingPrefix) counterGaps++;
+        duplicates++;
+        continue;
+      }
+      if (step.missingPrefix) counterGaps++;
+      if (!verified(step, p, plan)) {
+        omitted.push({ key: row.originator === "bb" ? key : null, parentKey, step });
+        skipped++;
+        skippedTokens += step.tokens;
+        continue;
+      }
       const desktop = direct.has(row.originator) || (step.trigger !== null && clients.has(step.trigger));
       if (!desktop && (row.originator !== "bb" || step.trigger !== null)) {
         omitted.push({ key: null, step });
@@ -191,9 +216,11 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         skippedTokens += step.tokens;
         continue;
       }
+      seen.add(fingerprint);
       const { at, model, tokens, input, output, cacheRead, cacheWrite, reasoning } = step;
       entries.push({
         key,
+        parentKey,
         uid: fingerprint,
         meter: matchingReset(step, p)?.used,
         at,
@@ -207,6 +234,7 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         desktop,
       });
     }
+    partial ||= counterGaps > 0;
   }
   const snapshot = {
     start: p.start,
@@ -221,6 +249,143 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
   };
   if (omitted.length) exclusions.set(snapshot, omitted);
   return snapshot;
+}
+
+// Match as many ordinary steps as possible, minimizing total time skew.
+// Insert one step at a time. If its closest BB event is already taken,
+// follow alternating paths through the contested events. Reassigning a
+// pair refunds its previous distance. Uncontested steps need no search.
+function matchNearby(links: Map<Entry, BBStep[]>) {
+  const matches = new Map<Entry, BBStep>();
+  const owner = new Map<BBStep, Entry>();
+  const distance = (e: Entry, r: BBStep) => Math.abs(e.at - r.at);
+  for (const [start, rows] of links) {
+    if (rows.length === 1 && !owner.has(rows[0])) {
+      matches.set(start, rows[0]);
+      owner.set(rows[0], start);
+      continue;
+    }
+    const cost = new Map([[start, 0]]);
+    const via = new Map<BBStep, Entry>();
+    const queue = [start];
+    let free: BBStep | undefined,
+      best = Infinity,
+      drop = start;
+    for (let i = 0; i < queue.length; i++) {
+      const e = queue[i];
+      for (const r of links.get(e)!) {
+        const next = cost.get(e)! + distance(e, r);
+        const prev = owner.get(r);
+        if (!prev) {
+          if (next < best) {
+            best = next;
+            free = r;
+            via.set(r, e);
+          }
+          continue;
+        }
+        const delta = next - distance(prev, r);
+        if (delta >= (cost.get(prev) ?? Infinity)) continue;
+        cost.set(prev, delta);
+        via.set(r, e);
+        queue.push(prev);
+        if (delta < cost.get(drop)! || (delta === cost.get(drop) && prev.at < drop.at)) drop = prev;
+      }
+    }
+    // With no free event, only replace an older pairing if it improves
+    // alignment. On a tie prefer the later step at the install boundary.
+    if (!free) {
+      free = matches.get(drop);
+      matches.delete(drop);
+    }
+    while (free) {
+      const e = via.get(free)!;
+      const old = matches.get(e);
+      matches.set(e, free);
+      owner.set(free, e);
+      free = old;
+    }
+  }
+  return matches;
+}
+
+// Reserve close matches first. Otherwise an older step with the same counts
+// could consume the BB event belonging to its neighbour. Both delegated and
+// delayed matches need unique evidence in both directions.
+function matchSteps(entries: Entry[], rows: BBStep[]) {
+  const byTokens = new Map<number, BBStep[]>();
+  for (const r of rows) {
+    const list = byTokens.get(r.tokens) ?? [];
+    list.push(r);
+    byTokens.set(r.tokens, list);
+  }
+  const matches = new Map<Entry, BBStep>();
+  const remaining = new Set(rows);
+  const close = new Set<Entry>();
+  const reserved = new Set<BBStep>();
+  for (const late of [false, true]) {
+    const ordinary = new Map<Entry, BBStep[]>();
+    const links = new Map<Entry, BBStep[]>();
+    const uses = new Map<BBStep, number>();
+    for (const e of entries) {
+      if (late && (e.desktop || close.has(e))) continue;
+      const candidates = byTokens.get(e.tokens)?.filter((r) => {
+        if (!remaining.has(r)) return false;
+        const delay = r.at - e.at;
+        if (late ? reserved.has(r) || delay <= 1000 || delay > 5000 : Math.abs(delay) > 1000) return false;
+        if (r.session.startsWith("child-"))
+          return !e.desktop && !!r.parentKey && r.parentKey === e.parentKey && sameCounts(r, e);
+        if (e.parentKey) return false;
+        if (!r.native) return !late && sameCounts(r, e);
+        return digest(r.native).slice(0, 24) === e.key && (!late || sameCounts(r, e));
+      });
+      if (!candidates?.length) continue;
+      if (!late) {
+        close.add(e);
+        for (const r of candidates) reserved.add(r);
+        if (!e.parentKey) {
+          ordinary.set(e, candidates);
+          continue;
+        }
+      }
+      links.set(e, candidates);
+      for (const r of candidates) uses.set(r, (uses.get(r) ?? 0) + 1);
+    }
+    for (const [entry, row] of matchNearby(ordinary)) {
+      matches.set(entry, row);
+      remaining.delete(row);
+    }
+    for (const [e, candidates] of links) {
+      const [r] = candidates;
+      if (candidates.length !== 1 || uses.get(r) !== 1) continue;
+      matches.set(e, r);
+      remaining.delete(r);
+    }
+  }
+  return { matches, remaining };
+}
+
+// Only reclassify one-to-one matches from the opted-in, verified profile.
+// Already known steps also participate so a second scan cannot reuse one.
+function resolveDelegations(ledger: Ledger, sub: string, windows: Snapshot[]) {
+  const steps = new Map(
+    windows.flatMap((w) =>
+      w.entries.filter((e) => !e.desktop && e.parentKey).map((e) => [e.uid, e] as const),
+    ),
+  );
+  if (!steps.size) return;
+  const rows = bbSteps(
+    ledger,
+    sub,
+    Math.min(...windows.map((w) => w.start)),
+    Math.max(...windows.map((w) => w.checkedAt)),
+  ).filter((r) => r.parentKey);
+  const { matches } = matchSteps([...steps.values()], rows);
+  const update = ledger.db.prepare(`UPDATE aq_events SET model=? WHERE id=? AND sub=? AND model='unknown'
+    AND id NOT IN (SELECT id FROM aq_fixed_children)`);
+  ledger.db.transaction(() => {
+    for (const [step, row] of matches) if (row.model === "unknown") update.run(step.model, row.id, sub);
+  })();
 }
 
 // A snapshot is replaced, never added to the BB journal. Rejoin on every
@@ -375,6 +540,7 @@ export class DesktopUsage {
           this.saved(s.key) !== saved
         )
           continue;
+        resolveDelegations(this.ledger, s.key, windows);
         const result = { profile, plan, windows, failed: false };
         // Do not rewrite a whole week to the WAL on every idle timer tick.
         // A restart uses the last durable time until the first successful scan.
@@ -400,6 +566,7 @@ export class DesktopUsage {
                   prior.uid === e.uid &&
                   prior.at === e.at &&
                   prior.key === e.key &&
+                  prior.parentKey === e.parentKey &&
                   prior.desktop === e.desktop &&
                   prior.meter === e.meter &&
                   prior.model === e.model
@@ -467,12 +634,7 @@ export class DesktopUsage {
       }
     ).installed;
     const recorded = bbSteps(this.ledger, s.key, p.start, Math.min(now, win.end - 1));
-    const byTokens = new Map<number, BBStep[]>();
-    for (const e of recorded) {
-      const list = byTokens.get(e.tokens) ?? [];
-      list.push(e);
-      byTokens.set(e.tokens, list);
-    }
+    const { matches, remaining } = matchSteps(win.entries, recorded);
     const grouped = new Map<string, Session>();
     // Unattributed steps outside the verified account/window stay excluded.
     // Their presence marks the report partial, but does not invalidate known bands.
@@ -492,15 +654,9 @@ export class DesktopUsage {
     let completeMeter = aligned && (!win.skipped || !!s.policy.shareCalibrated);
     for (const e of win.entries) {
       if (family && !matchesModel(e.model, family)) continue;
-      const candidates = byTokens.get(e.tokens);
-      const match =
-        candidates?.findIndex(
-          (r) =>
-            Math.abs(r.at - e.at) <= 1000 &&
-            (r.native ? digest(r.native).slice(0, 24) === e.key : sameCounts(r, e)),
-        ) ?? -1;
+      const bb = matches.get(e);
       // BB owns its post-install events even before its stream catches up.
-      if (match < 0 && !e.desktop && e.at >= installed) {
+      if (!bb && !e.desktop && e.at >= installed) {
         markGap(e.meter);
         mac.skipped++;
         mac.skippedTokens += e.tokens;
@@ -525,8 +681,8 @@ export class DesktopUsage {
           if (completeMeter) meterCosts.set(band, (meterCosts.get(band) ?? 0) + cost);
           // Deduplication can tolerate a time/count match. Charging a specific
           // BB row also requires proof of the session and the model we priced.
-          const bb = candidates?.[match];
-          if (bb && (!bb.native || bb.model !== e.model || !sameCounts(bb, e))) markGap(e.meter);
+          if (bb && ((!bb.native && !bb.parentKey) || bb.model !== e.model || !sameCounts(bb, e)))
+            markGap(e.meter);
           else if (verifiedCosts) {
             const key = sessionKey(bb ?? local);
             const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();
@@ -535,8 +691,7 @@ export class DesktopUsage {
           }
         }
       }
-      if (match >= 0) {
-        candidates!.splice(match, 1);
+      if (bb) {
         mac.matchedTokens += e.tokens;
         continue;
       }
@@ -573,26 +728,23 @@ export class DesktopUsage {
       );
       // A durable snapshot cannot prove exclusions until the next scan.
       if (win.skipped && !exclusions.has(win)) completeMeter = false;
-      for (const rows of byTokens.values()) {
-        for (const r of rows) {
-          if (
-            r.at > win.checkedAt ||
-            (family && !matchesModel(r.model, family)) ||
-            (r.model === "codex-auto-review" && !s.policy.modelWeights?.[r.model])
-          )
-            continue;
-          const match = skipped.findIndex(
-            ({ key, step }) =>
-              r.native &&
-              digest(r.native).slice(0, 24) === key &&
-              Math.abs(r.at - step.at) <= 1000 &&
-              sameCounts(r, step),
-          );
-          if (match < 0) {
-            completeMeter = false;
-            markGap();
-          } else skipped.splice(match, 1);
-        }
+      for (const r of remaining) {
+        if (
+          r.at > win.checkedAt ||
+          (family && !matchesModel(r.model, family)) ||
+          (r.model === "codex-auto-review" && !s.policy.modelWeights?.[r.model])
+        )
+          continue;
+        const match = skipped.findIndex(
+          ({ key, parentKey, step }) =>
+            (r.parentKey ? r.parentKey === parentKey : r.native && digest(r.native).slice(0, 24) === key) &&
+            Math.abs(r.at - step.at) <= 1000 &&
+            sameCounts(r, step),
+        );
+        if (match < 0) {
+          completeMeter = false;
+          markGap();
+        } else skipped.splice(match, 1);
       }
       if (!completeMeter || skipped.length || mac.skipped !== win.skipped) meterCosts.clear();
     }

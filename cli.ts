@@ -2,7 +2,7 @@ import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { history } from "./history.js";
 import type { Ledger } from "./ledger.js";
 import type { Dashboard, Stat } from "./types.js";
-import { count, percent, resetIn } from "./ui/format.js";
+import { count, percent, portionPercent, ratio, resetIn } from "./ui/format.js";
 
 const json = { type: "boolean", description: "Print JSON" } as const;
 
@@ -36,7 +36,7 @@ function breakdown(models: Stat[]) {
   }));
 }
 
-export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Dashboard) {
+export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Dashboard, panel = snapshot) {
   bb.cli.register(
     defineCli({
       name: "quota-share-peers",
@@ -46,7 +46,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
           summary: "Show current plan and personal usage",
           options: { json },
           run({ options }) {
-            const data = snapshot();
+            const data = options.json ? snapshot() : panel();
             const windows = data.windows.map((w) => ({
               provider: name(w.provider),
               plan: plan(ledger.find(w.subscription)?.planLabel),
@@ -94,20 +94,30 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 exitCode: 0,
                 stdout: JSON.stringify({ now: data.now, unassigned: data.unassigned, windows }),
               };
-            const lines = windows.map((w) =>
-              [
+            const lines = windows.map((w, i) => {
+              const row = data.windows[i];
+              const apps = !row.stale && !data.hub?.error ? row.apps : undefined;
+              return [
                 w.provider,
                 w.plan,
                 w.label,
-                "plan " + percent(w.total),
-                (w.localEstimate != null
-                  ? "local estimate "
-                  : w.source === "budget"
-                    ? "my budget "
-                    : "my usage ") +
-                  percent(w.localEstimate ?? w.personalUsed, w.source !== "budget") +
-                  " of " +
-                  percent(w.cap),
+                "plan " + percent(row.latestTotal ?? w.total),
+                apps
+                  ? "this device " + portionPercent(apps.bb + apps.desktop, true)
+                  : (w.localEstimate != null
+                      ? "local estimate "
+                      : w.source === "budget"
+                        ? "my budget "
+                        : "my usage ") +
+                    percent(w.localEstimate ?? w.personalUsed, w.source !== "budget") +
+                    " of " +
+                    percent(w.cap),
+                apps?.hermes != null && "Hermes " + portionPercent(apps.hermes, true),
+                apps &&
+                  "my quota " +
+                    portionPercent(apps.bb + apps.desktop + (apps.hermes ?? 0), true) +
+                    " of " +
+                    percent(w.cap),
                 w.estimate?.method === "plan"
                   ? "plan estimate"
                   : w.estimate?.method === "observed"
@@ -127,8 +137,8 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 w.blocked ? (w.action === "reject" ? "rejected" : "paused") : w.warning ? "near cap" : null,
               ]
                 .filter(Boolean)
-                .join(" · "),
-            );
+                .join(" · ");
+            });
             return { exitCode: 0, stdout: lines.join("\n") || "No plans yet." };
           },
         }),
@@ -174,13 +184,23 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                   s.provider,
                   s.plan,
                   !s.active && "inactive",
+                  percent(ratio(s.tokens, tokens)) + " of BB tokens",
                   count(s.tokens) + " tokens",
                   s.incomplete && "partial",
                 ]
                   .filter(Boolean)
                   .join(" · "),
               );
-              for (const m of s.models) lines.push("  " + m.model + " · " + count(m.tokens) + " tokens");
+              for (const m of s.models)
+                lines.push(
+                  "  " +
+                    m.model +
+                    " · " +
+                    percent(ratio(m.tokens, s.tokens)) +
+                    " of subscription tokens · " +
+                    count(m.tokens) +
+                    " tokens",
+                );
             }
             return { exitCode: 0, stdout: lines.join("\n") };
           },

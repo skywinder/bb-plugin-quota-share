@@ -1,7 +1,7 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
-import { count, dateTime, percent, ratio, shortCount } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
 
 type Row = CompactWindow | QuotaWindow;
 type Group = { id: string; name: string; rows: Row[]; hint?: string };
@@ -92,17 +92,27 @@ const old = (w: Row, now: number) => !!w.asOf && (w.stale || now - w.asOf > 1800
 const isLocalMonth = (w: Row) => !w.asOf && w.label === "UTC month";
 const savedTime = (w: Row, now: number) => ("savedAt" in w && !expired(w, now) ? w.savedAt : undefined);
 export const planTotal = (w: Row) => ("latestTotal" in w ? w.latestTotal : undefined) ?? w.total;
-export function readingStatus(w: Row, now: number, missing: boolean) {
+export function readingStatus(w: Row, now: number, missing: boolean, lastChecked?: number) {
   if (expired(w, now)) return "Reset pending";
   if (old(w, now)) return "Provider reading out of date · " + dateTime(w.asOf);
   if (w.source === "budget" || w.total === 0) return;
-  const checked = w.asOf ? " · Checked " + clock(w.asOf) : "";
+  const checked = w.asOf && w.asOf !== lastChecked ? " · Checked " + clock(w.asOf) : "";
+  if (w.modelEstimate) {
+    if ("others" in w && w.others == null) return "Separate estimates · Check details" + checked;
+    return "Local model estimates" + checked;
+  }
   if (w.partialLocal) return "Partial local estimate · No recent peer report" + checked;
   if (!missing) return;
   if (w.split === "incompatible") return "Check plan settings";
   if (w.total == null) return "No provider reading";
   if (w.incomplete) return "Gaps in local usage" + checked;
-  if (w.split === "waiting") return "No matching usage reports" + checked;
+  if (w.split === "waiting") {
+    const hasCounts =
+      "peers" in w
+        ? w.peers?.some((p) => p.tokens != null)
+        : "members" in w && w.members.some((m) => m.lastSeen != null);
+    return (hasCounts ? "Plan breakdown pending" : "No matching usage reports") + checked;
+  }
   return "Usage split unavailable" + checked;
 }
 function syncLabel(w: Row, now: number) {
@@ -123,7 +133,7 @@ const low = (w: Row) =>
   w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
 const amount = (w: Row) =>
-  "savedAt" in w && w.savedAt
+  "me" in w && (w.savedAt || w.modelEstimate)
     ? w.me
     : (w.localEstimate ?? (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed));
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
@@ -145,7 +155,12 @@ function summary(w: Row, now: number, hint?: string) {
   if (expired(w, now) || old(w, now)) parts.push("Stale");
   else {
     if (amount(w) != null)
-      parts.push((w.source === "budget" ? "Budget " : "") + own(w) + "/" + percent(w.cap));
+      parts.push(
+        (w.source === "budget" ? "Budget " : w.apps?.hermes != null ? "Incl. Hermes " : "") +
+          own(w) +
+          "/" +
+          percent(w.cap),
+      );
     if (w.total != null) parts.push("Plan " + percent(planTotal(w)));
     if (amount(w) == null && w.total == null) parts.push(w.tokens ? shortCount(w.tokens) + " tok" : "—");
   }
@@ -228,6 +243,11 @@ export function myParts(me: number | null, apps?: AppShares): Part[] {
   return [{ value: me }];
 }
 
+export function separateHermes(me: number | null, apps?: AppShares) {
+  if (apps?.hermes != null && myParts(me, apps).length === 3)
+    return { local: apps.bb + apps.desktop, hermes: apps.hermes };
+}
+
 export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
   if (!apps || me == null || myParts(me, apps).length < 2) return null;
   const rows = appRows(apps);
@@ -307,7 +327,9 @@ export function UsageBar({
             shares.map((p, i) => (
               <i
                 key={i}
-                className={p.person ? personClass(p.person.color) : "aq-me"}
+                className={
+                  p.person ? personClass(p.person.color) : p.app === "Hermes" ? "aq-source-2" : "aq-me"
+                }
                 title={(p.app ?? p.person?.name ?? selfName) + " " + percent(p.value, true)}
                 style={{ width: p.value + "%" }}
               />
@@ -336,13 +358,26 @@ export function UsageBar({
 
 function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
   const plan = w.source !== "budget" && w.total != null;
-  const item = (key: string, color: string, name: string, used: number | null, cap?: number) => (
-    <span key={key}>
+  const separate = (plan && separateHermes(w.me, w.apps)) || undefined;
+  const item = (
+    key: string,
+    color: string,
+    name: string,
+    used: number | null,
+    cap?: number,
+    tokens?: number,
+  ) => (
+    <span key={key} title={tokens == null ? undefined : count(tokens) + " tokens"}>
       <i aria-hidden="true" className={"qs-dot " + color} />
       <span className="clip">{name}</span>
       <strong>
-        {percent(used, true)}
-        {!folded && cap != null && <span> of {percent(cap)}</span>}
+        {w.modelEstimate || separate || key === "hermes" ? portionPercent(used, true) : percent(used, true)}
+        {!folded && cap != null && (
+          <span>
+            {used == null && tokens != null ? " · cap " : " of "}
+            {percent(cap)}
+          </span>
+        )}
       </strong>
     </span>
   );
@@ -353,12 +388,27 @@ function SharedUsage({ w, folded }: { w: CompactWindow; folded: boolean }) {
           "me",
           "aq-me",
           (w.selfName ?? "Me") + (w.localEstimate != null && !w.savedAt ? " (local)" : ""),
-          w.me,
-          w.cap,
+          separate?.local ?? w.me,
+          separate ? undefined : w.cap,
+          !folded && w.tokens ? w.tokens : undefined,
         )}
-      {!folded && plan && <AppList apps={w.apps} me={w.me} />}
-      {!folded && w.peers?.map((p, i) => item("peer" + i, personClass(p.color), p.name, p.used, p.cap))}
-      {plan && item("rest", "aq-rest", "Others", w.others)}
+      {!folded && plan && !separate && <AppList apps={w.apps} me={w.me} />}
+      {(separate || (!folded && w.hermesTokens != null && w.apps?.hermes == null)) &&
+        item(
+          "hermes",
+          "aq-source-2",
+          "Hermes",
+          separate?.hermes ?? w.hermesEstimate ?? null,
+          undefined,
+          w.hermesTokens,
+        )}
+      {(!folded || separate || w.modelEstimate) &&
+        w.peers?.map((p, i) =>
+          item("peer" + i, personClass(p.color), p.name, p.used, separate ? undefined : p.cap, p.tokens),
+        )}
+      {plan &&
+        (w.others != null || !w.peers?.some((p) => p.tokens != null)) &&
+        item("rest", "aq-rest", "Others", w.others)}
     </span>
   );
 }
@@ -412,7 +462,22 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                           r.app ? [r.app + " " + percent(r.value, true)] : [],
                         )
                       : []),
-                    ...(folded ? [] : (w.peers ?? [])).map((p) => p.name + " " + percent(p.used, true)),
+                    ...(folded ? [] : (w.peers ?? [])).map(
+                      (p) =>
+                        p.name +
+                        " " +
+                        (p.used == null && p.tokens != null
+                          ? count(p.tokens) + " tokens"
+                          : percent(p.used, true)),
+                    ),
+                    ...(!folded && w.hermesTokens != null && w.apps?.hermes == null
+                      ? [
+                          "Hermes " +
+                            (w.hermesEstimate != null ? portionPercent(w.hermesEstimate, true) + " · " : "") +
+                            count(w.hermesTokens) +
+                            " tokens",
+                        ]
+                      : []),
                     ...(plan ? ["Others " + percent(w.others, true)] : []),
                   ]
                 : [];
@@ -430,7 +495,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   onBlur={() => highlight(undefined)}
                 >
                   <span className={"aq-name" + (hasFamily ? " aq-sub" : "")}>
-                    {!same && (
+                    {(!same || shared) && (
                       <span className="clip">
                         {family || g.name}
                         {!hasFamily && g.hint && " · " + g.hint}
@@ -508,18 +573,30 @@ const icons = {
   open: "M6 18 18 6M7 6h11v11",
   up: "m6 15 6-6 6 6",
   down: "m6 9 6 6 6-6",
+  usage: "M4 19V9m6 10V4m6 15v-7m5 7H2",
+  settings: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
+  hub: "M5 17a4.5 4.5 0 0 1 0-9 7 7 0 0 1 13.5 1 4 4 0 1 1 .5 8H5Z",
+  quotas: "M3 17a10 10 0 1 1 18 0H3Zm9-4 4-5m-4 6v-1",
+  people:
+    "M15 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm4-3a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1",
+  agent: "M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm7 0V3m-4 8v3m8-3v3",
+  display: "M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm8 13v3m-4 0h8M9 4v13",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+  plus: "M5 12h14M12 5v14",
 };
 export function IconButton({
   icon,
   label,
   run,
   busy,
+  disabled,
   expanded,
 }: {
   icon: keyof typeof icons;
   label: string;
   run: () => void;
   busy?: boolean;
+  disabled?: boolean;
   expanded?: boolean;
 }) {
   return (
@@ -529,35 +606,51 @@ export function IconButton({
       title={label}
       aria-label={label}
       aria-expanded={expanded}
-      disabled={busy}
+      aria-busy={busy}
+      disabled={busy || disabled}
       onClick={run}
     >
-      <svg
-        width="15"
-        height="15"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d={icons[icon]} />
-      </svg>
+      <Glyph icon={icon} />
     </button>
+  );
+}
+
+export function Glyph({ icon }: { icon: keyof typeof icons }) {
+  return (
+    <svg
+      className="qs-glyph"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={icons[icon]} />
+    </svg>
   );
 }
 type MiniProps = {
   data: CompactSnapshot;
   open: (id?: string) => void;
-
+  openSettings?: () => void;
   refresh?: () => Promise<void>;
   failed?: boolean;
   initialFold?: boolean;
   saveFold?: (folded: boolean) => void;
 };
-export function Mini({ data, open, refresh, failed, initialFold = false, saveFold }: MiniProps) {
+export function Mini({
+  data,
+  open,
+  openSettings,
+  refresh,
+  failed,
+  initialFold = false,
+  saveFold,
+}: MiniProps) {
   const [folded, fold] = useState(initialFold);
   const focus = priority(data.windows, data.now);
   const [updating, update] = useState(false);
@@ -579,6 +672,7 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
   return (
     <div className="aq-mini">
       <div className="aq-head">
+        <Glyph icon="quotas" />
         <strong title="Quota Share">Quotas</strong>
         {focus?.blocked && (
           <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
@@ -586,12 +680,7 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
         <span className="aq-spacer" />
 
         {refresh && (waiting || updating || retry) && (
-          <IconButton
-            icon="refresh"
-            label={updating ? "Updating…" : "Refresh"}
-            busy={updating}
-            run={reload}
-          />
+          <IconButton icon="refresh" label="Refresh" busy={updating} run={reload} />
         )}
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
 
@@ -605,7 +694,11 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
           }}
         />
       </div>
-      {(updating || retry) && <small role="status">{updating ? "Updating…" : "Refresh failed"}</small>}
+      {retry && (
+        <small className="warn" role="alert">
+          Refresh failed
+        </small>
+      )}
       {!failed && data.hubIssue ? (
         <button type="button" className="link" onClick={() => open()}>
           {data.hubIssue === "view"
@@ -622,7 +715,7 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
         )
       )}
       {!data.windows.length && data.hasHidden ? (
-        <button type="button" className="link" onClick={() => open()}>
+        <button type="button" className="link" onClick={openSettings ?? (() => open())}>
           Manage subscriptions
         </button>
       ) : (
@@ -643,7 +736,7 @@ export function Mini({ data, open, refresh, failed, initialFold = false, saveFol
                 <i className="qs-dot" style={{ background: guestColor(g.hue) }} />
                 {g.name}
               </span>
-              <strong>{g.requests ? shortCount(g.tokens) + " tok" : "Waiting"}</strong>
+              <small>{g.requests ? shortCount(g.tokens) + " tok" : "Waiting"}</small>
             </button>
           ))}
         </div>

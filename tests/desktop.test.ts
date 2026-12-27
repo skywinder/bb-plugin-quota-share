@@ -21,10 +21,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { DEFAULT_POLICY, Ledger, subKey } from "../ledger.js";
 import { Guard } from "../guard.js";
-import { panelReading, withInsights } from "../insights.js";
+import { modelPanel, panelReading, withInsights } from "../insights.js";
 import { history } from "../history.js";
 import { Peer } from "../sync.js";
-import type { SharedRecord } from "../types.js";
+import type { SharedRecord, SharedWindow } from "../types.js";
 // @ts-expect-error The standalone Hub runs as native ESM without TypeScript.
 import { Hub } from "../hub/store.mjs";
 
@@ -111,7 +111,9 @@ function setup(idle = false) {
     };
     writeFileSync(path, JSON.stringify(head) + "\n" + raw);
     native
-      .prepare("INSERT INTO threads VALUES(?,?,?,?,?,?,?)")
+      .prepare(
+        "INSERT INTO threads(id,creator_account_id,originator,rollout_path,created_at,created_at_ms,updated_at) VALUES(?,?,?,?,?,?,?)",
+      )
       .run(id, creator, originator, path, 0, 0, now / 1000);
     return path;
   }
@@ -604,9 +606,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
     const t = Date.now();
     const w = withInsights(ledger, ledger.windows(t, "owner")[0]);
     const props = { w, now: t, hub: p.connection() };
-    const text = renderToStaticMarkup(
-      createElement(Distribution, { d: distribution(props), w, hub: props.hub }),
-    )
+    const text = renderToStaticMarkup(createElement(Distribution, { d: distribution(props), ...props }))
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -669,7 +669,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
 });
 
 async function sharedBands(agent = false, solo = false, idle = false) {
-  const { ledger, file, poll, path, record, root } = setup(idle);
+  const { ledger, file, poll, path, record, root, native } = setup(idle);
   if (!idle) {
     // The same 10M BB tokens appear in the native log and the ledger.
     const head = readFileSync(path, "utf8").split("\n")[0];
@@ -713,7 +713,7 @@ async function sharedBands(agent = false, solo = false, idle = false) {
   await ledger.desktop.refresh();
   await peer.sync();
   const read = (at: number) => withInsights(ledger, ledger.windows(at, "owner")[0]);
-  return { ledger, file, poll, path, record, packets, peer, hub, friend, read, owner: secret };
+  return { ledger, file, poll, path, record, packets, peer, hub, friend, read, owner: secret, native };
 }
 
 it.each([true, false])(
@@ -1123,8 +1123,7 @@ it.each([false, true])(
 );
 
 it("does not arm a BB hold from a large calibrated Hermes share, even across unlink", async () => {
-  const { ledger, peer, hub, friend, packets, token, id, poll, read } =
-    await withHermes();
+  const { ledger, peer, hub, friend, packets, token, id, poll, read } = await withHermes();
   poll(now + 1, end, 60);
   await ledger.desktop.refresh();
   await peer.sync();
@@ -1160,57 +1159,43 @@ it("does not arm a BB hold from a large calibrated Hermes share, even across unl
   expect(combined.blocked).toBe(false);
   expect(combined.personalMinimum).toBe(0);
   peer.bindHermes(id, null);
-  expect(
-    withInsights(ledger, ledger.windows(now + 1, "owner")[0], false, combined)
-      .blocked,
-  ).toBe(false);
+  expect(withInsights(ledger, ledger.windows(now + 1, "owner")[0], false, combined).blocked).toBe(false);
   await peer.sync();
   expect(read(now + 1).blocked).toBe(false);
 });
 
-it.each([true, false])(
-  "protects admission with a silent agent (idle Mac: %s)",
-  async (idle) => {
-    const { ledger, peer, hub, owner, packets } = await withHermes(true, idle);
-    const other = hub.hermes.join({
-      invite: hub.hermes.invite(owner, { name: "No heartbeat" }).code,
-      token: "S".repeat(43),
-    });
-    if (idle) {
-      const append = ledger.desktop.append.bind(ledger.desktop);
-      vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => ({
-        ...append(...args)!,
-        status: "ready",
-        checkedAt: now,
-      }));
-    } else {
-      hub.db
-        .prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?")
-        .run(now - 130000, other.id);
-    }
-    await peer.sync();
-    peer.bindHermes(other.id, key);
-    await peer.sync();
-    expect(packets.at(-1)).toMatchObject({
-      records: expect.arrayContaining([expect.objectContaining({ used: idle ? null : expect.any(Number) })]),
-      reports: [{ partial: true, points: idle ? null : 1.5 }],
-    });
-    if (idle)
-      expect(ledger.windows(Date.now(), "owner")[0].split).toBe("waiting");
-    const { member } = hub.addMember(owner, {
-      name: "New",
-      cap: 5,
-      pools: ["codex"],
-    });
-    const members = hub.usage(
-      ["codex", "Weekly limit", end],
-      Date.now(),
-    ).members;
-    expect(members.some((m: { member: string }) => m.member === member)).toBe(
-      false,
-    );
-  },
-);
+it.each([true, false])("protects admission with a silent agent (idle Mac: %s)", async (idle) => {
+  const { ledger, peer, hub, owner, packets } = await withHermes(true, idle);
+  const other = hub.hermes.join({
+    invite: hub.hermes.invite(owner, { name: "No heartbeat" }).code,
+    token: "S".repeat(43),
+  });
+  if (idle) {
+    const append = ledger.desktop.append.bind(ledger.desktop);
+    vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => ({
+      ...append(...args)!,
+      status: "ready",
+      checkedAt: now,
+    }));
+  } else {
+    hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 130000, other.id);
+  }
+  await peer.sync();
+  peer.bindHermes(other.id, key);
+  await peer.sync();
+  expect(packets.at(-1)).toMatchObject({
+    records: expect.arrayContaining([expect.objectContaining({ used: idle ? null : expect.any(Number) })]),
+    reports: [{ partial: true, points: idle ? null : 1.5 }],
+  });
+  if (idle) expect(ledger.windows(Date.now(), "owner")[0].split).toBe("waiting");
+  const { member } = hub.addMember(owner, {
+    name: "New",
+    cap: 5,
+    pools: ["codex"],
+  });
+  const members = hub.usage(["codex", "Weekly limit", end], Date.now()).members;
+  expect(members.some((m: { member: string }) => m.member === member)).toBe(false);
+});
 
 it("shows the full local reading on both tabs and never distributes it to later sessions", async () => {
   const { ledger, read, record, poll } = await sharedBands();
@@ -1364,4 +1349,283 @@ it("only credits completed bands in a partial display with a fractional reading"
   const panel = panelReading(ledger, read(now + 100), undefined, "owner");
   expect(panel).toMatchObject({ total: 6.5, partialLocal: true, localEstimate: 1.5 });
   expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(1.5);
+});
+
+it("ignores a fork's replayed prefix even if the repeated snapshot has no reset", async () => {
+  const { ledger, file, view } = setup();
+  file(
+    "aa-original",
+    events(now - 4000, 200, null, { total: 200 }) +
+      events(now - 3000, 100, null, { turn: "same", total: 300 }),
+    "bb",
+  );
+  file("zz-fork", events(now - 1000, 100, null, { turn: "same", total: 300, plan: "missing" }), "bb");
+  await ledger.desktop.refresh();
+  expect(view().mac).toMatchObject({ duplicates: 1, counterGaps: 0 });
+  file("another", events(now - 500, 100, null, { turn: "other", total: 300 }), "bb");
+  await ledger.desktop.refresh();
+  expect(view().mac?.counterGaps).toBe(1);
+});
+
+it("accepts a delayed BB delivery only with the same verified session and exact counters", async () => {
+  const { ledger, path, record, view } = setup();
+  appendFileSync(path, events(now - 5000, 1000, null, { total: 10e6 + 1000 }));
+  record(now - 3500, 1000);
+  appendFileSync(path, events(now - 3400, 2000, null, { total: 10e6 + 3000 }));
+  record(now - 1500, 2000, "different");
+  await ledger.desktop.refresh();
+  expect(view().mac).toMatchObject({ matchedTokens: 10e6 + 1000, skipped: 1 });
+});
+
+it("resolves a delegated model only on exact counts and verified child lineage", async () => {
+  const { ledger, file, view, native, db } = setup();
+  for (const i of [0, 1]) {
+    const at = now - 2000 + i * 1000;
+    const id = "child-" + i;
+    const tokens = 100 + i;
+    const turn_id = "delegated-" + i;
+    file(id, events(at, tokens, null, { turn: turn_id }), "bb");
+    ledger.ingest({
+      ...meta,
+      id,
+      threadId: "thread",
+      session: "child-" + hash("bb-sess"),
+      at,
+      tokens,
+      input: tokens,
+      model: "unknown",
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 0,
+      output: 0,
+    });
+  }
+  native.exec("ALTER TABLE threads ADD COLUMN source TEXT");
+  for (const [i, parent] of ["bb-sess", "foreign"].entries())
+    native
+      .prepare("UPDATE threads SET source=? WHERE id=?")
+      .run(JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: parent } } }), "child-" + i);
+  await ledger.desktop.refresh();
+  expect(db.prepare("SELECT model FROM aq_events WHERE id like 'child-%' order by id").pluck().all()).toEqual(
+    [model, "unknown"],
+  );
+  expect(view().tokens).toBe(10e6 + 201);
+});
+
+it("never publishes a provisional child counter under a model that may change", async () => {
+  const { ledger, peer, packets, read } = await sharedBands();
+  ledger.ingest({
+    ...meta,
+    id: "delegate",
+    threadId: "thread",
+    session: "child-" + hash("bb-sess"),
+    at: now - 500,
+    tokens: 300,
+    input: 300,
+    model: "unknown",
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    output: 0,
+  });
+  await peer.sync();
+  const packet = packets.at(-1) as { records: SharedRecord[] };
+  expect(packet.records.find((r) => r.model === "unknown")).toMatchObject({ tokens: 0, used: null });
+  expect(packet.records.find((r) => r.model === model)?.tokens).toBeGreaterThan(0);
+  const sent = packet.records.reduce((n, r) => n + r.tokens, 0);
+  expect(packet).toMatchObject({ reports: [{ tokens: sent, partial: true, points: null }] });
+  expect(ledger.get("tokensSynced:" + read(now).id)).toBe(sent);
+});
+
+it("prices peer counts at the matching local model rate for display only, excluding Hermes from that rate", async () => {
+  const { ledger, packets, peer, hub, friend, id, read, record } = await withHermes();
+  const { records, reports } = packets.at(-1) as { records: SharedRecord[]; reports: object[] };
+  const tokens = 1_220_000;
+  hub.sync(friend, {
+    records: [{ ...records[0], model, tokens, used: null }],
+    reports: [{ ...reports[0], tokens, points: null }],
+  });
+  peer.bindHermes(id, key);
+  await peer.sync();
+  const stored = () => ledger.list<SharedWindow>("hubwin:")[0];
+  const raw = read(Date.now());
+  const display = (w = raw) => modelPanel(ledger, w, stored(), "owner", Date.now())!;
+  const split = (w = display()) => distribution({ w, now: Date.now(), hub: peer.connection() });
+  expect(raw).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+  const panel = display();
+  expect(panel).toMatchObject({ modelEstimate: true, personalUsed: null, blocked: false });
+  expect(panel.models.find((m) => m.model === model)?.portion).toBeCloseTo(1.5);
+  expect(panel.models.find((m) => m.model === "codex-auto-review")?.portion).toBeUndefined();
+  expect(panel.sessions.reduce((sum, s) => sum + (s.portion ?? 0), 0)).toBeCloseTo(1.5);
+  expect(split().me).toBeCloseTo(1.5 + panel.apps!.hermes!);
+  expect(split().peers[0].used).toBeCloseTo(0.15);
+  expect(split().others).toBeCloseTo(6 - split().me! - 0.15);
+  expect(
+    split({ ...panel, members: panel.members.map((m) => ({ ...m, models: [{ model: "other", tokens }] })) })
+      .peers[0].used,
+  ).toBeNull();
+  expect(split({ ...panel, total: 1.7 }).others).toBeNull();
+  for (const override of [
+    { incomplete: true },
+    { stale: true },
+    { deviceShare: 50 },
+    { total: 9 },
+    { end: now },
+    { budget: 100 },
+  ])
+    expect(display({ ...raw, ...override })).toBeUndefined();
+  expect(modelPanel(ledger, raw, stored(), "owner", now + 180001)).toBeUndefined();
+  const scan = { ...raw, asOf: now + 60000, mac: { ...raw.mac!, checkedAt: now + 60000 } };
+  const interim = (w = scan) => modelPanel(ledger, w, stored(), "owner", now + 60000, panel);
+  expect(interim()).toMatchObject({ modelEstimate: true, asOf: now, apps: panel.apps });
+  const { apps, appsAt, ...delayed } = stored();
+  expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, panel)?.apps).toEqual(apps);
+  expect(modelPanel(ledger, scan, delayed, "owner", now + 180001, panel)).toBeUndefined();
+  expect(interim({ ...scan, total: 7 })).toMatchObject({ total: 6, latestTotal: 7, asOf: now });
+  expect(interim({ ...scan, total: 5 })).toBeUndefined();
+  expect(interim({ ...scan, members: [scan.members[0]] })).toBeUndefined();
+  expect(interim({ ...scan, policy: { ...scan.policy, shareDesktop: false } })).toBeUndefined();
+  record(now + 1, 400);
+  const later = read(now + 10);
+  expect(later.tokens).toBe(raw.tokens + 400);
+  expect(display(later).tokens).toBe(raw.tokens);
+  expect(JSON.stringify(packets)).not.toMatch(/modelEstimate|hermes|appsAt/i);
+  expect(read(Date.now()).modelEstimate).toBeUndefined();
+});
+
+it("rescans once when a native step is flushed after its BB event", async () => {
+  const { ledger, peer, record, path, packets, read } = await sharedBands();
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  const at = now - 300;
+  record(at, 27989);
+  expect(ledger.windows(now, "owner")[0].meterCosts?.size).toBe(0);
+  appendFileSync(path, events(at - 31, 27989, null, { meter: 6, total: 10e6 + 27989 }));
+  const refresh = vi.spyOn(ledger.desktop, "refresh");
+  await peer.sync();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: 1.5, meter: 6 }] });
+  record(now - 100, 99);
+  await peer.sync();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+  refresh.mockRestore();
+});
+
+it.each([
+  [2000, 1000, 1000],
+  [400, 400, 400],
+  [400, 400, 475],
+  [400, 400, 340],
+])(
+  "reserves the closest BB match across installation (-%i, +%i, BB +%i ms)",
+  async (before, after, delivery) => {
+    const { ledger, path, record, view } = setup(true);
+    appendFileSync(path, events(installed - before, 100, null));
+    appendFileSync(path, events(installed + after, 100, null, { total: 200 }));
+    record(installed + delivery, 100);
+    await ledger.desktop.refresh();
+    const w = view();
+    expect(w.mac).toMatchObject({ matchedTokens: 100, beforeInstall: 100, skipped: 0 });
+    expect(w.tokens).toBe(200);
+  },
+);
+
+it("recognizes a copied prefix dated before the fork was created", async () => {
+  const { ledger, file, view, native } = setup();
+  const at = now - 3000;
+  const step = events(at, 100, null, { turn: "same", total: 300 });
+  file("aa-original", events(at - 1000, 200, null) + step, "bb");
+  file("zz-fork", step, "bb");
+  native.prepare("UPDATE threads SET created_at_ms=? WHERE id='zz-fork'").run(at + 500);
+  await ledger.desktop.refresh();
+  expect(view().mac).toMatchObject({ duplicates: 1, counterGaps: 0 });
+});
+
+function delegated({ ledger, file, native }: Awaited<ReturnType<typeof sharedBands>>, delay: number) {
+  const at = now - 4000;
+  const tokens = 1234;
+  ledger.ingest({
+    ...meta,
+    id: "late-child",
+    threadId: "thread",
+    session: "child-" + hash("bb-sess"),
+    at: at + delay,
+    tokens,
+    input: tokens,
+    model: "unknown",
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    output: 0,
+  });
+  file("late-child", events(at, tokens, null, { turn: "delegated", meter: 3 }), "bb");
+  native.exec("ALTER TABLE threads ADD COLUMN source TEXT");
+  native
+    .prepare("UPDATE threads SET source=? WHERE id='late-child'")
+    .run(JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: "bb-sess" } } }));
+}
+
+it.each([0, 1800])(
+  "credits a verified delegated step delayed by %i ms to the correct band",
+  async (delay) => {
+    const test = await sharedBands();
+    const { ledger, read } = test;
+    delegated(test, delay);
+    await ledger.desktop.refresh();
+    const w = read(now);
+    expect(w.mac).toMatchObject({ matchedTokens: 10e6 + 1234, skipped: 0 });
+    expect(w.verifiedCosts?.incomplete.has(3)).toBe(false);
+    expect(w.verifiedCosts?.bands.get(3)?.size).toBe(1);
+    expect(w.sessions.find((r) => r.session?.startsWith("child-"))?.model).toBe(model);
+  },
+);
+
+it("keeps BB-only child counters stable when rejoining the same pool with Mac tracking", async () => {
+  const test = await sharedBands();
+  const { ledger, peer, packets, read } = test;
+  const leave = { ...base, pool: "", shareDesktop: false };
+  ledger.configure(key, leave);
+  ledger.configure(key, { ...leave, pool: "codex", includeDesktop: false });
+  delegated(test, 0);
+  await peer.sync();
+  const uploaded = () => (packets.at(-1) as { records: SharedRecord[] }).records;
+  expect(uploaded().find((r) => r.model === "unknown")?.tokens).toBe(1234);
+  ledger.configure(key, { ...leave, includeDesktop: false });
+  ledger.configure(key, { ...base, pool: "codex", shareDesktop: true });
+  await ledger.desktop.refresh();
+  await peer.sync();
+  expect(uploaded().find((r) => r.model === "unknown")?.tokens).toBe(1234);
+  expect(uploaded().reduce((n, r) => n + r.tokens, 0)).toBe(read(now).tokens);
+});
+
+it("does not guess between identical candidates in the extended delivery window", async () => {
+  const { ledger, path, record, view } = setup();
+  appendFileSync(path, events(now - 5000, 100, null, { total: 10e6 + 100 }));
+  appendFileSync(path, events(now - 4000, 100, null, { total: 10e6 + 200 }));
+  record(now - 1000, 100);
+  await ledger.desktop.refresh();
+  expect(view().mac).toMatchObject({ matchedTokens: 10e6, skipped: 2 });
+});
+
+it("does not resolve a model when two siblings could be the same BB event", async () => {
+  const test = await sharedBands();
+  const { ledger, file, native, read } = test;
+  delegated(test, 1800);
+  file("sibling", events(now - 4400, 1234, null, { turn: "sibling", meter: 3 }), "bb");
+  native.exec(
+    "UPDATE threads SET source=(SELECT source FROM threads WHERE id='late-child') WHERE id='sibling'",
+  );
+  await ledger.desktop.refresh();
+  expect(read(now).sessions.find((r) => r.session?.startsWith("child-"))?.model).toBe("unknown");
+});
+
+it("uses both nearby BB events even when the shortest pair would strand the first step", async () => {
+  const { ledger, path, record, view } = setup(true);
+  appendFileSync(path, events(installed - 400, 100, null));
+  appendFileSync(path, events(installed + 400, 100, null, { total: 200 }));
+  record(installed + 350, 100);
+  record(installed + 1300, 100);
+  await ledger.desktop.refresh();
+  expect(view().tokens).toBe(200);
+  expect(view().mac).toMatchObject({ matchedTokens: 200, beforeInstall: 0, skipped: 0 });
 });

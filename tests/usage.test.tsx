@@ -30,7 +30,8 @@ it("uses personal consumption for both tabs, including spend outside the device"
     const summaries = html.match(/<summary.*?<\/summary>/g)!;
     expect(html).toContain("Plan<span");
     expect(html).toContain("(My usage)");
-    expect(html).toContain(">Total<");
+    expect(html).toContain(">Tokens<");
+    expect(summaries[0].indexOf("≈3%")).toBeLessThan(summaries[0].indexOf("1,000"));
     expect(summaries[0]).toContain("1,000");
     expect(summaries[0]).toContain("≈3%</strong>");
     expect(summaries[0]).toContain("(37.5%)");

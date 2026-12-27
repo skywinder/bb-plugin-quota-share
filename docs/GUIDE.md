@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.2'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.5'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.2'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.5'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.2/Quota-Share-0.11.2.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.5/Quota-Share-0.11.5.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 
@@ -36,7 +36,7 @@ The most urgent active period is selected by default. Use the selector next to t
 
 ## Choose where Quota Share appears
 
-Open **Quota Share → Settings → Display**. Enable the bottom-left footer, the left navigation shortcut, or both. Clear both to hide them. Choose **Apply and reload** to save the placement in the current app or browser. You can still open **Open Quota Share settings** from BB Settings.
+Open **Quota Share → Settings → Display**. Enable the bottom-left footer, the left navigation shortcut, or both. Clear both to hide them. Choose **Apply and reload** to save the placement in the current app or browser. The dashboard’s **Settings** button opens **BB Settings → Quota Share**. That page remains available even when both shortcuts are hidden.
 
 ## Set your quota
 

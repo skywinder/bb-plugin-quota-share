@@ -1,4 +1,4 @@
-import type { QuotaWindow, Stat } from "./types.js";
+import type { QuotaWindow, SharedWindow, Stat } from "./types.js";
 import { STALE_MS, units, type Ledger, type LocalWindow } from "./ledger.js";
 import { sessionKey } from "./desktop.js";
 import { personalForecast } from "./personal.js";
@@ -229,6 +229,125 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
   const poll = ledger.windows(w.asOf, member, w.subscription).find((p) => p.id === w.id);
   if (!poll || poll.reported == null) return w;
   return displayAtPoll(w, withInsights(ledger, poll));
+}
+
+// A peer can upload counts without a comparable price. Rebuild only the
+// accepted local poll for display, keeping newer turns out of its denominator.
+// Never feed this view back to sync, the ledger, or the pause guard.
+export function modelPanel(
+  ledger: Ledger,
+  w: LocalWindow,
+  sw: SharedWindow,
+  member: string,
+  now: number,
+  prior?: LocalWindow,
+) {
+  const { apps, appsAt: at } = sw;
+  const owner = sw.members.find((m) => m.member === member);
+  if (
+    !owner?.lastSeen ||
+    !w.asOf ||
+    !w.end ||
+    !w.total ||
+    w.provider !== "codex" ||
+    !w.policy.shareCalibrated ||
+    !w.policy.shareDesktop ||
+    !w.shared ||
+    w.deviceShare !== 100 ||
+    !w.mac?.checkedAt ||
+    w.stale ||
+    w.inactive ||
+    w.incomplete ||
+    w.calibrating ||
+    w.budget ||
+    w.policy.automatic === false ||
+    (sw.split !== "waiting" && sw.split !== "incompatible") ||
+    w.split !== sw.split ||
+    sw.end !== w.end ||
+    now >= w.end ||
+    now - owner.lastSeen > 120_000 ||
+    owner.lastSeen > now ||
+    !sw.members.some((m) => m !== owner && m.lastSeen != null && m.tokens > 0)
+  )
+    return;
+  // A provider poll, Mac scan and Hub receipt arrive separately. Keep one
+  // dated sample intact until the next receipt, even while BB is streaming.
+  if (
+    prior?.modelEstimate &&
+    prior.asOf &&
+    prior.asOf >= w.start &&
+    prior.asOf <= w.asOf &&
+    prior.asOf <= now &&
+    now - prior.asOf <= STALE_MS &&
+    prior.total != null &&
+    prior.total <= w.total &&
+    prior.id === w.id &&
+    prior.end === w.end &&
+    prior.cap === w.cap &&
+    prior.allowance === w.allowance &&
+    JSON.stringify(prior.policy) === JSON.stringify(w.policy) &&
+    prior.members.length === w.members.length &&
+    prior.members.every((m, i) => m.member === w.members[i].member && m.cap === w.members[i].cap) &&
+    ((!apps && !at && prior.tokens <= owner.tokens) ||
+      (prior.asOf === at &&
+        prior.total === sw.reading &&
+        prior.tokens === owner.tokens &&
+        JSON.stringify(prior.members) === JSON.stringify(w.members) &&
+        JSON.stringify(prior.apps) === JSON.stringify(apps)))
+  ) {
+    const { latestTotal, ...snapshot } = prior;
+    return {
+      ...snapshot,
+      ...(w.total > prior.total && { latestTotal: w.total }),
+      blocked: w.blocked,
+      warning: w.warning,
+    };
+  }
+  if (
+    !apps ||
+    !at ||
+    sw.reading !== w.total ||
+    at < w.start ||
+    at > w.asOf ||
+    at > now ||
+    now - at > STALE_MS
+  )
+    return;
+  const local = apps.bb + apps.desktop;
+  if (!(local > 0) || local + (apps.hermes ?? 0) > w.total + 1e-9) return;
+  const poll =
+    w.tokens === owner.tokens && !w.sessions.some((s) => s.last > at)
+      ? w
+      : ledger.windows(at, member, w.subscription).find((p) => p.id === w.id);
+  if (
+    !poll ||
+    poll.tokens !== owner.tokens ||
+    poll.incomplete ||
+    poll.mac?.checkedAt !== at ||
+    !poll.reportApps ||
+    poll.sessions.some((s) => s.last > at)
+  )
+    return;
+  const weight = (row: Stat) =>
+    row.model === "codex-auto-review" && !w.policy.modelWeights?.[row.model]
+      ? null
+      : weightedUnits(row, w.policy.weights, w.policy.modelWeights);
+  const cost = poll.models.reduce((sum, m) => sum + (weight(m) ?? 0), 0);
+  if (!(cost > 0)) return;
+  const price = <T extends Stat>(row: T): T => {
+    const weighted = weight(row);
+    return weighted == null ? row : { ...row, weighted, portion: (local * weighted) / cost };
+  };
+  return {
+    ...w,
+    asOf: at,
+    apps,
+    modelEstimate: true,
+    tokens: poll.tokens,
+    models: poll.models.map(price),
+    sessions: poll.sessions.map(price),
+    mac: { ...poll.mac, bbUsed: apps.bb, desktopUsed: apps.desktop },
+  } satisfies LocalWindow;
 }
 
 export function withInsights(

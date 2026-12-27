@@ -2,7 +2,7 @@ import { Info } from "./Info.js";
 import { useState } from "react";
 import type { Turn } from "../turns.js";
 import type { Pause, Stat } from "../types.js";
-import { count, dateTime, percent, ratio } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 import { PauseCard, type Act } from "./Usage.js";
 
 export type ThreadView = {
@@ -15,7 +15,7 @@ export type ThreadView = {
   paused: Pause | null;
 };
 
-export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0 }: ThreadView) {
+export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0, tokens }: ThreadView) {
   const [open, setOpen] = useState(false);
   if (!turnCount && !unlinkedTokens) return null;
   return (
@@ -34,12 +34,18 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0 }:
                 <small>
                   #{count(turnCount - i)} · {dateTime(turn.at)}
                 </small>
-                <strong>{count(turn.tokens)} tokens</strong>
+                <strong>
+                  {percent(ratio(turn.tokens, tokens))} <small>of thread · {count(turn.tokens)} tokens</small>
+                </strong>
               </div>
               {turn.models.map((m) => (
                 <div key={m.model} className="line note">
                   <span>{m.model}</span>
-                  {turn.models.length > 1 && <span>{count(m.tokens)}</span>}
+                  {turn.models.length > 1 && (
+                    <span>
+                      {percent(ratio(m.tokens, turn.tokens))} <small>of turn · {count(m.tokens)}</small>
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -75,9 +81,9 @@ function Contributions({ periods }: Pick<ThreadView, "periods">) {
           {rows.map((row, i) => (
             <div key={i} className="line">
               <small>{row.label}</small>
-              <span>
-                {percent(row.portion, !row.budget)} {row.budget ? "budget" : "limit"}
-              </span>
+              <strong>
+                {portionPercent(row.portion, !row.budget)} {row.budget ? "budget" : "limit"}
+              </strong>
             </div>
           ))}
         </div>
@@ -102,7 +108,9 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
           <span className="clip" title={model.model}>
             {model.model}
           </span>
-          <strong>{count(model.tokens)}</strong>
+          <strong>
+            {percent(share)} <small>· {count(model.tokens)}</small>
+          </strong>
         </span>
         {share !== null && (
           <span
@@ -111,7 +119,7 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
             aria-label={percent(share) + " of thread tokens"}
             title={percent(share)}
           >
-            <span style={{ width: Math.min(100, share) + "%", background: "var(--brand)" }} />
+            <span style={{ width: Math.min(100, share) + "%", background: "var(--qs-accent)" }} />
           </span>
         )}
       </summary>
@@ -119,7 +127,9 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
         {fields.map(([title, value]) => (
           <div className="line" key={title}>
             <span>{title}</span>
-            <span>{count(value)}</span>
+            <span>
+              {percent(ratio(value, model.tokens))} <small>· {count(value)}</small>
+            </span>
           </div>
         ))}
       </div>
@@ -143,14 +153,13 @@ export function ThreadUsage({
       <style>{`
         .aqs .thread-usage {font-size:12px; gap:10px}
         .aqs .thread-usage .line {gap:4px}
-        .aqs .thread-usage .thread-total {font-size:19px; letter-spacing:-.025em}
         .aqs .thread-usage summary {display:grid; gap:5px; cursor:pointer; padding:4px 0}
         .aqs .thread-usage summary::-webkit-details-marker {display:none}
-        .aqs .thread-usage summary:focus-visible {outline:2px solid var(--brand); outline-offset:2px}
+        .aqs .thread-usage summary:focus-visible {outline:2px solid var(--qs-accent); outline-offset:2px}
         .aqs .thread-usage .thread-row {display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:6px}
         .aqs .thread-usage .thread-row::before {content:""; width:5px; height:5px; border:solid var(--soft); border-width:1px 1px 0 0; transform:rotate(45deg)}
         .aqs .thread-usage details[open] .thread-row::before {transform:rotate(135deg)}
-        .aqs .thread-usage .track {height:4px}
+        .aqs .thread-usage .track {display:flex; height:5px; background:var(--tint); border-radius:4px; overflow:hidden}
         .aqs .thread-usage details > .note {padding:4px 0 5px 11px; gap:2px}
       `}</style>
       <div className="line">
@@ -160,11 +169,10 @@ export function ThreadUsage({
         </button>
       </div>
       {data.paused && <PauseCard pause={data.paused} busy={busy} act={act} />}
+      {data.periods.length > 0 && <Contributions periods={data.periods} />}
       {data.tokens > 0 ? (
         <div className="flow close">
-          <div>
-            <strong className="thread-total">{count(data.tokens)}</strong> <small>tokens</small>
-          </div>
+          <small>Share of thread tokens · {count(data.tokens)} tokens</small>
           {data.models.map((model) => (
             <ModelRow key={model.model} model={model} tokens={data.tokens} />
           ))}
@@ -172,7 +180,6 @@ export function ThreadUsage({
       ) : (
         <small>No usage yet.</small>
       )}
-      {data.periods.length > 0 && <Contributions periods={data.periods} />}
       <TurnBreakdown {...data} />
     </section>
   );

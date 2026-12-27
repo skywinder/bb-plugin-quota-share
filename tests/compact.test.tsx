@@ -1,7 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect } from "vitest";
 import type { CompactWindow, CompactSnapshot } from "../types.js";
-import { Mini, UsageBar, UsageGrid, grouped, periodName, remaining, badge, priority } from "../ui/Compact.js";
+import {
+  IconButton,
+  Mini,
+  UsageBar,
+  UsageGrid,
+  grouped,
+  periodName,
+  remaining,
+  badge,
+  priority,
+} from "../ui/Compact.js";
 
 const now = Date.UTC(2026, 11, 25, 9);
 const peer = (color: number, used: number | null) => ({ name: "P" + color, color, used });
@@ -71,10 +81,9 @@ it("shows apps within my quota and never stacks them on top of my total", () => 
   };
   for (const frame of [w, { ...w, savedAt: now - 60000, latestTotal: 21 }]) {
     const html = render([frame]);
-    expect(text(html)).toMatch(/BB ≈10% App \/ CLI ≈1.4% Hermes ≈0.6%/);
+    expect(text(html)).toContain("Me ≈11.4% Hermes ≈0.6% P1 ≈6% Others ≈2%");
     expect(html).toContain('title="Hermes ≈0.6%"');
-    expect(html.match(/class="aq-app-track"/g)).toHaveLength(1);
-    expect(html).toContain('class="aq-source-2" title="Hermes · ≈0.6% of plan" style="width:5%"');
+    expect(html).toContain('class="aq-source-2" title="Hermes ≈0.6%" style="width:0.6%"');
     expect(html).not.toContain("width:12%");
     expect(html).toContain("width:0.6%");
     expect(text(html)).toContain("Others ≈2%");
@@ -297,6 +306,18 @@ it("keeps the shared legend visible with no report and separates my local share 
   expect(text(render([{ ...row, stale: true }]))).not.toContain("≈1.6%");
 });
 
+it("marks refresh as busy without changing the button label or adding text", () => {
+  const button = (busy: boolean) =>
+    renderToStaticMarkup(<IconButton icon="refresh" label="Refresh" busy={busy} run={() => {}} />);
+  const active = button(true);
+  expect(active).toContain('aria-label="Refresh"');
+  expect(active).toContain('aria-busy="true"');
+  expect(active).toContain("disabled");
+  expect(active).toContain("<svg");
+  expect(text(active).trim()).toBe("");
+  expect(button(false)).not.toContain("disabled");
+});
+
 it("shows saved shares and a refresh control only while waiting, even in the folded rail", () => {
   const row: CompactWindow = {
     ...codex,
@@ -333,4 +354,41 @@ it("shows saved shares and a refresh control only while waiting, even in the fol
   const local = view({ ...row, partialLocal: true, localEstimate: 5, incomplete: true });
   expect(local).toContain("Partial local estimate · No recent peer report");
   expect(local).not.toContain("Waiting for update");
+});
+
+it("keeps counts in tooltips when a percentage is missing and shows priced Hermes separately", () => {
+  const w = {
+    ...codex,
+    shared: true,
+    me: null,
+    hermesTokens: 17000000,
+    hermesEstimate: 1.15,
+    split: "waiting" as const,
+    peers: [{ ...peer(1, null), tokens: 66000000, cap: 15 }, peer(2, null)],
+  };
+  const html = render([w]);
+  expect(text(html)).toContain("Hermes ≈1.15% P1 — · cap 15% P2 —");
+  expect(text(html)).not.toContain(" tok");
+  expect(html).toContain("P1 66,000,000 tokens");
+  expect(text(render([w], true))).not.toContain("Hermes");
+});
+
+it("keeps separate calibrated device, Hermes and member percentages even when folded", () => {
+  const row = {
+    ...codex,
+    shared: true,
+    selfName: "Sky",
+    me: 19.75,
+    modelEstimate: true,
+    total: 24,
+    others: 1.5,
+    apps: { bb: 17, desktop: 1.5, hermes: 1.25 },
+    peers: [{ ...peer(1, 2.75), tokens: 2000000 }],
+    split: "waiting" as const,
+  };
+  for (const folded of [false, true]) {
+    const html = text(render([row], folded));
+    expect(html).toContain("Sky ≈18.5% Hermes ≈1.25% P1 ≈2.75% Others ≈1.5%");
+    expect(html).not.toMatch(/pending|tokens|19.75%/i);
+  }
 });

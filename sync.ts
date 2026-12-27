@@ -339,6 +339,7 @@ type Labels = { names: Record<string, string>; slots: Record<string, number> };
 const PALETTE = 5;
 
 export class Peer {
+  private retriedScan = 0;
   private pending?: Promise<void>;
   private epoch = 0;
   // A user can replace a secret through BB settings between heartbeats.
@@ -434,7 +435,7 @@ export class Peer {
     // Invalidate attribution, never the allocation, publication or queued counters.
     for (const w of this.ledger.list<SharedWindow>("hubwin:")) {
       if (w.pool !== hermesQuota?.pool && (!sub || w.pool !== sub.policy.pool)) continue;
-      const { apps, savedSplit, reading, remoteUsage, ...rest } = w;
+      const { apps, appsAt, savedSplit, reading, remoteUsage, ...rest } = w;
       this.ledger.set("hubwin:" + windowKey(w.pool, w.window, w.end), rest);
     }
     this.ledger.set("connection", {
@@ -756,7 +757,36 @@ export class Peer {
         if (!aligned) w = this.align(w, c.member);
         if (!w.end) continue;
         const window = wireLabel(w);
-        for (const { model, tokens } of w.models.length ? w.models : [{ model: "unknown", tokens: 0 }]) {
+        for (const row of w.models.length ? w.models : [{ model: "unknown", tokens: 0 }]) {
+          const { model } = row;
+          // The Hub cannot move a cumulative count between models. A BB-only
+          // upload must keep its classification even if the user later opts
+          // into Mac tracking. Freeze it atomically with the offline queue.
+          let pending = 0;
+          if (model === "unknown") {
+            const last = w.sessions.reduce(
+              (at, r) => (r.model === model && r.session?.startsWith("child-") ? Math.max(at, r.last) : at),
+              0,
+            );
+            if (last) {
+              const children = `FROM aq_events WHERE sub=? AND at BETWEEN ? AND ?
+                AND model='unknown' AND session LIKE 'child-%'
+                AND id NOT IN (SELECT id FROM aq_fixed_children)`;
+              if (w.mac) {
+                pending = db
+                  .prepare("SELECT COALESCE(SUM(tokens),0) " + children)
+                  .pluck()
+                  .get(w.subscription, w.start, last) as number;
+              } else {
+                db.prepare("INSERT INTO aq_fixed_children SELECT id " + children).run(
+                  w.subscription,
+                  w.start,
+                  last,
+                );
+              }
+            }
+          }
+          const tokens = row.tokens - pending;
           // Unpriced automatic reviews add tokens but do not contribute to
           // an otherwise known Mac estimate. Unknown spend stays nullable.
           const excludedReview =
@@ -766,8 +796,9 @@ export class Peer {
             w.estimate &&
             !w.policy.modelWeights?.[model];
           // A gap without a single confirmed step is unknown, never a measured zero.
-          const amount =
-            tokens === 0
+          const amount = pending
+            ? null
+            : tokens === 0
               ? w.incomplete || (w.mac && w.mac.status !== "ready")
                 ? null
                 : 0
@@ -840,7 +871,25 @@ export class Peer {
         !!w.mac?.checkedAt &&
         w.mac.checkedAt < w.asOf &&
         w.asOf - w.mac.checkedAt < STALE_MS;
-      if (all.some(behind)) {
+      // The latest BB step can be visible before Codex flushes its log.
+      // Retry the read once per poll. Never treat a missing step as zero.
+      const retry = all.find(
+        (w) =>
+          c.weightedV1 &&
+          c.reportsEnabled &&
+          w.policy.shareCalibrated &&
+          w.policy.pool &&
+          w.policy.shareDesktop &&
+          !w.stale &&
+          !w.incomplete &&
+          w.asOf &&
+          w.asOf > this.retriedScan &&
+          w.mac?.checkedAt === w.asOf &&
+          w.meterCosts?.size === 0 &&
+          w.mac.bbTokens > w.mac.matchedTokens + (w.mac.skippedTokens ?? 0),
+      );
+      if (retry?.asOf) this.retriedScan = retry.asOf;
+      if (retry || all.some(behind)) {
         await this.ledger.desktop.refresh();
         if (epoch !== this.epoch) return;
         all = this.ledger.windows(Date.now(), c.member);
@@ -900,7 +949,11 @@ export class Peer {
       }
       const empty = packet.records.length ? undefined : explainEmpty(all);
       if (empty && c.weightedV1 && c.reportsEnabled) packet.empty = empty;
-      const ids = new Set(packet.records.map((r) => windowKey(r.pool, r.window, r.end)));
+      const sent = new Map<string, number>();
+      for (const r of packet.records) {
+        const key = windowKey(r.pool, r.window, r.end);
+        sent.set(key, (sent.get(key) ?? 0) + r.tokens);
+      }
       const local = new Map<string, LocalWindow>();
       const breakdown = new Map<string, AppShares>();
       const remote = new Map<string, NonNullable<SharedWindow["remoteUsage"]>>();
@@ -912,7 +965,7 @@ export class Peer {
         if (
           c.weightedV1 &&
           c.reportsEnabled &&
-          ids.has(key) &&
+          sent.has(key) &&
           w.policy.automatic !== false &&
           !w.budget &&
           (w.source === "automatic" ||
@@ -939,18 +992,19 @@ export class Peer {
           // enough observations to assign a percentage. Never infer a zero.
           let partial = !!w.mac && (w.mac.status !== "ready" || !!w.mac.skipped);
           let apps: AppShares | undefined;
-          const aligned = calibrated && w.asOf && !w.approximateStart && !w.stale;
+          const complete = sent.get(key) === w.tokens;
+          if (!complete) {
+            points = null;
+            partial = true;
+          }
+          const aligned = complete && calibrated && w.asOf && !w.approximateStart && !w.stale;
           if (aligned && points != null && w.used && w.weighted && w.mac?.bbUsed != null) {
             const bb = Math.min(points, (points * w.mac.bbUsed) / w.used);
             apps = { bb, desktop: points - bb };
           }
           let unmeasuredRemote = false;
           const binding = c.hermesQuota;
-          const agent =
-            binding &&
-            c.hermes?.find(
-              (h) => h.id === binding.id && h.pendingUntil === null,
-            );
+          const agent = binding && c.hermes?.find((h) => h.id === binding.id && h.pendingUntil === null);
           if (
             aligned &&
             c.admin &&
@@ -961,8 +1015,7 @@ export class Peer {
             // A paired agent with no recent heartbeat may have an offline queue.
             // A revoked one has a final, immutable subtotal.
             const silent =
-              !agent.revoked &&
-              (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
+              !agent.revoked && (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
             partial ||= silent;
             try {
               const rows = hermesPeriod.parse(
@@ -1023,7 +1076,7 @@ export class Peer {
             pool: w.policy.pool,
             window: label,
             end: w.end!,
-            tokens: w.tokens,
+            tokens: sent.get(key)!,
             scale,
             at: w.asOf ?? 0,
             meter: w.total,
@@ -1032,7 +1085,7 @@ export class Peer {
           });
         }
         const prev = this.ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end!));
-        if (prev && ids.has(key))
+        if (prev && sent.has(key))
           packet.ack.push({
             pool: prev.pool,
             window: label,
@@ -1103,7 +1156,7 @@ export class Peer {
           const key = windowKey(sw.pool, sw.window, sw.end);
           if (deferred.has(key)) continue;
           const w = local.get(key);
-          if (!w || !ids.has(key)) {
+          if (!w || !sent.has(key)) {
             if (sw.members.some((m) => m.member !== c.member && m.lastSeen !== null))
               unmatched.push({
                 pool: sw.pool,
@@ -1154,8 +1207,13 @@ export class Peer {
           }
           const next: SharedWindow = {
             ...matched,
-            ...(remoteUsage && { remoteUsage }),
-            ...(apps && matched.split && !rejected.has(key) && { apps }),
+            ...(remoteUsage && {
+              remoteUsage: {
+                ...remoteUsage,
+                ...(apps?.hermes != null && !rejected.has(key) && { estimate: apps.hermes }),
+              },
+            }),
+            ...(apps && matched.split && !rejected.has(key) && { apps, appsAt: w.asOf! }),
             window: w.label,
             ...(matched.split &&
               !rejected.has(key) &&
@@ -1185,8 +1243,8 @@ export class Peer {
           }
           this.ledger.set(slot, next);
           if (!rejected.has(key)) {
-            this.ledger.set("synced:" + w.id, w.used);
-            this.ledger.set("tokensSynced:" + w.id, w.tokens);
+            this.ledger.set("synced:" + w.id, sent.get(key) === w.tokens ? w.used : null);
+            this.ledger.set("tokensSynced:" + w.id, sent.get(key));
           }
           count++;
         }

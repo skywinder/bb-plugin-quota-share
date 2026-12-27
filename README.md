@@ -4,7 +4,7 @@ Track token usage by subscription, session and model in BB. Set your quota, see 
 
 Quota Share starts locally. On a Mac you can include Codex used outside BB. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.11.2) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.2/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.11.5) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.5/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -13,13 +13,13 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.2'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.5'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.2'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.5'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.11.2.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.2/Quota-Share-0.11.2.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.11.5.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.5/Quota-Share-0.11.5.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Track Hermes Agent usage
 
@@ -32,9 +32,10 @@ Create a link under **Quota Share → Settings → Hermes** for each instance yo
 - Green is **Me**, each person has a name and a color of their own, grey is **Others**. The tick is your quota. The number on the right is how much of the plan is gone.
 - **Others** is the estimated remainder. It can include your own untracked work, missing events and rounding. A dash means the value is unknown, and lime green shows plan usage awaiting attribution. An ≈ marks an estimate.
 - If the provider reports several periods, choose one next to the name. The bar and all figures follow it. Overlapping periods are never added together.
-- **Details** shows sync times, sessions, models and the split between BB and Codex outside BB. Each row shows total tokens and the share of the full plan followed by the share of your own usage in parentheses. Expand the row for the token mix. **History** covers 7 or 30 days from the BB ledger and shows shares of period tokens.
+- **Local model estimates** uses this Mac’s observed cost per token for each matching model when another member reports counts without a compatible percentage. Different cache and output patterns can affect accuracy. These estimates only affect the display.
+- **Details** shows sync times, sessions, models and the split between BB and Codex outside BB. Rows show the share of the full plan, the share of your own usage in parentheses, then token counts. Linked Hermes usage appears separately in the main view and counts toward your combined quota once. Expand a row for the token mix. **History** covers 7 or 30 days from the BB ledger and shows shares of period tokens.
 
-Open **Quota Share** at the bottom left of BB. The footer shows the same colors for every period and names each person's share of the most urgent one. Open **Settings → Display** for placement controls. You can also reach them from the Quota Share settings in BB after hiding the footer.
+Open **Quota Share** at the bottom left of BB. The footer shows the same colors for every period and names each person's share of the most urgent one. Use the refresh arrow next to the last check time to update all subscriptions. **Settings** opens **BB Settings → Quota Share**. You can change the footer and navigation shortcuts under **Display**, even after hiding both.
 
 ## Check your connection
 
@@ -63,7 +64,7 @@ bb quota-share-peers history --days 30 --json
 
 1. [Set up a Hub](hub/README.md) and connect your BB.
 2. In **Settings → Friends** select **Invite**, then **Send…** or **Copy invite**. The message contains one link that works once for 15 minutes.
-3. The other person opens **Quota Share → Settings** in their BB, pastes the whole message, checks what will be shared and selects **Connect and share**. Use 0.11.2 on both devices and the Hub. Existing users can enable **Share weighted estimates and upload status** in Settings. If you only have the one-time code, paste it with the HTTPS Hub address, connect, then enable Share under Quotas.
+3. The other person opens **Quota Share → Settings** in their BB, pastes the whole message, checks what will be shared and selects **Connect and share**. Use 0.11.5 on both devices and the Hub. Existing users can enable **Share weighted estimates and upload status** in Settings. If you only have the one-time code, paste it with the HTTPS Hub address, connect, then enable Share under Quotas.
 
 Several people can share a subscription. In **Settings → Friends** everyone can **Rename** the others. That name is a private label on this BB. On Hub 0.8, the device granted `HUB_ADMIN` also gets **Add person** and **Remove**. A new person's quota comes from the free share first and then from that device owner's own quota. The Hub shares the name entered when the person is added with the members of their pools.
 

@@ -258,6 +258,7 @@ const pause = {
 };
 function Preview() {
   const [data, setData] = useState(scenario);
+  const [settings, showSettings] = useState(location.hash === "#settings");
   document.getElementById("switchView").onclick = () =>
     setData((d) => ({
       ...d,
@@ -279,7 +280,9 @@ function Preview() {
     <DashboardView
       data={data}
       issueInvite={async () => ({ code: "Demo".repeat(10) + "abc", expiresAt: Date.now() + 900_000 })}
-      startSettings={location.hash === "#settings"}
+      settings={settings}
+      openSettings={() => showSettings(true)}
+      placement={<button type="button" onClick={() => showSettings(false)}>Back to usage</button>}
       loadHistory={loadHistory}
       openThread={(id) => window.alert("Preview thread " + id)}
       act={async (a) => {

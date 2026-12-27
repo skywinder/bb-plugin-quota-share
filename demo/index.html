@@ -4,7 +4,7 @@
 :root {color-scheme:light dark; --foreground:#222424;--muted-foreground:#65696f;--card:#fff;--border:#dedfdf;--background:#f9fafa;--destructive:#ad292b}
 @media(prefers-color-scheme:dark){:root{ --foreground:#e7e8e9;--muted-foreground:#b2b5bc;--card:#202224;--border:#36393c;--background:#17191b;--destructive:#f47576}}
 body{margin:0;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:var(--background);color:var(--foreground)}
-#root{height:calc(100vh - 48px)}header{min-height:48px;display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px;padding:0 8px;background:var(--card);font-size:13px}header button{border:1px solid var(--border);padding:6px 10px;background:var(--background);cursor:pointer;border-radius:6px} input[type=password]{display:none}
+#root .qs-settings{max-width:896px;margin:auto;padding:16px}#root{height:calc(100vh - 48px)}header{min-height:48px;display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px;padding:0 8px;background:var(--card);font-size:13px}header button{border:1px solid var(--border);padding:6px 10px;background:var(--background);cursor:pointer;border-radius:6px} input[type=password]{display:none}
 </style>
 <header>Preview · Sample data<button id="switchView">Simulate pause</button><button onclick="location.reload()">Reset</button></header><div id="root"></div><script src="./preview.js"></script>
 </html>

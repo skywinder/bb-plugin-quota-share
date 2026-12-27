@@ -45,7 +45,7 @@ const sample: QuotaWindow = {
   calibrating: false,
   shared: false,
 };
-function render(overrides: Partial<Dashboard> = {}, startSettings = false) {
+function render(overrides: Partial<Dashboard> = {}, settings = false) {
   const data: Dashboard = {
     now,
     error: null,
@@ -66,9 +66,10 @@ function render(overrides: Partial<Dashboard> = {}, startSettings = false) {
         throw new Error("No invites during render");
       }}
       data={data}
-      startSettings={startSettings}
+      settings={settings}
       act={async () => {}}
       openThread={() => {}}
+      openSettings={() => {}}
     />,
   );
 }
@@ -214,6 +215,7 @@ describe("usage", () => {
         }}
         act={async () => {}}
         openThread={() => {}}
+        openSettings={() => {}}
       />,
     );
     expect(plainPage).toContain('aria-valuenow="91"');
@@ -222,11 +224,53 @@ describe("usage", () => {
 });
 
 describe("quota settings", () => {
+  it("keeps a single settings shortcut in Usage and the controls on the plugin page", () => {
+    const usage = render({ hub });
+    expect(plain(usage)).toContain("Settings");
+    expect(usage).not.toContain('aria-label="Quotas"');
+    expect(usage).not.toContain("Disconnect");
+    const settings = render({ hub }, true);
+    expect(settings).toContain('class="aqs qs-settings"');
+    expect(settings).toContain('aria-label="Quotas"');
+    expect(settings).not.toContain('class="line qs-toolbar"');
+    expect(settings).not.toContain('class="qs-sub"');
+  });
+
+  it("shows one refresh button by the clock and keeps reading notes with their periods", () => {
+    const first = { ...sample, partialLocal: true };
+    const second = { ...first, id: "b", subscription: "plan-b", asOf: now - 60000 };
+    const page = render({ windows: [first, second] });
+    const [header, ...plans] = page.split('class="qs-sub"');
+    expect(header).toMatch(/Last checked[^]*aria-label="Refresh"/);
+    expect(page.match(/aria-label="Refresh"/g)).toHaveLength(1);
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      const heading = plain(plan.split('role="meter"')[0]);
+      expect(heading).toContain("Partial local estimate");
+      expect(plan).not.toContain("Updating…");
+    }
+    expect(plain(plans[0])).not.toContain("Checked ");
+    expect(plain(plans[1])).toContain("Checked ");
+  });
+
+  it("keeps the Hub and account controls with their respective sections", () => {
+    const page = render({ hub: { ...hub, catalogV1: true, quotas: [plan] }, windows: [pooled] }, true);
+    const connection = page.split('aria-label="Hub connection"')[1].split("</section>")[0];
+    const quotas = page.split('aria-label="Quotas"')[1].split("</section>")[0];
+    const friends = page.split('aria-label="Friends"')[1].split("</section>")[0];
+    expect(connection).toContain("Disconnect");
+    expect(friends).not.toContain("Disconnect");
+    expect(quotas).toContain("Add subscription");
+    expect(quotas).toMatch(/role="switch"[^>]+aria-label="Show Codex"/);
+    expect(plain(quotas)).toContain("Subscription Allocation Share At quota Show");
+    expect(page.indexOf('aria-label="Quotas"')).toBeLessThan(page.indexOf('aria-label="Friends"'));
+  });
+
   it("edits one local number per subscription", () => {
     const html = render({ windows: [sample, { ...sample, id: "b", label: "5h" }] }, true);
     expect(html.match(/type="number"/g)).toHaveLength(1);
     expect(html).toMatch(/<input type="number"[^>]*value="50"/);
-    expect(html).toMatch(/<input type="checkbox" disabled=""\/>Share/);
+    expect(html).toMatch(/<input type="checkbox" disabled=""\/><span class="qs-inline-label">Share/);
     expect(html).not.toContain(">Save<");
   });
   it("lets the designated owner set both quotas and shows them read-only to others", () => {
@@ -291,7 +335,9 @@ describe("quota settings", () => {
 
 describe("quota behaviour", () => {
   const checkbox = (html: string, label: string) =>
-    html.match(new RegExp('<input type="checkbox"([^>]*)>' + label))?.[1] ?? "missing";
+    html
+      .replace(/<\/?span(?: class="qs-inline-label")?>/g, "")
+      .match(new RegExp('<input type="checkbox"([^>]*)>' + label))?.[1] ?? "missing";
   it("shows the real pause mode", () => {
     const view = (policy: Partial<Policy>) =>
       render({ windows: [{ ...sample, policy: { ...sample.policy, ...policy } }] }, true);
@@ -590,7 +636,7 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   expect(plain(page)).toContain("Me ≈24% of 50% friend ≈12% of 15% Others ≈24%");
   expect(plain(page)).toContain("Last reading");
   expect(plain(page)).toContain("Plan now 62%");
-  expect(page).toContain(">Refresh</button>");
+  expect(page).toContain('aria-label="Refresh"');
   expect(page).toContain('aria-valuenow="62"');
   expect(page).toContain('class="aq-rest" style="width:24%"');
   expect(page).toContain('class="aq-unknown" style="width:2%"');
@@ -614,7 +660,7 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   }
   const current = render({ hub, windows: [{ ...pooled, savedSplit: waiting.savedSplit }] });
   expect(current).not.toContain("Last reading");
-  expect(current).not.toContain(">Refresh</button>");
+  expect(current).not.toContain('class="qs-reading"');
 });
 
 it("shows independent Hermes instances and opens Hermes management only on supported Hubs", () => {
@@ -740,4 +786,94 @@ it("shows current Mac totals when a live local reading replaces a saved app spli
   };
   expect(render({ hub, windows: [w] })).toContain('aria-label="Usage by app"');
   expect(render({ hub, windows: [{ ...w, stale: true }] })).not.toContain('aria-label="Usage by app"');
+});
+
+it("keeps current peer and linked Hermes counts visible when the plan split is unavailable", () => {
+  const w: QuotaWindow = {
+    ...pooled,
+    split: "waiting",
+    incomplete: true,
+    gapCount: 3,
+    personalUsed: null,
+    used: null,
+    source: "unknown",
+    members: [
+      { ...member, used: null, independent: 45 },
+      { ...friend, used: null, independent: 25 },
+    ],
+    remoteUsage: { tokens: 17345678, unpriced: false, awaitingCalibration: false, estimate: 1.2 },
+  };
+  const page = render({
+    hub: { ...hub, people: [{ member: "friend", name: "Alex", color: 0 }] },
+    windows: [w],
+    unassigned: 1001,
+  });
+  expect(plain(page)).toContain("Me ≈43.8% of 50% Hermes ≈1.2% Alex ≈25% of 15%");
+  expect(page).toContain("17,345,678 tokens");
+  expect(page).toContain("20,000 tokens");
+  expect(plain(page)).toContain("Separate estimates");
+  const pending = plain(
+    render({
+      hub,
+      windows: [
+        {
+          ...w,
+          incomplete: false,
+          members: [
+            { ...member, used: null },
+            { ...friend, used: null },
+          ],
+        },
+      ],
+    }),
+  );
+  expect(pending).toContain("Hermes ≈1.2%");
+  expect(pending).toContain("Plan breakdown pending");
+  expect(pending).not.toContain("Separate estimates");
+  expect(plain(page)).toContain("3 BB records with gaps");
+  expect(plain(page)).toContain("1,001 BB tokens excluded since installation");
+  expect(page).not.toContain('class="aq-p0" title="Alex');
+  expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("Hermes ≈1.2%");
+  const old = plain(
+    render({
+      hub,
+      windows: [
+        { ...w, members: [member, { ...friend, used: null, independent: 25, lastSeen: now - 180000 }] },
+      ],
+    }),
+  );
+  expect(old.split("Last reports")[0]).not.toContain("≈25%");
+});
+
+it("leads with additive plan percentages and keeps the shared personal quota in Details", () => {
+  const row = { ...session, portion: 18.5 };
+  const w: QuotaWindow = {
+    ...pooled,
+    source: "unknown",
+    split: "waiting",
+    modelEstimate: true,
+    used: null,
+    personalUsed: null,
+    apps: { bb: 17, desktop: 1.5, hermes: 1.25 },
+    total: 24,
+    models: [row],
+    sessions: [row],
+    remoteUsage: { estimate: 1.25, tokens: 1100, unpriced: false, awaitingCalibration: false },
+    members: [
+      { ...member, used: null },
+      { ...friend, used: null, tokens: 1500, models: [{ model: row.model, tokens: 1500 }] },
+    ],
+  };
+  const view = plain(
+    render({
+      hub: { ...hub, selfName: "Sky", people: [{ member: "friend", name: "Alex", color: 0 }] },
+      windows: [w],
+    }),
+  );
+  const top = view.split("Hide")[0];
+  expect(top).toContain("Sky ≈18.5% Hermes ≈1.25% Alex ≈2.78% Others ≈1.48%");
+  expect(top).not.toMatch(/tokens|19.75%/i);
+  expect(view).toContain("Sky + Hermes · ≈19.75% of 50%");
+  expect(view).toContain("Local model estimates");
+  expect(view).toContain("Plan (My usage)");
 });

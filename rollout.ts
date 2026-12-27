@@ -3,6 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import type { Stat } from "./types.js";
 
 export type RolloutStep = Stat & {
+  missingPrefix?: true;
   at: number;
   total: number;
   trigger: string | null;
@@ -235,6 +236,7 @@ export async function parseRollout(file: FileHandle, meta: Identity, signal: Abo
     if (last.tokens < delta) partialTimes.push(at);
     steps.push({
       ...last,
+      ...(last.tokens < delta && { missingPrefix: true as const }),
       at,
       total,
       model,
