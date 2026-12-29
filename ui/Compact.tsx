@@ -501,15 +501,24 @@ export function UsageBar({
 function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]) {
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
-  if (activity)
+  const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
+  if (activity) {
+    // Zero counters have no segment. Only an explicit zero is a price.
+    const status = (name: string, color: string | number, used: number | null, waiting = false) => ({
+      name,
+      color,
+      value: used === 0 ? "0%" : waiting ? "Waiting" : "Pending",
+    });
     return [
+      ...((w.memberTokens ?? w.tokens) === 0 ? [status(w.selfName ?? "Me", "aq-me", local)] : []),
       ...activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) })),
+      ...(w.hermesTokens === 0 ? [status("Hermes", "aq-source-2", hermes)] : []),
       ...(w.peers ?? []).flatMap((p) =>
-        p.tokens == null && p.used == null ? [{ name: p.name, color: p.color, value: "Waiting" }] : [],
+        p.tokens ? [] : [status(p.name, p.color, p.used, p.tokens == null && p.used == null)],
       ),
     ];
+  }
   const plan = w.source !== "budget" && w.total != null;
-  const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
   const item = (color: string | number, name: string, used: number | null, status = "Pending") => {
     const value =
       used == null

@@ -333,6 +333,27 @@ it("shows one plan-based legend when member prices conflict or are missing", () 
   }
 });
 
+it("keeps zero, unpriced and absent peer reports distinct in the activity legend", () => {
+  const peers = [
+    ...disputed.peers!,
+    { ...peer(3, 0), tokens: 0 },
+    { ...peer(4, null), tokens: 0 },
+  ];
+  for (const folded of [true, false]) {
+    const html = render([{ ...disputed, peers }], folded);
+    expect(text(html)).toContain("Plan by activity Me ≈24% Hermes ≈4% P1 ≈12% P2 Waiting P3 0% P4 Pending");
+    expect(html).toMatch(/aria-label="[^"]*P2 Waiting[^"]*P3 0%[^"]*P4 Pending/);
+    expect(html).not.toMatch(/class="aq-p[234]" title="P[234] .*of plan by activity"/);
+  }
+});
+
+it("keeps the local seat and a linked idle agent in a peer-only activity split", () => {
+  const peers = [1, 2].map((i) => ({ ...peer(i, null), tokens: 40000 }));
+  const row = { ...disputed, tokens: 0, me: null, hermesTokens: 0, peers };
+  expect(text(render([row]))).toContain("Me Pending P1 ≈20% P2 ≈20% Hermes Pending");
+  expect(text(render([{ ...row, me: 0, hermesEstimate: 0 }]))).toContain("Me 0% P1 ≈20% P2 ≈20% Hermes 0%");
+});
+
 it("uses activity for incomplete prices and keeps a complete split within meter rounding", () => {
   const row = {
     ...disputed,

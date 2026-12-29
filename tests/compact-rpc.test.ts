@@ -570,46 +570,72 @@ it.each([false, true])(
   },
 );
 
-it("preserves confirmed zeroes through an automatic window without extended reports", async () => {
-  const { bb, ledger, read, now, harness } = fixture();
-  ledger.db.exec("DELETE FROM aq_events");
-  vi.setSystemTime(now + 1);
-  ledger.limits({
-    ...meta,
-    at: now + 1,
-    planLabel: "Pro",
-    windows: [{ label: "Weekly limit", used: 0, end: now + 5 * 86400_000 }],
-  });
-  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
-  const w = ledger.windows(now + 1)[0];
-  ledger.set("connection", {
-    member: "owner",
-    device: "mac",
-    url: "https://example.org",
-    lastSync: now + 1,
-    reportsEnabled: false,
-    error: null,
-  });
-  const seat = { cap: 50, tokens: 0, used: 0, lastSeen: now + 1, models: [] };
-  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
-    pool: "team",
-    window: w.label,
-    end: w.end,
-    cap: 50,
-    deviceShare: 100,
-    allowance: 50,
-    version: 1,
-    members: [
-      { ...seat, member: "owner" },
-      { ...seat, member: "friend" },
-      { ...seat, member: "absent", used: null, lastSeen: null },
-    ],
-  });
-  await plugin(bb);
-  const dash = (await harness.callRpc("dashboard")) as Dashboard;
-  expect(dash.windows[0]).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
-  expect((await read()).windows[0]).toMatchObject({ total: 0, me: 0, peers: [{ used: 0 }, { used: null }] });
-});
+it.each([false, true])(
+  "keeps only current zeroes without extended reports (local activity after sync = %s)",
+  async (newWork) => {
+    const { bb, ledger, read, now, harness } = fixture();
+    ledger.db.exec("DELETE FROM aq_events");
+    vi.setSystemTime(now + 1);
+    ledger.limits({
+      ...meta,
+      at: now + 1,
+      planLabel: "Pro",
+      windows: [{ label: "Weekly limit", used: 0, end: now + 5 * 86400_000 }],
+    });
+    ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+    const w = ledger.windows(now + 1)[0];
+    ledger.set("connection", {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync: now + 1,
+      reportsEnabled: false,
+      error: null,
+    });
+    const seat = { cap: 50, tokens: 0, used: 0, lastSeen: now + 1, models: [] };
+    ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+      pool: "team",
+      window: w.label,
+      end: w.end,
+      cap: 50,
+      deviceShare: 100,
+      allowance: 50,
+      version: 1,
+      members: [
+        { ...seat, member: "owner" },
+        { ...seat, member: "friend" },
+        { ...seat, member: "absent", used: null, lastSeen: null },
+      ],
+    });
+    if (newWork) {
+      vi.setSystemTime(now + 2);
+      ledger.ingest({
+        ...meta,
+        at: now + 2,
+        id: "local-turn",
+        threadId: "local",
+        session: "local",
+        title: "Local",
+        model: "gpt-6.3-astra",
+        tokens: 900,
+        input: 900,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        reasoning: 0,
+      });
+    }
+    await plugin(bb);
+    const dash = (await harness.callRpc("dashboard")) as Dashboard;
+    expect(dash.windows[0]).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+    expect((await read()).windows[0]).toMatchObject({
+      total: 0,
+      tokens: newWork ? 900 : 0,
+      me: newWork ? null : 0,
+      peers: [{ used: 0 }, { used: null }],
+    });
+  },
+);
 
 it("keeps the member total across devices separate from the local token count on the rail", async () => {
   const { bb, ledger, read, now } = fixture();

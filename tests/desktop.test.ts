@@ -1467,6 +1467,9 @@ it("never publishes a provisional child counter under a model that may change", 
 });
 
 it("prices peer counts at the matching local model rate for display only, excluding Hermes from that rate", async () => {
+  // Align the control receipt with the poll, regardless of test runtime.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  cleanup.push(() => clock.mockRestore());
   const { ledger, packets, peer, hub, friend, id, read, record } = await withHermes();
   const { records, reports } = packets.at(-1) as { records: SharedRecord[]; reports: object[] };
   const tokens = 1_220_000;
@@ -1489,6 +1492,16 @@ it("prices peer counts at the matching local model rate for display only, exclud
   expect(split().me).toBeCloseTo(1.5 + panel.apps!.hermes!);
   expect(split().peers[0].used).toBeCloseTo(0.15);
   expect(split().others).toBeCloseTo(6 - split().me! - 0.15);
+  const reportAt = panel.asOf! + 30000;
+  const latePeer = distribution({
+    w: {
+      ...panel,
+      members: panel.members.map((m) => (m.member === "owner" ? m : { ...m, lastSeen: reportAt })),
+    },
+    now: reportAt,
+    hub: peer.connection(),
+  });
+  expect(latePeer).toMatchObject({ me: split().me, peers: [{ used: null }], others: null });
   expect(
     split({ ...panel, members: panel.members.map((m) => ({ ...m, models: [{ model: "other", tokens }] })) })
       .peers[0].used,

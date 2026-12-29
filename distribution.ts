@@ -174,8 +174,14 @@ export function distribution({ w, now, hub }: Props) {
     const publisher = hub.roster?.find((r) => r.pool === w.policy.pool)?.publisher;
     const anchor = w.members.find((m) => m.member === publisher);
     const hasAnchor = !!anchor && priced(anchor, anchor.independent) != null;
-    const preview = (m: Member) =>
-      m.projected && !hasAnchor ? null : priced(m, m.independent ?? (m === own ? null : m.used));
+    const preview = (m: Member) => {
+      // The last zero is still a valid historical report. It cannot
+      // describe a seat where new activity has yet to be priced.
+      const value = m.independent ?? (m === own ? null : m.used);
+      if (value === 0 && (m.tokens > 0 || (m === own && (localTokens > 0 || w.remoteUsage?.tokens))))
+        return null;
+      return m.projected && !hasAnchor ? null : priced(m, value);
+    };
 
     // Each price stands on its own. Never redistribute a conflict or derive
     // a remainder from independently reported estimates.
@@ -185,7 +191,10 @@ export function distribution({ w, now, hub }: Props) {
         // Local calibrated model rates exclude Hermes. A Hub projection
         // derived from the combined report may include the linked agent.
         const reported = m.projected ? null : preview(m);
-        const used = reported ?? priced(m, peerEstimate(m, w));
+        // This branch subtracts the estimate from a dated local meter.
+        // A later cumulative report cannot establish a share at that poll.
+        const covered = m.lastSeen != null && m.lastSeen <= w.asOf!;
+        const used = covered ? (reported ?? priced(m, peerEstimate(m, w))) : null;
         const assumedAstra =
           used != null &&
           (reported != null
