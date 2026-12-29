@@ -31,7 +31,7 @@ The Git command uses the Store repository with a minimum version for migration. 
 
 The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
 
-Reload each BB client on the same origin. The new plugin picks up Astra's placement, navigation and fold settings where the client has no Store preferences. Check **History**, **Quotas** and, for a paired device, **Check Hub → Key accepted**. Keep Astra disabled to avoid duplicate checks and reports. If installation fails after copying, retry only the installation step. If installation failed before Store was registered, you can re-enable Astra directly.
+Reload each BB client on the same origin. The new plugin picks up Astra's placement, navigation and fold settings where the client has no Store preferences. Check **History** and **Quotas**. For a paired device, look for **Key accepted** in Quota Share settings. If the connection is stale or shows an error, use **Check Hub**. The button is hidden after a successful sync. Keep Astra disabled to avoid duplicate checks and reports. If installation fails after copying, retry only the installation step. If installation failed before Store was registered, you can re-enable Astra directly.
 
 ### Roll back before resuming work
 
@@ -43,7 +43,7 @@ python3 scripts/migrate_astra.py --data-dir "$HOME/.bb" --prepare-rollback
 bb plugin enable astra-quota-share
 ```
 
-The rollback helper requires both copies to be disabled. For a matching Hub connection it advances only Astra’s outgoing sequence to at least the last Store value. Histories, settings and upload queues stay separate. Later work and changes do not merge. Leave Store disabled. Run **Check Hub**. For an active shared period, confirm that the Hub accepted records and there is no warning about newer counters or rejected reports. An accepted key alone confirms only authentication.
+The rollback helper requires both copies to be disabled. For a matching Hub connection it advances only Astra’s outgoing sequence to at least the last Store value. Histories, settings and upload queues stay separate. Later work and changes do not merge. Leave Store disabled. Inspect the sync status in Astra. Use **Check Hub** if the connection is stale or shows an error. For an active shared period, confirm that the Hub accepted records and there is no warning about newer counters or rejected reports. An accepted key alone confirms only authentication.
 
 ## Read the bars
 
