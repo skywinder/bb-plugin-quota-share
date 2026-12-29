@@ -191,6 +191,13 @@ export function priority<T extends Row>(windows: readonly T[], now: number): T |
     .filter((w) => !expired(w, now))
     .reduce<T | undefined>((a, b) => (!a || score(b) > score(a) ? b : a), undefined);
 }
+function badgeNumber(value: number) {
+  if (value >= 999.5) return "999+";
+  if (value > 0 && value < 1) return "<1";
+  if (value >= 99.5 && value < 100) return "<100";
+  return String(Math.round(value));
+}
+
 export function badge(data: CompactSnapshot) {
   const w = priority(data.windows, data.now);
   if (!w) return null;
@@ -205,9 +212,7 @@ export function badge(data: CompactSnapshot) {
   const text =
     old(w, data.now) || value == null
       ? "!"
-      : (known && w.source !== "budget" ? "≈" : "") +
-        (value >= 999.5 ? "999+" : value > 0 && value < 1 ? "<1" : String(Math.round(value))) +
-        "%";
+      : (known && w.source !== "budget" ? "≈" : "") + badgeNumber(value) + "%";
   const hint = grouped(data.windows).find((g) => g.id === w.subscription)?.hint;
   const label = summary(w, data.now, hint, !!activity);
   return {

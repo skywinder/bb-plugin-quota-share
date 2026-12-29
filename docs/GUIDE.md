@@ -1,6 +1,6 @@
 # Using Quota Share
 
-Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](../hub/README.md).
+Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md).
 
 ## Install or update
 
@@ -108,14 +108,14 @@ BB's **Send now** bypasses the queue check. In-flight work and delayed events ca
 
 ## Connect to a shared Hub
 
-The operator [starts the Hub](../hub/README.md) and pairs the first device. Participants can use different networks.
+The operator [starts the Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md) and pairs the first device. Participants can use different networks.
 
 **Invite someone.** In **Settings → Friends** select **Invite** next to their name. **Send…** opens the system share sheet where the browser supports it. **Copy invite** copies a message with the link. The link works once for 15 minutes. Closing the panel hides it. A new link replaces a pending one.
 
 **Several people.** Each person has their own seat, link, name and color. Everyone sees everyone else's usage in the subscriptions they share.
 
 - **Rename** gives someone a name that only you see. Clear it to return to the original name.
-- **Add person** appears on the device the Hub operator [put in charge](../hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
+- **Add person** appears on the device the Hub operator [put in charge](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
 - **Remove** cuts that person's access at once and frees their quota. Their past usage stays in the open period.
 
 **Accept an invite.** Open **Quota Share → Settings → Join a Hub**, paste the message or link and check the address. A code plus the HTTPS address also works. Select **Connect and share** once. The Hub supplies the available subscriptions. BB compares each published account fingerprint locally, including after a delayed provider login. Clear **Share matching BB subscriptions** before connecting for view only.
@@ -156,7 +156,7 @@ The optional BB history preview looks back up to eight days, bounded by the sele
 
 ## Track a Hermes profile
 
-Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](../hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
+Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
 
 Each profile starts separately. To include one remote agent in your share, enable calibrated reporting for a shared Codex account, then choose it under **Settings → Hermes**. Check that the agent uses the same account and its activity is absent from your Mac log. A missing local calibration delays the combined percentage. Open **Usage → Details** for model totals. See [how the estimate works](MEASUREMENT.md#hermes-and-the-shared-codex-quota).
 

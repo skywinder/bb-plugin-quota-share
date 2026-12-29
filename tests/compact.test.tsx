@@ -494,6 +494,11 @@ it("does not round a 1999:1 activity split to the entire plan", () => {
     peers: [{ ...peer(1, null), tokens: 1 }],
   };
   expect(text(render([row]))).toContain("Plan by activity Me ≈&lt;100% P1 ≈&lt;0.1%");
+  const nav = badge(data([row]));
+  expect(nav?.text).toBe("≈<100%");
+  expect(nav?.label).toContain("Mine ≈<100% by activity");
+  expect(badge(data([{ ...codex, total: 100, personalUsed: 99.5 }]))?.text).toBe("≈<100%");
+  expect(badge(data([{ ...codex, total: 100, personalUsed: 100 }]))?.text).toBe("≈100%");
 });
 
 it("uses the same activity basis for Hermes as for members in a partial report", () => {
