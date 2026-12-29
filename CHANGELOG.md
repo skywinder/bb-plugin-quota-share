@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.13 — 2026-12-30
+
+### Usage in percentages
+
+- The sidebar, Provider Usage summary, dashboard, tooltips, history, model and session details now use percentages. When individual estimates are missing or inconsistent, **Plan by activity** may divide the provider total in proportion to recorded activity. The ≈ label marks this approximation. The dashboard presents **Recorded activity** separately. Cost varies by model and cache use. These display estimates never control pauses.
+- The interface distinguishes new activity from a saved zero, flags delayed reports and skips expired Hub periods. The sidebar icon has higher contrast in light and dark themes.
+- Hub operators can run `node cli.mjs diagnostics 2` for two hours of upload and estimation diagnostics. The upgraded Hub stores up to seven days of five-minute aggregates and prunes them on sync.
+
+### Upgrade
+
+Update an existing Store or Git installation in place with `bb plugin update quota-share-peers --range '^0.11.13'`. BB 0.52.0 and later are supported. Existing Hub connections continue to work. Upgrade the Hub separately to use diagnostics.
+
+Moving from the local Astra plugin? **Disable Astra before installing the Store version.** Follow the [one-time migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/docs/GUIDE.md#move-from-astra) to copy history, settings and Hub pairing. The helper requires an unused destination. Each browser imports Astra display choices if it has no existing Store preferences.
+
+[Compare 0.11.8 with 0.11.13](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.8...v0.11.13)
+
 ## 0.11.8 — 2026-12-29
 
 ### Provider Usage
