@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Action, Pause, Policy, Session, Stat } from "../types.js";
 import { displayModel, weightedUnits } from "../weights.js";
 import { TokenMix } from "./TokenMix.js";
-import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
+import { dateTime, percent, portionPercent, ratio } from "./format.js";
 
 export type Act = (action: Action) => Promise<void>;
 
@@ -83,7 +83,7 @@ export function usageShares(
   const basis = budget ? "Budget" : "Plan";
   return {
     byPortion,
-    label: byPortion ? basis : byWeight ? "Est. usage" : "My tokens",
+    label: byPortion ? basis : byWeight ? "Est. usage" : "My activity",
     hint: byPortion
       ? (budget
           ? "Share of your full local budget."
@@ -167,7 +167,6 @@ export function Breakdown({
               {label}
               {byPortion && <span className="qs-relative"> (My usage)</span>}
             </span>
-            <span>Tokens</span>
           </div>
           {rows.slice(0, n).map((row) => {
             const session = bySession && sessions ? (row as Session) : null;
@@ -202,7 +201,6 @@ export function Breakdown({
                   ) : (
                     <strong title={value == null ? "No usage estimate yet" : hint}>{relative}</strong>
                   )}
-                  <small>{count(row.tokens)}</small>
                 </summary>
                 <div className="qs-expanded">
                   <TokenMix row={row} />

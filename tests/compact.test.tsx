@@ -96,7 +96,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 it("keeps guest agents outside my quota and omits them when folded", () => {
   const snapshot = { ...data([codex]), guests: [{ name: "Lab", hue: 23, tokens: 12400, requests: 2 }] };
   const html = renderToStaticMarkup(<Mini data={snapshot} open={() => {}} />);
-  expect(text(html)).toContain("Hermes · 7d · Separate Lab 12.4K tok");
+  expect(text(html)).toContain("Hermes · 7d · Separate Lab Active");
   expect(html).toContain("hsl(23 78% 57%)");
   expect(renderToStaticMarkup(<Mini data={snapshot} open={() => {}} initialFold />)).not.toContain("Lab");
 });
@@ -134,7 +134,7 @@ it("keeps provider and personal percentages separate, including overruns and unk
   expect(render([{ ...codex, total: null }])).toContain("aq-missing");
   expect(text(render([{ ...codex, total: null }]))).not.toContain("0%");
   expect(badge(data(many))).toMatchObject({ text: "≈72%", tone: "critical" });
-  expect(badge(data(many))?.label).toBe("Codex 7d · Paused · ≈71.9%/50% · Plan 97%");
+  expect(badge(data(many))?.label).toBe("Codex 7d · Paused · Mine ≈71.9% · Plan 97%");
   expect(badge(data([{ ...codex, stale: true }]))?.text).toBe("!");
   expect(badge(data([]))).toBeNull();
 });
@@ -144,7 +144,8 @@ it("keeps one urgent row and its own reset when folded, preserves every row in t
   expect(html.match(/<button [^>]*class="aq-line/g)).toHaveLength(1);
   expect(text(html)).toContain("Reset · Codex 7d");
   const mini = renderToStaticMarkup(<Mini data={data(many)} open={() => {}} />);
-  expect(text(mini)).toContain("≈71.9% of 50%");
+  expect(text(mini)).toContain("≈71.9%");
+  expect(mini).not.toContain("of 50%");
   expect(mini).toContain('aria-label="Collapse"');
   expect(mini).not.toMatch(/NaN|Infinity|weekly|private-thread/);
 });
@@ -182,10 +183,10 @@ it("keeps the BB rail and meter hovers short without discarding accessible detai
     warning: true,
     tokens: 903395468,
   };
-  const label = "Codex 7d · ≈82.6%/85% · Plan 99%";
+  const label = "Codex 7d · Mine ≈82.6% · Plan 99%";
   expect(badge(data([w]))).toMatchObject({ label, tone: "warning" });
   expect(render([w])).toContain('title="' + label + '"');
-  expect(render([w])).toContain("903,395,468 tokens");
+  expect(render([w])).not.toContain("903,395,468");
   const mini = renderToStaticMarkup(<Mini data={data([w])} open={() => {}} />);
   for (const [, value] of mini.matchAll(/title="([^"]*)"/g)) {
     expect(value.length).toBeLessThan(48);
@@ -204,7 +205,7 @@ it("keeps missing, stale, duplicate-account and budget hovers distinct", () => {
     source: "budget" as const,
     total: null,
   };
-  expect(badge(data([fixed]))?.label).toBe("Codex 7d · Budget 71.9%/50%");
+  expect(badge(data([fixed]))?.label).toBe("Codex 7d · Budget 71.9%");
   const pair = data([fixed, { ...fixed, id: "other", subscription: "two" }]);
   expect(badge(pair)?.label).toContain("Codex #1 7d");
   expect(render(pair.windows)).toContain('title="Codex #2 7d');
@@ -269,8 +270,12 @@ it("names every person with their own color in the sidebar", () => {
     );
   const html = mini(false);
   expect(html).toContain('class="qs-dot aq-p4"></i><span class="clip">P4</span><strong>≈5%</strong>');
-  expect(html).toContain('class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>—</strong>');
-  expect(mini(true)).not.toContain("Последний");
+  expect(html).toContain(
+    'class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>Waiting</strong>',
+  );
+  const folded = mini(true);
+  expect(folded).not.toContain("Последний");
+  expect(text(folded)).toContain("P0 ≈1% P1 ≈2% P2 ≈3% P3 ≈4% P4 ≈5% P5 ≈6%");
 });
 
 it("never mixes token budgets with plan ticks or assigns usage to missing data", () => {
@@ -294,19 +299,50 @@ const disputed: CompactWindow = {
   peers: [{ ...peer(1, 15), tokens: 30000 }, peer(2, null)],
 };
 
-it("colors the actual plan fill by reported tokens when estimates disagree or are pending", () => {
+it("shows one plan-based legend when member prices conflict or are missing", () => {
   for (const folded of [true, false]) {
-    for (const me of [36, null]) {
-      const html = render([{ ...disputed, me }], folded);
-      expect(text(html)).toContain("Colors by reported tokens");
-      expect(html).toContain('class="aq-me" title="Me · 60,000 tokens" style="width:24%"');
-      expect(html).toContain('class="aq-source-2" title="Hermes · 10,000 tokens" style="width:4%"');
-      expect(html).toContain('class="aq-p1" title="P1 · 30,000 tokens" style="width:12%"');
+    for (const [me, used] of [
+      [36, 15],
+      [null, null],
+    ]) {
+      const html = render(
+        [{ ...disputed, me, peers: [{ ...disputed.peers![0], used }, peer(2, null)] }],
+        folded,
+      );
+      expect(text(html)).toContain("Plan by activity Me ≈24% Hermes ≈4% P1 ≈12%");
+      expect(html).toContain('class="aq-me" title="Me ≈24% of plan by activity" style="width:24%"');
+      expect(html).toContain('class="aq-source-2" title="Hermes ≈4% of plan by activity" style="width:4%"');
+      expect(html).toContain('class="aq-p1" title="P1 ≈12% of plan by activity" style="width:12%"');
+      expect(html).toMatch(/aria-label="[^"]*Plan by activity[^"]*Me ≈24%[^"]*Hermes ≈4%[^"]*P1 ≈12%/);
       expect(html).not.toContain('class="aq-p2"');
       expect(html).toContain('class="aq-mark" style="left:50%"');
       expect(html).toContain(">40%</span>");
-      expect(text(html)).toContain("30K tok");
+      expect(text(html).match(/Me |Hermes |P1 /g)).toHaveLength(3);
+      expect(html).not.toMatch(/Recorded activity|Plan estimates|≈36%|≈15%|Me —|P1 —/);
+      expect(html).not.toMatch(/60,000|30K tok/);
     }
+  }
+});
+
+it("uses activity for incomplete prices and keeps a complete split within meter rounding", () => {
+  const row = {
+    ...disputed,
+    blocked: false,
+    total: 20,
+    me: 15,
+    invitedCap: 85,
+    hermesTokens: 0,
+    peers: [{ ...peer(1, null), tokens: 40000, cap: 15 }],
+  };
+  for (const folded of [true, false]) {
+    const html = render([row], folded);
+    expect(html).toContain('class="aq-me" title="Me ≈12% of plan by activity" style="width:12%"');
+    expect(text(html)).toContain("Plan by activity Me ≈12% P1 ≈8%");
+    expect(html).not.toMatch(/Plan estimates|≈15%|of 15%|of 85%|of my cap/);
+    const rounded = render([{ ...row, me: 12, peers: [{ ...row.peers[0], used: 8.3 }] }], folded);
+    expect(rounded).not.toContain("Plan by activity");
+    expect(rounded).toContain('class="aq-p1" title="P1 ≈8.3%"');
+    expect(text(rounded)).toContain("Me ≈12% P1 ≈8.3%");
   }
 });
 
@@ -323,9 +359,9 @@ it("uses the same extra colors for bar segments and member dots", () => {
 
 it("includes the last fresh poll but skips a late or future poll", () => {
   const view = (age: number) => render([{ ...disputed, start: now - 300000, asOf: now - age }]);
-  expect(view(180000)).toContain("Colors by reported tokens");
-  expect(view(180001)).not.toContain("Colors by reported tokens");
-  expect(view(-1)).not.toContain("Colors by reported tokens");
+  expect(view(180000)).toContain("Plan by activity");
+  expect(view(180001)).not.toContain("Plan by activity");
+  expect(view(-1)).not.toContain("Plan by activity");
 });
 
 it("keeps a partial split with a valid sum when the app subtotals do not agree", () => {
@@ -337,22 +373,22 @@ it("keeps a partial split with a valid sum when the app subtotals do not agree",
       apps: { bb: 10, desktop: 5, hermes: 2 },
     },
   ]);
-  expect(html).not.toContain("Colors by reported tokens");
+  expect(html).not.toContain("Plan by activity");
   expect(html).toContain('class="aq-me" title="Me ≈20%" style="width:20%"');
   expect(html).toContain('class="aq-p1" title="P1 ≈15%" style="width:15%"');
   expect(html).toContain('class="aq-unknown" style="width:5%"');
 });
 
 it("marks delayed token reports and excludes reports outside the period", () => {
-  expect(text(render([{ ...disputed, tokenReportState: "delayed" }], true))).toContain(
-    "Colors by reported tokens · Reports delayed",
-  );
-  expect(render([{ ...disputed, tokenReportState: "invalid" }])).not.toContain("Colors by reported tokens");
+  const delayed = render([{ ...disputed, tokenReportState: "delayed" }], true);
+  expect(text(delayed)).toContain("Reports delayed");
+  expect(delayed).not.toContain("Plan by activity");
+  expect(render([{ ...disputed, tokenReportState: "invalid" }])).not.toContain("Plan by activity");
 });
 
 it("never repaints valid, dated or unrelated readings from today's token ratios", () => {
   for (const change of [
-    { me: 20, others: 5 },
+    { me: 20, others: 5, hermesTokens: 0 },
     { savedAt: now - 10000, me: 20, latestTotal: 50 },
     { stale: true },
     { end: now },
@@ -364,7 +400,7 @@ it("never repaints valid, dated or unrelated readings from today's token ratios"
     { split: "incompatible" as const },
     { peers: [], hermesTokens: 0 },
   ]) {
-    expect(render([{ ...disputed, ...change }])).not.toContain("Colors by reported tokens");
+    expect(render([{ ...disputed, ...change }])).not.toContain("Plan by activity");
   }
 });
 
@@ -385,7 +421,7 @@ it("keeps the shared legend visible with no report and separates my local share 
     peers: [{ name: "Sam", used: null, cap: 15, color: 0 }],
   };
   const html = render([row]);
-  expect(text(html)).toContain("Me (local) ≈1.6% of 85% Sam — of 15% Others ≈4.4%");
+  expect(text(html)).toContain("Me (local) ≈1.6% Sam Waiting Others ≈4.4%");
   expect(html).toContain('class="aq-rest" style="width:4.39%"');
   expect(text(render([row], true))).toContain("Me (local) ≈1.6% Others ≈4.4%");
   expect(text(render([{ ...row, stale: true }]))).not.toContain("≈1.6%");
@@ -441,7 +477,7 @@ it("shows saved shares and an always-visible refresh control, even in the folded
   expect(local).not.toContain("Waiting for update");
 });
 
-it("shows token counts directly when a percentage is missing and shows priced Hermes separately", () => {
+it("uses the same activity basis for Hermes as for members in a partial report", () => {
   const w = {
     ...codex,
     shared: true,
@@ -451,11 +487,12 @@ it("shows token counts directly when a percentage is missing and shows priced He
     split: "waiting" as const,
     peers: [{ ...peer(1, null), tokens: 66000000, cap: 15 }, peer(2, null)],
   };
-  const html = render([w]);
-  expect(text(html)).toContain("Hermes 17M tok · ≈1.15% P1 66M tok · cap 15% P2 —");
-  expect(text(html)).toContain("Me 78M tok · cap 50%");
-  expect(html).toContain("P1 66,000,000 tokens");
-  expect(text(render([w], true))).toContain("Hermes 17M tok");
+  for (const folded of [false, true]) {
+    const html = render([w], folded);
+    expect(text(html)).toContain("Plan by activity Me ≈47% Hermes ≈10.2% P1 ≈39.8%");
+    expect(text(html).match(/Hermes/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Recorded activity|Plan estimates|≈1.15%|66,000,000|P2 —/);
+  }
 });
 
 it("keeps separate calibrated device, Hermes and member percentages even when folded", () => {
@@ -472,9 +509,88 @@ it("keeps separate calibrated device, Hermes and member percentages even when fo
     split: "waiting" as const,
   };
   for (const folded of [false, true]) {
-    const html = text(render([row], folded));
-    expect(html).toContain("Sky ≈18.5% Hermes ≈1.25% P1 ≈2.75% Others ≈1.5%");
-    expect(html).not.toMatch(/pending|19.75%/i);
-    if (!folded) expect(html).toContain("78M tokens");
+    const html = render([row], folded);
+    expect(text(html)).toContain("Sky ≈18.5% Hermes ≈1.25% P1 ≈2.75% Others ≈1.5%");
+    expect(text(html)).not.toMatch(/pending|19.75%/i);
+    expect(html).not.toContain("78M tokens");
+    expect(html).toMatch(/aria-label="[^"]*Hermes ≈1\.25%[^"]*P1 ≈2\.75%/);
+  }
+});
+
+it("splits a 60% plan reading into two 30% estimates for equal activity", () => {
+  const w = {
+    ...disputed,
+    total: 60,
+    me: null,
+    hermesTokens: 0,
+    tokens: 40_000,
+    peers: [{ ...peer(0, null), tokens: 40_000 }],
+  };
+  const html = render([w]);
+  expect(html).toContain('title="Me ≈30% of plan by activity" style="width:30%"');
+  expect(html).toContain('title="P0 ≈30% of plan by activity" style="width:30%"');
+  expect(text(html)).toContain("Plan by activity Me ≈30% P0 ≈30%");
+  expect(html).not.toMatch(/Me 50%|P0 50%|40,000|40K|Recorded activity/);
+});
+
+it("marks new activity separately from a dated zero, even folded", () => {
+  const row = {
+    ...disputed,
+    savedAt: now - 10_000,
+    me: 12,
+    others: 28,
+    hermesTokens: 0,
+    peers: [{ ...peer(0, 0), newActivity: true }],
+  };
+  for (const folded of [false, true]) {
+    const html = render([row], folded);
+    expect(text(html)).toContain("P0 New activity");
+    expect(text(html)).toContain("Last reading");
+    expect(html).not.toMatch(/P0 0%|Plan by activity/);
+  }
+});
+
+it("shows Sky and Avd against the whole plan in the compact legend, tooltips and accessible name", () => {
+  const row = {
+    ...disputed,
+    total: 12,
+    selfName: "Sky",
+    me: null,
+    tokens: 50_000,
+    hermesTokens: 0,
+    peers: [{ name: "Avd", color: 1, used: null, tokens: 10_000, cap: 15 }],
+  };
+  for (const folded of [false, true]) {
+    const html = render([row], folded);
+    expect(text(html)).toContain("Plan by activity Sky ≈10% Avd ≈2%");
+    expect(html).toMatch(/aria-label="[^"]*Plan by activity[^"]*Sky ≈10%[^"]*Avd ≈2%/);
+    for (const [name, share] of [
+      ["Sky", 10],
+      ["Avd", 2],
+    ] as const) {
+      const segment = html.match(
+        new RegExp('title="' + name + " ≈" + share + '% of plan by activity" style="width:([0-9.]+)%'),
+      );
+      expect(Number(segment?.[1])).toBeCloseTo(share);
+    }
+    expect(html).not.toMatch(/83\.3%|16\.7%|Recorded activity|of 15%/);
+  }
+});
+
+it("keeps an estimate marker on small nonzero plan shares in both rail modes", () => {
+  const row = {
+    ...disputed,
+    total: 5,
+    me: null,
+    tokens: 99_000,
+    hermesTokens: 0,
+    peers: [{ ...peer(1, null), tokens: 1000 }],
+  };
+  for (const folded of [false, true]) {
+    const html = render([row], folded);
+    expect(text(html)).toContain("P1 ≈&lt;0.1%");
+    expect(html).toContain('title="P1 ≈&lt;0.1% of plan by activity" style="width:0.05%"');
+    expect(html).toMatch(/aria-label="[^"]*P1 ≈&lt;0\.1%/);
+    expect(html).not.toMatch(/P1 ≈?0%|P1 1%|P1 —/);
   }
 });

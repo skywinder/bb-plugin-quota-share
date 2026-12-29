@@ -29,7 +29,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { panelUsage, tokenReportState, waitingPeers } from "./distribution.js";
+import { hermesEstimate, panelUsage, tokenReportState, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -258,6 +258,7 @@ const compact = z.strictObject({
                 used: nullable,
                 tokens: amount.optional(),
                 cap: amount.optional(),
+                newActivity: z.boolean().optional(),
                 assumedAstra: z.boolean().optional(),
               })
               .strict(),
@@ -290,6 +291,7 @@ const dashboard = z.object({
           at: amount,
           total: amount.max(100),
           shares: z.array(amount.max(100)),
+          counts: z.array(amount).optional(),
           apps: appShares.optional(),
         })
         .optional(),
@@ -600,16 +602,18 @@ export default async function plugin(bb: BbPluginApi) {
       windows: visible.map((w) => {
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
-        const reportState = !saved && tokenReportState(w, now);
+        const reportState = !saved && (hub?.error ? "invalid" : tokenReportState(w, now));
         const apps = saved ? saved.apps : w.apps;
+        const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
         const people = [
-          ...peers.map(({ name, color, used, tokens, cap, assumedAstra }) => ({
-            name,
-            color,
-            used,
-            tokens,
-            cap,
-            ...(!saved && used != null && assumedAstra && { assumedAstra: true }),
+          ...peers.map((p) => ({
+            name: p.name,
+            color: p.color,
+            used: p.used,
+            tokens: p.tokens,
+            cap: p.cap,
+            ...("newActivity" in p && p.newActivity && { newActivity: true }),
+            ...(!saved && p.used != null && p.assumedAstra && { assumedAstra: true }),
           })),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
             name,
@@ -622,17 +626,10 @@ export default async function plugin(bb: BbPluginApi) {
           ...windowSummary.parse(w),
           ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
           ...(reportState && { tokenReportState: reportState }),
-          ...("assumedAstra" in d && d.assumedAstra && { assumedAstra: true }),
+          ...("assumedAstra" in d && d.assumedAstra === true && { assumedAstra: true }),
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
-          ...(!saved &&
-            !hub?.error &&
-            !w.stale &&
-            w.remoteUsage?.estimate != null &&
-            w.members.some(
-              (m) =>
-                m.member === hub?.member && m.lastSeen && m.lastSeen <= now && now - m.lastSeen <= 120_000,
-            ) && { hermesEstimate: w.remoteUsage.estimate }),
+          ...(hermes != null && { hermesEstimate: hermes }),
           ...(apps &&
             me != null && {
               apps: {

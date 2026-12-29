@@ -1,7 +1,8 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
-import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
+import { recordedActivityShares } from "../distribution.js";
+import { dateTime, percent, portionPercent, ratio } from "./format.js";
 
 type Row = CompactWindow | QuotaWindow;
 type Group = { id: string; name: string; rows: Row[]; hint?: string };
@@ -125,6 +126,7 @@ function syncLabel(w: Row, now: number) {
       ("latestTotal" in w && w.latestTotal != null ? " · Now " + percent(w.latestTotal) : "")
     );
   }
+  if ("tokenReportState" in w && w.tokenReportState === "delayed" && !old(w, now)) return "Reports delayed";
   return readingStatus(w, now, w.shared && "me" in w && w.me == null);
 }
 const partial = (w: Row) =>
@@ -133,7 +135,7 @@ const low = (w: Row) =>
   w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
 const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
 const amount = (w: Row) =>
-  "me" in w && (w.savedAt || w.modelEstimate || (w.split === "waiting" && w.me != null))
+  "me" in w && w.shared && w.source !== "budget"
     ? w.me
     : (w.localEstimate ?? (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed));
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
@@ -146,7 +148,7 @@ const goal = (w: Row) =>
     : "plan";
 // BB already prefixes the rail tooltip with the panel title. Keep hover
 // text small, with the full reading available to screen readers and in Details.
-function summary(w: Row, now: number, hint?: string) {
+function summary(w: Row, now: number, hint?: string, byActivity = false) {
   const { family, period } = periodName(w);
   const name = [family || providerName(w.provider), hint, period].filter(Boolean).join(" ");
   const label = name.length > 25 ? name.slice(0, 24) + "…" : name;
@@ -154,36 +156,21 @@ function summary(w: Row, now: number, hint?: string) {
   const parts = [label, state];
   if (expired(w, now) || old(w, now)) parts.push("Stale");
   else {
-    if (amount(w) != null)
+    if (!byActivity && amount(w) != null)
       parts.push(
-        (w.source === "budget" ? "Budget " : w.apps?.hermes != null ? "Incl. Hermes " : "") +
-          own(w) +
-          "/" +
-          percent(w.cap),
+        (w.source === "budget" ? "Budget " : w.apps?.hermes != null ? "Incl. Hermes " : "Mine ") + own(w),
       );
     if (w.total != null) parts.push("Plan " + percent(planTotal(w)));
-    if (amount(w) == null && w.total == null) parts.push(w.tokens ? shortCount(w.tokens) + " tok" : "—");
   }
   if (savedTime(w, now)) parts.push(syncLabel(w, now)!);
   return parts.filter(Boolean).join(" · ");
 }
-function description(w: Row, now: number) {
+function description(w: Row, now: number, byActivity: boolean) {
   return [
     providerName(w.provider) + " · " + w.label,
     w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
     w.total == null ? "No provider reading" : "Plan " + percent(planTotal(w)),
-    amount(w) != null &&
-      "Mine " +
-        own(w) +
-        " of " +
-        percent(w.cap) +
-        " " +
-        goal(w) +
-        " (" +
-        percent(ownRatio(w), w.source !== "budget") +
-        " of my cap)",
-    w.allowance !== w.cap && "Device cap " + percent(w.allowance),
-    count(w.tokens) + " tokens",
+    !byActivity && amount(w) != null && "Mine " + own(w) + " of " + goal(w),
     w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset —",
     syncLabel(w, now),
     old(w, now) && "Stale",
@@ -241,7 +228,11 @@ export function ColorDot({ color }: { color: string | number }) {
     />
   );
 }
-export type Part = { value: number | null; app?: string; person?: Pick<Person, "name" | "color"> };
+export type Part = {
+  value: number | null;
+  app?: string;
+  person?: Pick<Person, "name" | "color">;
+};
 export const guestColor = (hue: number) => "hsl(" + hue + " 78% 57%)";
 const appRows = (apps: AppShares) => [
   { app: "BB", value: apps.bb },
@@ -290,22 +281,69 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
   );
 }
 
-type TokenPart = Pick<Part, "person" | "app"> & { tokens: number };
-const tokenLabel = "Colors by reported tokens";
+const meterTolerance = (total: number) => (total > 0 && Number.isInteger(total) ? 0.5 : 1e-6);
 
-// Keep the plan meter and its tick on their original scale. When percentages
-// cannot describe the fill, only the relative colors use the recorded counts.
+export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number) {
+  const linked = separateHermes(me, apps);
+  if (linked) return linked;
+  // A separately calibrated agent already counts toward its member's total.
+  if (hermesEstimate != null && (me == null || me >= hermesEstimate))
+    return { local: me == null ? null : me - hermesEstimate, hermes: hermesEstimate };
+  return { local: me, hermes: null };
+}
+
+type ActivityPart = { name: string; color: string | number; share: number; planPoints: number };
+const activityLabel = "Recorded activity";
+const planByActivity = "Plan by activity";
+const activityHint =
+  "Estimated share of the full plan based on recorded activity. Model and cache costs vary.";
+
+export function ActivityLegend({ activity }: { activity: ActivityPart[] }) {
+  return (
+    <>
+      <small className="aq-stamp">{activityLabel}</small>
+      <span className="qs-stats qs-activity" role="group" aria-label={activityLabel}>
+        {activity.map(({ name, color, share }, i) => (
+          <span key={i}>
+            <ColorDot color={color} />
+            <span className="clip">{name}</span> <strong>{percent(share)}</strong>
+          </span>
+        ))}
+      </span>
+    </>
+  );
+}
+
 type BarReading = Pick<
   CompactWindow,
-  "me" | "peers" | "apps" | "savedAt" | "memberTokens" | "hermesTokens" | "tokenReportState"
+  | "me"
+  | "selfName"
+  | "peers"
+  | "apps"
+  | "savedAt"
+  | "memberTokens"
+  | "hermesTokens"
+  | "hermesEstimate"
+  | "tokenReportState"
 >;
-export function barBreakdown(w: Row, now: number, reading: BarReading) {
+export function barBreakdown(
+  w: Row,
+  now: number,
+  reading: BarReading,
+): {
+  parts: Part[];
+  activity?: ActivityPart[];
+} {
   const { me, peers = [], apps, savedAt, memberTokens: local = w.tokens, hermesTokens: hermes } = reading;
-  const parts =
-    w.source === "budget" ? [] : [...myParts(me, apps), ...peers.map((p) => ({ value: p.used, person: p }))];
+  const plan = planComponents(me, apps, reading.hermesEstimate);
+  const mine =
+    plan.hermes != null && !apps
+      ? [{ value: plan.local }, { app: "Hermes", value: plan.hermes }]
+      : myParts(me, apps);
+  const parts = w.source === "budget" ? [] : [...mine, ...peers.map((p) => ({ value: p.used, person: p }))];
   if (
     !w.shared ||
-    reading.tokenReportState === "invalid" ||
+    reading.tokenReportState != null ||
     savedAt != null ||
     w.source === "budget" ||
     w.split === "incompatible" ||
@@ -317,37 +355,42 @@ export function barBreakdown(w: Row, now: number, reading: BarReading) {
     w.asOf < w.start ||
     w.asOf > now ||
     now - w.asOf > 180000 ||
-    !w.total ||
-    w.total < 0 ||
+    w.total == null ||
+    w.total <= 0 ||
     w.total > 100
   )
     return { parts };
 
+  // The footer and its colors use the same full-plan denominator. The
+  // detailed view keeps activity shares and independent readings separate.
   const sum = parts.reduce((n, p) => n + (p.value ?? 0), 0);
-  const pending =
-    w.split != null &&
-    ((local > 0 && !me) ||
-      peers.some((p) => p.tokens && !p.used) ||
-      (hermes && !separateHermes(me, apps)?.hermes && !peers.some((p) => p.used)));
-  if (!pending && sum > 0 && sum <= w.total + 1e-6) return { parts };
-  // Local counts exclude the linked agent. Standalone guests and seats with
-  // no report for this period never enter this list.
-  const tokenParts: TokenPart[] = [
-    { tokens: local },
-    { app: "Hermes", tokens: hermes ?? 0 },
-    ...peers.map((p) => ({ person: p, tokens: p.tokens ?? 0 })),
-  ].filter((p) => Number.isSafeInteger(p.tokens) && p.tokens > 0);
-  if (tokenParts.length < 2) return { parts };
-  const caption = tokenLabel + (reading.tokenReportState === "delayed" ? " · Reports delayed" : "");
-  return { parts, tokenParts, caption };
+  const missing =
+    (local > 0 && plan.local == null) ||
+    (hermes && plan.hermes == null && (me == null || !apps)) ||
+    peers.some((p) => p.tokens && p.used == null);
+  if (!missing && sum <= w.total + meterTolerance(w.total)) return { parts };
+  const shares = recordedActivityShares([local, hermes ?? 0, ...peers.map((p) => p.tokens ?? 0)]);
+  if (!shares) return { parts };
+  const people = [
+    { name: reading.selfName ?? "Me", color: "aq-me" },
+    { name: "Hermes", color: "aq-source-2" },
+    ...peers,
+  ];
+  const total = w.total;
+  const activity = shares.flatMap((share, i) =>
+    share == null
+      ? []
+      : [{ name: people[i].name, color: people[i].color, share, planPoints: total * (share / 100) }],
+  );
+  return { parts, activity };
 }
 
 export function UsageBar({
   total,
   latestTotal,
   parts = [],
-  tokenParts,
-  caption,
+  activity,
+  activityUnit = "activity",
   selfName = "Me",
   attributed = false,
   cap,
@@ -357,8 +400,8 @@ export function UsageBar({
   total: number | null;
   latestTotal?: number;
   parts?: Part[];
-  tokenParts?: TokenPart[];
-  caption?: string;
+  activity?: ActivityPart[];
+  activityUnit?: "plan" | "activity";
   selfName?: string;
   attributed?: boolean;
   cap: number | null;
@@ -370,13 +413,31 @@ export function UsageBar({
   // Keep the full dated split intact and draw only the increase in lime green.
   // Never assign new usage to members from an earlier reading.
   const current = latestTotal != null && latestTotal > end ? bounded(latestTotal) : end;
-  const tokens = tokenParts?.reduce((n, p) => n + p.tokens, 0);
-  const shares: (Part & { tokens?: number })[] =
-    tokens && tokenParts
-      ? tokenParts.map((p) => ({ ...p, value: end * (p.tokens / tokens) }))
-      : parts.filter((p) => p.value !== null && Number.isFinite(p.value) && p.value > 0);
-  const sum = shares.reduce((n, p) => n + p.value!, 0);
-  const fits = sum <= end + 1e-6;
+  const shares = activity
+    ? activity.map(({ name, color, share, planPoints }) => ({
+        color,
+        title:
+          name +
+          " " +
+          (activityUnit === "plan"
+            ? percent(planPoints, true) + " of plan by activity"
+            : percent(share) + " of recorded activity"),
+        width: planPoints,
+      }))
+    : parts.flatMap((p) =>
+        p.value != null && Number.isFinite(p.value) && p.value > 0
+          ? [
+              {
+                color: p.person?.color ?? (p.app === "Hermes" ? "aq-source-2" : "aq-me"),
+                title: (p.app ?? p.person?.name ?? selfName) + " " + percent(p.value, true),
+                width: p.value,
+              },
+            ]
+          : [],
+      );
+  const sum = shares.reduce((n, p) => n + p.width, 0);
+  const fits = sum <= end + meterTolerance(end);
+  const scale = sum > end ? end / sum : 1;
   const left = fits ? Math.max(0, end - sum) : end;
   const meter = !!label && known;
   return (
@@ -388,7 +449,9 @@ export function UsageBar({
       aria-valuemin={meter ? 0 : undefined}
       aria-valuemax={meter ? 100 : undefined}
       aria-valuenow={meter ? current : undefined}
-      aria-valuetext={meter ? percent(current) + (caption ? " · " + caption : "") : undefined}
+      aria-valuetext={
+        meter ? percent(current) + (activity ? " · Colors by recorded activity" : "") : undefined
+      }
     >
       {known && (
         <span className="aq-fill">
@@ -396,14 +459,12 @@ export function UsageBar({
             shares.map((p, i) => (
               <i
                 key={i}
-                className={
-                  p.person ? personClass(p.person.color) : p.app === "Hermes" ? "aq-source-2" : "aq-me"
-                }
-                title={
-                  (p.app ?? p.person?.name ?? selfName) +
-                  (p.tokens != null ? " · " + count(p.tokens) + " tokens" : " " + percent(p.value, true))
-                }
-                style={{ width: p.value + "%", background: extraColor(p.person?.color) }}
+                className={typeof p.color === "number" ? personClass(p.color) : p.color}
+                title={p.title}
+                style={{
+                  width: p.width * scale + "%",
+                  background: typeof p.color === "number" ? extraColor(p.color) : undefined,
+                }}
               />
             ))}
           {left > 1e-6 && (
@@ -428,80 +489,50 @@ export function UsageBar({
   );
 }
 
-function SharedUsage({ w, folded, byTokens }: { w: CompactWindow; folded: boolean; byTokens: boolean }) {
+function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]) {
+  // A single breakdown per compact row. This projection is for display
+  // only and never replaces the member readings used by quota controls.
+  if (activity)
+    return activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) }));
   const plan = w.source !== "budget" && w.total != null;
-  const separate = (plan && separateHermes(w.me, w.apps)) || undefined;
-  const item = (
-    key: string,
-    color: string | number,
-    name: string,
-    used: number | null,
-    cap?: number,
-    tokens?: number,
-  ) => (
-    <span key={key} title={tokens == null ? undefined : count(tokens) + " tokens"}>
-      <ColorDot color={color} />
-      <span className="clip">{name}</span>
-      <strong>
-        {(used == null || byTokens) && tokens != null
-          ? shortCount(tokens) + " tok"
-          : w.modelEstimate || separate || key === "hermes"
-            ? portionPercent(used, true)
-            : percent(used, true)}
-        {byTokens && tokens != null && !folded && used != null && (
-          <span> · {portionPercent(used, true)}</span>
-        )}
-        {!folded && cap != null && (
-          <span>
-            {used == null && tokens != null ? " · cap " : " of "}
-            {percent(cap)}
-          </span>
-        )}
-      </strong>
-    </span>
-  );
-  return (
-    <span className={"aq-people" + (folded ? " aq-folded" : "")}>
-      {plan &&
-        item(
-          "me",
+  const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
+  const item = (color: string | number, name: string, used: number | null, status = "Pending") => {
+    const value =
+      used == null
+        ? status
+        : w.modelEstimate || hermes != null
+          ? portionPercent(used, true)
+          : percent(used, true);
+    return [{ color, name, value }];
+  };
+  return [
+    ...(plan
+      ? item(
           "aq-me",
           (w.selfName ?? "Me") +
-            (byTokens && folded
-              ? ""
-              : w.assumedAstra
-                ? " · Astra assumed"
-                : w.localEstimate != null && !w.savedAt
-                  ? " (local)"
-                  : ""),
-          separate?.local ?? w.me,
-          separate ? undefined : w.cap,
-          w.memberTokens ?? w.tokens,
-        )}
-      {!folded && plan && !separate && <AppList apps={w.apps} me={w.me} />}
-      {(separate || (w.hermesTokens != null && (byTokens || (!folded && w.apps?.hermes == null)))) &&
-        item(
-          "hermes",
-          "aq-source-2",
-          "Hermes",
-          separate?.hermes ?? w.hermesEstimate ?? null,
-          undefined,
-          w.hermesTokens,
-        )}
-      {(!folded || separate || w.modelEstimate || byTokens) &&
-        w.peers?.map((p, i) =>
-          item(
-            "peer" + i,
+            (w.assumedAstra
+              ? " · Astra assumed"
+              : w.partialLocal || w.localEstimate != null
+                ? " (local)"
+                : ""),
+          local,
+        )
+      : []),
+    ...(hermes != null || (!folded && (w.hermesTokens ?? 0) > 0 && !w.savedAt)
+      ? item("aq-source-2", "Hermes", hermes)
+      : []),
+    ...(w.peers ?? []).flatMap((p) =>
+      !folded || p.used != null || hermes != null || w.modelEstimate || p.newActivity
+        ? item(
             p.color,
-            p.name + (p.assumedAstra && (!byTokens || !folded) ? " · Astra assumed" : ""),
-            p.used,
-            separate ? undefined : p.cap,
-            p.tokens,
-          ),
-        )}
-      {plan && !byTokens && w.others != null && item("rest", "aq-rest", "Others", w.others)}
-    </span>
-  );
+            p.name + (p.assumedAstra ? " · Astra assumed" : ""),
+            p.newActivity ? null : p.used,
+            p.newActivity ? "New activity" : p.tokens == null ? "Waiting" : "Pending",
+          )
+        : [],
+    ),
+    ...(plan && w.others != null ? item("aq-rest", "Others", w.others) : []),
+  ];
 }
 
 type GridProps = {
@@ -543,53 +574,21 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   : w.warning || (value != null && value >= 85)
                     ? "warn"
                     : "good";
-              const detail = description(w, now);
               const plan = w.source !== "budget" && value != null;
               const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
               const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
+              const detail = description(w, now, !!bar.activity);
               const selfName = "selfName" in w ? w.selfName : undefined;
-              const byTokens = !!bar.tokenParts;
-              const shares = bar.tokenParts
-                ? [
-                    bar.caption,
-                    ...bar.tokenParts.map(
-                      (p) =>
-                        (p.person?.name ?? p.app ?? selfName ?? "Me") + " " + count(p.tokens) + " tokens",
-                    ),
-                  ]
-                : shared
-                  ? [
-                      ...(!folded && w.apps && plan
-                        ? myParts(w.me, w.apps).flatMap((r) =>
-                            r.app ? [r.app + " " + percent(r.value, true)] : [],
-                          )
-                        : []),
-                      ...(folded ? [] : (w.peers ?? [])).map(
-                        (p) =>
-                          p.name +
-                          " " +
-                          (p.used == null && p.tokens != null
-                            ? count(p.tokens) + " tokens"
-                            : percent(p.used, true)),
-                      ),
-                      ...(!folded && w.hermesTokens != null && w.apps?.hermes == null
-                        ? [
-                            "Hermes " +
-                              (w.hermesEstimate != null
-                                ? portionPercent(w.hermesEstimate, true) + " · "
-                                : "") +
-                              count(w.hermesTokens) +
-                              " tokens",
-                          ]
-                        : []),
-                      ...(plan ? ["Others " + percent(w.others, true)] : []),
-                    ]
-                  : [];
+              const legend = shared ? planLegend(w, folded, bar.activity) : [];
+              const shares = [
+                ...(bar.activity ? [planByActivity] : []),
+                ...legend.map((p) => p.name + " " + p.value),
+              ];
               return (
                 <button
                   type="button"
                   key={w.id}
-                  title={summary(w, now, g.hint)}
+                  title={summary(w, now, g.hint, !!bar.activity)}
                   aria-label={[...(g.hint ? [g.hint] : []), detail, ...shares].join(" · ")}
                   className={"aq-line" + (stale ? " aq-old" : shared ? " aq-shared" : "")}
                   onClick={() => onSelect(w.id)}
@@ -622,7 +621,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     total={value == null ? null : w.total}
                     latestTotal={"latestTotal" in w ? w.latestTotal : undefined}
                     {...bar}
-                    attributed={"others" in w && w.others !== null}
+                    activityUnit="plan"
+                    attributed={!bar.activity && "others" in w && w.others !== null}
                     cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
                     tone={tone}
                   />
@@ -630,19 +630,29 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   <span className="aq-time">
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
-                  {byTokens && (
-                    <span className="aq-stamp">
-                      {bar.caption}
-                      {!folded && partial(w) && " · Partial"}
-                    </span>
-                  )}
-                  {shared && <SharedUsage w={w} folded={folded} byTokens={byTokens} />}
-                  {!byTokens && !folded && w.tokens > 0 && (!shared || w.me != null) && (
-                    <span className="aq-stamp">
-                      {shortCount(w.tokens)} tokens
-                      {w.invitedCap != null && " · Hub cap " + percent(w.invitedCap)}
-                      {partial(w) && " · Partial"}
-                    </span>
+                  {legend.length > 0 && (
+                    <>
+                      {bar.activity && (
+                        <small className="aq-stamp" title={activityHint}>
+                          {planByActivity}
+                        </small>
+                      )}
+                      <span
+                        className={"aq-people" + (folded ? " aq-folded" : "")}
+                        title={bar.activity ? activityHint : undefined}
+                      >
+                        {legend.map(({ color, name, value }, i) => (
+                          <span key={i}>
+                            <ColorDot color={color} />
+                            <span className="clip">{name}</span>
+                            <strong>{value}</strong>
+                          </span>
+                        ))}
+                        {!bar.activity && !folded && shared && plan && !separateHermes(w.me, w.apps) && (
+                          <AppList apps={w.apps} me={w.me} />
+                        )}
+                      </span>
+                    </>
                   )}
                   {status && <span className="aq-stamp">{status}</span>}
                 </button>
@@ -667,8 +677,9 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
         )}
         <Info label="Reading the bars">
           The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
-          and the tick is my quota. Lime green shows usage without a breakdown. When marked “Colors by
-          reported tokens”, colors show the mix of recorded tokens. Their cost can vary by model.
+          and the tick is my quota. Lime green shows usage without a breakdown. Plan by activity divides the
+          provider's total in proportion to recorded activity. Each percentage uses the full plan. Costs vary
+          by model and cache use.
           <small>≈ Estimate · — No reading · ! Stale</small>
         </Info>
       </div>
@@ -836,18 +847,12 @@ export function Mini({
         <div className="aq-guests">
           <small>Hermes · 7d · Separate</small>
           {data.guests.map((g, i) => (
-            <button
-              type="button"
-              className="aq-brief"
-              key={i}
-              onClick={() => open()}
-              title={g.name + " · " + count(g.tokens) + " tokens"}
-            >
+            <button type="button" className="aq-brief" key={i} onClick={() => open()} title={g.name}>
               <span className="clip">
                 <i className="qs-dot" style={{ background: guestColor(g.hue) }} />
                 {g.name}
               </span>
-              <small>{g.requests ? shortCount(g.tokens) + " tok" : "Waiting"}</small>
+              <small>{g.requests ? "Active" : "Waiting"}</small>
             </button>
           ))}
         </div>
@@ -862,9 +867,7 @@ export function Mini({
               My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
               {focus.source === "budget" && " budget"}
             </span>
-            <strong className={focus.blocked ? "danger" : ""}>
-              {own(focus)} of {percent(focus.cap)}
-            </strong>
+            <strong className={focus.blocked ? "danger" : ""}>{own(focus)}</strong>
           </button>
         )}
     </div>

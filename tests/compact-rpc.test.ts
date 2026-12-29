@@ -594,3 +594,50 @@ it("recovers the last shared bar after restart without reusing it for pauses or 
   vi.setSystemTime(w.end!);
   expect((await read()).windows[0].savedAt).toBeUndefined();
 });
+
+it.each(["fresh", "delayed"] as const)(
+  "carries a peer's current price or a confirmed increase across compact RPC (%s)",
+  async (state) => {
+    const { bb, ledger, read, now } = fixture();
+    ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+    const w = ledger.windows(now)[0];
+    ledger.set("connection", {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync: now,
+      reportsEnabled: true,
+      names: { "private-friend": "Alex" },
+      error: null,
+    });
+    const seat = { cap: 50, tokens: 100000, used: null, lastSeen: now, models: [] };
+    ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+      pool: "team",
+      window: w.label,
+      end: w.end,
+      cap: 50,
+      deviceShare: 100,
+      allowance: 50,
+      version: 1,
+      split: "waiting",
+      members: [
+        { ...seat, member: "owner", lastSeen: state === "fresh" ? now : now - 121000 },
+        { ...seat, member: "private-friend", ...(state === "fresh" && { independent: 1.46 }) },
+      ],
+      savedSplit: { at: now - 200000, total: 75, shares: [55, 0], counts: [100000, 0] },
+    });
+    await plugin(bb);
+    const rail = (await read()).windows[0];
+    expect(rail.peers).toMatchObject([
+      state === "fresh" ? { name: "Alex", used: 1.46 } : { name: "Alex", used: 0, newActivity: true },
+    ]);
+    if (state === "fresh") {
+      expect(rail.others).toBeNull();
+      expect(rail.savedAt).toBeUndefined();
+    } else {
+      expect(rail.savedAt).toBe(now - 200000);
+      expect(rail.latestTotal).toBe(78);
+    }
+    expect(JSON.stringify(rail)).not.toMatch(/private-|savedSplit|independent/);
+  },
+);

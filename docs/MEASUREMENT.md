@@ -6,6 +6,8 @@ Quota Share keeps raw token counts separate from the percentage charged by a pro
 
 ## Which percentage am I seeing?
 
+The compact **Plan by activity** fallback multiplies the provider's usage by each participant's share of recorded activity. For a 12% meter and a 5-to-1 activity ratio, the footer shows ≈10% and ≈2%. This calculation only affects the display. The dashboard keeps the recorded activity ratio separate from the plan estimates, and the Hub continues to wait for compatible measurements.
+
 Suppose a provider reports **60% used**. Your personal allocation is **50%** of the full limit, and the plugin estimates you consumed **24 percentage points**.
 
 | Question | Calculation | Result |
@@ -20,7 +22,7 @@ If a friend later reports ≈10 points for the same window, **Others** falls to 
 
 ### Sessions and models
 
-In **Details**, **Plan (My usage)** shows the estimated share of the full subscription for the current period, then the share of your own usage in parentheses. For example, a row that used 6 points of the plan out of your 24 points shows **≈6% (25%)**, regardless of your assigned cap. **Budget (My usage)** uses your configured local budget as the first denominator. If an unknown rate prevents a personal total, a known budget share still appears, for example **6% (—)**. Linked agents or other devices may account for the rest. **Est. usage** uses relative model costs on this device when there is no personal reading. Rows without a rate show a dash. **My tokens** uses token counts when no usage estimate is available and in History. Expanding the list or filtering history keeps the same period total.
+In **Details**, **Plan (My usage)** shows the estimated share of the full subscription for the current period, then the share of your own usage in parentheses. For example, a row that used 6 points of the plan out of your 24 points shows **≈6% (25%)**, regardless of your assigned cap. **Budget (My usage)** uses your configured local budget as the first denominator. If an unknown rate prevents a personal total, a known budget share still appears, for example **6% (—)**. Linked agents or other devices may account for the rest. **Est. usage** uses relative model costs on this device when there is no personal reading. Rows without a rate show a dash. **My activity** shows a share of recorded activity when no usage estimate is available and in History. Expanding the list or filtering history keeps the same period total.
 
 The expanded bar shows the composition of that row’s tokens. Cache reads and writes are separate from uncached input. Reasoning is separated from the remaining output.
 
@@ -103,7 +105,7 @@ The provider forecast extrapolates average consumption across the subscription. 
 
 The Hub administrator can link one remote Hermes instance to a shared Codex account with calibrated reporting. Only link an agent whose Codex activity is absent from the Mac log. The plugin cannot verify that both installations use the same account. Select **Separate** to unlink it. **Disconnect** stops uploads while preserving past usage in its original periods. Use **Remove from quota** to stop including a disconnected agent in the calculation.
 
-For each dated window the plugin requests only `openai-codex` counters from the period start through the provider poll. It applies the same model and cache weights as BB. Hermes points equal its weighted units multiplied by the local calibrated points per weighted unit. Without a usable local calibration, the panel shows the interval token count and waits for local Codex activity. Unknown models leave the known subtotal visible as a partial estimate. The unpriced part remains unattributed. Standalone 7-day and 30-day totals are never added to the quota.
+For each dated window the plugin requests only `openai-codex` counters from the period start through the provider poll. It applies the same model and cache weights as BB. Hermes points equal its weighted units multiplied by the local calibrated points per weighted unit. Without a usable local calibration, the panel waits for local Codex activity before showing a percentage of the plan. Unknown models leave the known subtotal visible as a partial estimate. The unpriced part remains unattributed. Standalone 7-day and 30-day totals are never added to the quota.
 
 The member's combined percentage includes Hermes once. Only the administrator sees the app breakdown. BB session percentages and local token counts exclude remote work. The small bars show relative shares of your usage, while the numbers and the main bar use the entire plan. The last dated reading keeps its own breakdown until the linked agent changes. A one-member pool uses the calibrated breakdown only when the acknowledged counters agree. During a BB turn the last aligned app breakdown is for display only. If the Hub cannot confirm a new solo estimate, the dashboard keeps the dated snapshot. CLI and thread shares wait for a current estimate.
 

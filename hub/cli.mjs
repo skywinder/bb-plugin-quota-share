@@ -8,6 +8,7 @@ node cli.mjs invite <member> <device>
 node cli.mjs rotate <member> <device>
 node cli.mjs revoke <member> <device>
 node cli.mjs status
+node cli.mjs diagnostics [hours]
 node cli.mjs rebalance <pool> <window> <end-ms> <member>
 node cli.mjs cancel <pool> <window> <end-ms> <member>`
 function run(hub) {
@@ -16,6 +17,10 @@ function run(hub) {
     return 'Plan saved. Current allocations remain in effect until reset.'
   }
   if (cmd === 'status' && args.length === 0) return JSON.stringify(hub.status(), null, 2)
+  if (cmd === 'diagnostics' && args.length <= 1) {
+    const hours = Number(args[0] ?? 1)
+    if (Number.isInteger(hours) && hours >= 1 && hours <= 168) return JSON.stringify(hub.diagnostics(hours), null, 2)
+  }
   if (cmd === 'invite' && args.length === 2) return hub.invite(...args)
   if (cmd === 'rotate' && args.length === 2) return hub.rotate(...args)
   if (cmd === 'revoke' && args.length === 2) {

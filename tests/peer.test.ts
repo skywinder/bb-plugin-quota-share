@@ -572,6 +572,31 @@ it("keeps read-only peers visible without mixing unmatched counters into local l
   expect(guest.peer.connection()).toBeNull();
 });
 
+it("retains the incompatible split on unmatched Hub reports", async () => {
+  const { computer, hub } = group();
+  hub.plan(pool, {
+    alice: { cap: 50, devices: { mac: 100 } },
+    bob: { cap: 50, devices: { work: 100 } },
+  });
+  hub.plan("other-codex", { bob: { cap: 100, devices: { work: 100 } } });
+  const owner = computer("alice", "mac", 100);
+  const guest = computer("bob", "work", 100);
+  await owner.connect();
+  await guest.connect();
+  const period = { pool, window: "7d", end: start + week };
+  for (const [client, scale] of [[owner, "a".repeat(16)], [guest, "b".repeat(16)]] as const) {
+    hub.sync(client.secret(), {
+      records: [{ ...period, model: "model-a", seq: 1, tokens: 100, used: 10 }],
+      reports: [{ ...period, tokens: 100, points: 10, meter: 40, at: start, scale, partial: false }],
+    });
+  }
+  const local = guest.window();
+  guest.ledger.configure(local.subscription, { ...local.policy, pool: "other-codex" });
+  guest.ingest("other-account", 80);
+  await guest.peer.sync();
+  expect(guest.peer.connection()?.remote).toMatchObject([{ ...period, split: "incompatible", meter: 40 }]);
+});
+
 it("keeps automatic Hub reports aligned with a fresh provider poll during continuous use", async () => {
   const client = group().computer("bob", "work", 100);
   client.configure(null);
@@ -817,12 +842,12 @@ it("retains the last comparable report through missing peer updates without send
   await a.peer.sync();
   const key = "hubwin:" + windowKey(pool, a.window().label, start + week);
   const last = () => a.ledger.get<SharedWindow>(key)?.savedSplit;
-  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2] });
+  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2], counts: [1000000, 100000] });
   vi.setSystemTime(start + 121000);
   a.limits(start + week, 16);
   await a.peer.sync();
   expect(a.window().split).toBe("waiting");
-  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2] });
+  expect(last()).toEqual({ at: start, total: 15, shares: [5, 2], counts: [1000000, 100000] });
   expect(JSON.stringify(a.packets)).not.toContain("savedSplit");
   a.limits(start + week, 10);
   await a.peer.sync();

@@ -185,11 +185,13 @@ docker compose exec -T hub node cli.mjs status
 
 In the operator-only `sync` list, `submitted: 0` means a heartbeat without usage. Check Share and the provider reset on the sending device. `excluded` counts records outside the device's allocation, `expired` counts closed periods and `outdated` counts conflicting or older counters. `accepted` includes safe retries. The public health endpoint checks that the Hub can read its plans. Only authenticated sync confirms key validity and uploads.
 
+Run `docker compose exec -T hub node cli.mjs diagnostics 2` for the last two hours. The Hub keeps seven days of five-minute counts for successful sync packets. `missing_points` counts reports whose client could not calculate a percentage. `discarded_points` counts supplied estimates the Hub could not reconcile with the counters. The `windows` list shows the latest cumulative tokens, percentage estimate and provider reading by device and period. Packet counts include retries. These diagnostics are available through the server CLI and contain no request bodies or credentials.
+
 Devices receive the member names, planned caps and latest contact time for each of their common pools. No other device names or packet diagnostics are included in the ordinary member roster. Pending invitations and editing rights remain restricted. Existing clients can ignore these response fields.
 
 ## Storage, privacy and limits
 
-The `hub-data` volume holds SQLite data, including aliases, hashed credentials, plans, windows and model counters. Data survives restarts. History has no automatic expiry. To back up, stop writes and copy the full data directory, including the WAL. Removing the volume destroys the ledger and requires pairing again.
+The `hub-data` volume holds SQLite data, including aliases, hashed credentials, plans, windows and model counters. Data survives restarts. Usage history has no automatic expiry. The Hub prunes diagnostic counts older than seven days on sync. To back up, stop writes and copy the full data directory, including the WAL. Removing the volume destroys the ledger and requires pairing again.
 
 A usage record contains only `pool`, `window`, `end`, `model`, `seq`, `tokens` and `used`. Keep model and window labels free of sensitive information. Hub rejects extra record fields and derives member and device identity from the device credential. Peers see member totals and model counts for open windows. Hub cannot browse threads, send requests to BB or distribute provider keys.
 

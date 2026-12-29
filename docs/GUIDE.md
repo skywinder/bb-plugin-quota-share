@@ -4,16 +4,32 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 
 ## Install or update
 
+Already using the local Astra build? [Copy its data first](#move-from-astra).
+
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.8'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.13'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.8'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.13'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.8/Quota-Share-0.11.8.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.13/Quota-Share-0.11.13.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+
+## Move from Astra
+
+For a first Store installation on the same BB 0.52 server, download and extract the release ZIP above. Open a terminal in the extracted plugin folder. Back up BB first. Pause new work and leave Astra installed. Run each command separately and continue only on success. Substitute your BB data directory if you use a custom one.
+
+```sh
+bb plugin disable astra-quota-share
+python3 scripts/migrate_astra.py --data-dir "$HOME/.bb"
+bb plugin install quota-share-peers@bb-community
+```
+
+The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
+
+Reload each BB client on the same origin. The new plugin picks up Astra's placement, navigation and fold settings where the client has no Store preferences. Check **History**, **Quotas** and, for a paired device, **Check Hub → Key accepted**. Keep Astra disabled to avoid duplicate checks and reports. If installation fails after copying, retry only the installation step. To roll back before resuming work, disable the Store copy if installed, then enable Astra. Each copy keeps its own data from the time of the switch. Later changes do not merge.
 
 ## Read the bars
 
@@ -28,13 +44,13 @@ Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-sha
 | Tick | Your quota. |
 | Number on the right | How much of the plan the provider says is gone. |
 
-An ≈ marks an estimate. A dash means there is no reliable value. If a percentage is unknown, the token count stays visible. A member shows a dash until the first report in that period.
+An ≈ marks an estimate. The footer shows participant percentages without repeating their quota. Open the full view for assigned quotas and report details.
 
-**Colors by reported tokens** appears when the member estimates conflict with the plan reading or a split is pending and two or more sources have reported tokens. The bar length still shows the provider’s percentage. Each color takes up that source’s share of recorded tokens inside the fill. For example, with 40% of the plan used and counts of 60K, 10K and 30K, the segments span 24%, 4% and 12% of the bar. These widths describe token volume only. Model, output and cache costs vary. Counts may be incomplete. **Reports delayed** means a token report is over two minutes old. The provider reading has its own three-minute freshness limit. Hover over a segment for exact tokens.
+The footer uses the full subscription as its denominator. When the current breakdown is incomplete or conflicting, **Plan by activity** estimates each participant’s percentage from the size of their colored segment. At 12% total usage, someone with a quarter of the recorded activity sees ≈3% in the footer. The detailed dashboard lists their 25% under **Recorded activity** and keeps independent plan estimates separate. Model, output and cache costs can vary, so the proportional estimate never controls quota enforcement. Delayed reports or an older provider reading can leave the current breakdown unavailable.
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
-**Details** shows sync times, the split between BB and Codex outside BB, sessions and models. **Total** counts tokens. **Plan (My usage)** shows the estimated percentage of the full subscription followed by the percentage of your own usage. For example, **≈6% (25%)** means this row used 6 points of the plan and a quarter of the 24 points you used. Expand a row for the token mix. See [how the percentages work](MEASUREMENT.md#sessions-and-models). The bottom-left footer shows the same colors for all periods and names each person's share of the most urgent one.
+**Details** shows sync times, the split between BB and Codex outside BB, sessions and models. **Plan (My usage)** shows the estimated percentage of the full subscription followed by the percentage of your own usage. For example, **≈6% (25%)** means this row used 6 points of the plan and a quarter of the 24 points you used. Expand a row for its composition by percentage. The bottom-left footer shows the same colors for all periods and names each person's share of the most urgent one. See [how the percentages work](MEASUREMENT.md#sessions-and-models).
 
 ## Choose where Quota Share appears
 

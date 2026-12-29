@@ -70,6 +70,33 @@ test('manual shares, independent budgets, stale and duplicate snapshots, restart
   assert.equal(JSON.stringify(state.hub.status()).includes(desktop),false)
 })
 
+test('operator diagnostics track accepted counters separately from missing or discarded estimates', t => {
+  const state = setup(t)
+  const {hub, desktop, mac, advance} = state
+  const report = { ...week, tokens: 100, scale: '0123456789abcdef', meter: 15, at: start, partial: false }
+  const missing = {records: [record(null)], reports: [{...report, points: null}]}
+  const first = hub.sync(mac, missing)
+  hub.sync(mac, missing)
+  hub.sync(desktop, {records: [record(4)], reports: [{...report, points: 4}]})
+  assert.equal(first.receipt.accepted, 1)
+  assert.equal(Object.hasOwn(first, 'history'), false)
+  assert.throws(() => hub.sync(mac, {records: [], reports: [report]}), /invalid_reports/)
+  state.restart()
+  const {history, windows} = state.hub.diagnostics(1)
+  assert.deepEqual(history.map(({member, packets, accepted, reports, missing_points, discarded_points}) =>
+    ({member, packets, accepted, reports, missing_points, discarded_points})), [
+    {member:'friend', packets:2, accepted:2, reports:2, missing_points:2, discarded_points:0},
+    {member:'me', packets:1, accepted:1, reports:1, missing_points:0, discarded_points:1},
+  ])
+  const friend = windows.find(w => w.member === 'friend')
+  assert.equal(friend.tokens, 100)
+  assert.equal(friend.points, null)
+  assert.equal(friend.meter, 15)
+  advance(7 * 86_400_000)
+  state.hub.sync(mac, {records: []})
+  assert.equal(state.hub.db.prepare('SELECT count(*) AS count FROM sync_history').get().count, 1)
+})
+
 test('reset jitter shares counters and acknowledgements across retries and restarts', t => {
   const state = setup(t)
   const {hub, desktop, laptop, mac} = state

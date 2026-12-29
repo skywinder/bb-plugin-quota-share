@@ -34,7 +34,8 @@ export function Styles() {
 .aqs strong {font-weight:600}
 .aqs small,.aqs .note {color:var(--soft); font-size:11.5px}
 .aqs .qs-glyph {display:inline-block; flex:none; vertical-align:middle}
-.aqs h2 .qs-glyph,.aqs .aq-head .qs-glyph {color:var(--qs-accent)}
+.aqs h2 .qs-glyph {color:var(--qs-accent)}
+.aqs .aq-head > .qs-glyph {color:light-dark(#006b57, #6bdabb)}
 .aqs .line,.aqs .row {display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px}
 .aqs :is(.line,.row) > * {min-width:0; max-width:100%}
 .aqs .line {justify-content:space-between}
@@ -123,7 +124,7 @@ export function Styles() {
 }
 /* Keep the disclosure in its own column, including on narrow panels. */
 .aqs .qs-breakdown {--indent:30px; --gap:12px}
-.aqs .cell {display:grid; grid-template-columns:minmax(0,1fr) var(--share-width,minmax(72px,11%)) minmax(94px,14%); column-gap:var(--gap); align-items:center; padding:9px 8px 9px var(--indent)}
+.aqs .cell {display:grid; grid-template-columns:minmax(0,1fr) var(--share-width,minmax(92px,15%)); column-gap:var(--gap); align-items:center; padding:9px 8px 9px var(--indent)}
 .aqs .qs-dual {--share-width:136px}
 .aqs .qs-relative {display:inline-block; min-width:64px; color:var(--soft); font-weight:400}
 .aqs .cell > :not(:first-child) {text-align:right; white-space:nowrap}
@@ -148,7 +149,7 @@ export function Styles() {
 .aqs .qs-mix-key b {color:var(--ink); font-weight:550}
 @container (max-width:530px) {
   .aqs .qs-breakdown {--indent:24px; --gap:8px}
-  .aqs .cell {grid-template-columns:minmax(0,1fr) var(--share-width,70px) 82px; padding-right:3px}
+  .aqs .cell {grid-template-columns:minmax(0,1fr) var(--share-width,82px); padding-right:3px}
   .aqs .qs-breakdown summary::before {left:6px}
 }
 @container (max-width:410px) {
@@ -212,7 +213,7 @@ export function Styles() {
 .aqs .aq-head strong {font-size:12px; margin-right:3px; font-weight:600}
 .aqs .aq-head .danger {font-size:10px}
 .aqs .aq-spacer {flex:1}
-.aqs button.aq-icon {width:22px;height:22px; border:none; background:transparent; color:var(--soft); display:inline-grid;place-items:center; padding:0;flex-shrink:0}
+.aqs button.aq-icon {width:22px;height:22px; border:none; background:transparent; color:var(--ink); display:inline-grid;place-items:center; padding:0;flex-shrink:0}
 @keyframes aqs-refresh {to {transform:rotate(1turn)}}
 .aqs button.aq-refresh[aria-busy=true] {cursor:progress; opacity:1; color:var(--qs-accent); background:var(--accent-wash)}
 @media (prefers-reduced-motion:no-preference) {
@@ -265,7 +266,6 @@ export function Styles() {
 }
 @container (max-width:220px) {
  .aqs .aq-head {flex-wrap:wrap}
- .aqs .aq-head > .qs-glyph {display:none}
  .aqs .aq-people:not(.aq-folded) strong {white-space:normal; text-align:right}
  .aqs .aq-people .clip {flex:1 1 56px}
  .aqs .aq-people.aq-folded > span {flex:1 1 auto; max-width:100%}
@@ -274,7 +274,6 @@ export function Styles() {
 }
 .aqs.aq-provider-usage .aq-mini {padding:0}
 .aqs.aq-provider-usage .aq-head {padding-left:0}
-.aqs.aq-provider-usage .aq-head .qs-glyph {color:var(--soft)}
 .aqs .aq-provider-status {display:flex; align-items:center; gap:8px; justify-content:space-between}
 [data-astra-provider-usage="footer"] > .aq-provider-usage {
   border-bottom:1px solid var(--sidebar-border,var(--line)); padding-bottom:8px; margin-bottom:8px;
@@ -302,7 +301,7 @@ export function Styles() {
 .aqs .qs-who {display:flex; align-items:center; gap:4px 9px; flex-wrap:wrap; min-width:0}
 .aqs .qs-who strong {font-size:14px; letter-spacing:-.015em}
 .aqs .qs-who b {font-size:11.5px}
-.aqs :is(.qs-sharing,.qs-tokens,.qs-diagnostics summary) {font-size:11.5px; font-weight:400; color:var(--soft)}
+.aqs :is(.qs-sharing,.qs-diagnostics summary) {font-size:11.5px; font-weight:400; color:var(--soft)}
 .aqs .qs-sharing.good {color:var(--qs-accent)}
 .aqs .qs-diagnostics {padding-inline:var(--gutter)}
 .aqs .qs-diagnostics summary {width:fit-content}
@@ -311,6 +310,9 @@ export function Styles() {
 .aqs .qs-who select {cursor:pointer; color:var(--ink); border-color:var(--line)}
 .aqs .qs-total {font-size:18px; min-width:36px; text-align:right; letter-spacing:-.025em}
 .aqs .qs-stats {display:flex; flex-wrap:wrap; align-items:center; gap:5px 18px; font-size:12px; color:var(--soft)}
+.aqs .qs-activity > span {display:inline-flex; align-items:center; gap:4px}
+.aqs .qs-activity .qs-dot {margin-right:0; flex-shrink:0}
+.aqs .qs-activity strong {white-space:nowrap}
 .aqs .qs-rest {display:inline-flex; gap:4px; align-items:center}
 .aqs .qs-stats strong {color:var(--ink)}
 .aqs .qs-stats > span:has(.qs-dot) {max-width:100%; min-width:0; text-wrap:balance}

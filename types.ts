@@ -68,7 +68,7 @@ export type Member = {
 };
 // Ordered like the matching Hub roster. For display only.
 export type AppShares = { bb: number; desktop: number; hermes?: number; hermesTokens?: number };
-export type SavedSplit = { at: number; total: number; shares: number[]; apps?: AppShares };
+export type SavedSplit = { at: number; total: number; shares: number[]; counts?: number[]; apps?: AppShares };
 export type RemoteUsage = {
   estimate?: number;
   tokens: number;
@@ -320,6 +320,7 @@ export type Dashboard = {
       end: number;
       meter?: number;
       preview?: { member: string; used: number };
+      split?: Split;
       members: Omit<Member, "models">[];
     }[];
     inviteTargets?: InviteTarget[];
@@ -390,6 +391,7 @@ export type CompactWindow = Pick<
     used: number | null;
     tokens?: number;
     cap?: number;
+    newActivity?: boolean;
     assumedAstra?: boolean;
   })[];
   // Unattributed usage after the displayed shares, including local estimates.

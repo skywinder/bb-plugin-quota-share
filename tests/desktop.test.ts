@@ -620,7 +620,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   const guest = new Ledger(db, root);
   const q = await peerFor(guest, "friend", "bb");
   await p.sync();
-  expect(render().text).toBe("Me (local) ≈30% of 85% friend — of 15% Others ≈20%");
+  expect(render().text).toBe("Me (local) ≈30% of 85% friend Waiting · cap 15% Others ≈20%");
   expect(render().d).toMatchObject({ me: 30, localTokens: 12_000_000, others: 20, peers: [] });
   expect(render().w).toMatchObject({ used: null, personalUsed: null, split: "waiting", blocked: false });
   const usage = (total: number) =>

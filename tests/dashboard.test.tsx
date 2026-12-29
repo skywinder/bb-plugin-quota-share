@@ -125,7 +125,9 @@ describe("usage", () => {
       sessions: [row],
     };
     expect(render({ hub, windows: [w] })).toContain("Plan ≈4% · My usage 50%");
-    expect(render({ hub, windows: [{ ...w, members: [member, friend] }] })).not.toContain("(My usage)");
+    expect(render({ hub, windows: [{ ...w, members: [member, friend] }] })).toContain(
+      "Plan ≈4% · My usage 50%",
+    );
   });
 
   it("shows my share, each member and the rest of one plan next to their quotas", () => {
@@ -407,7 +409,10 @@ describe("quota behaviour", () => {
     ).not.toContain("Hub pool");
   });
   it("separates a remainder nobody can attribute", () => {
-    const html = render({ hub, windows: [{ ...pooled, members: [member, { ...friend, used: null }] }] });
+    const html = render({
+      hub,
+      windows: [{ ...pooled, members: [member, { ...friend, used: null, tokens: 0 }] }],
+    });
     expect(html).toContain('class="aq-unknown"');
     expect(html).not.toContain('class="aq-rest"');
   });
@@ -572,7 +577,7 @@ it("expires a remote model preview if either participant stops reporting", () =>
   for (const page of [remote(now - 121000), remote(now, now - 121000)]) {
     expect(page).not.toContain("≈7.4%");
     expect(page).not.toContain("Astra assumed");
-    expect(page).toContain("20,000 tokens");
+    expect(page).not.toMatch(/20,000 tokens|20K tok/);
   }
 });
 
@@ -693,7 +698,7 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
     members: [member, { ...friend, lastSeen: null, used: null }],
   };
   const fresh = render({ hub, windows: [local] });
-  expect(plain(fresh)).toContain("Me (local) ≈8% of 50% friend — of 15% Others ≈54%");
+  expect(plain(fresh)).toContain("Me (local) ≈8% of 50% friend Waiting · cap 15% Others ≈54%");
   expect(fresh).not.toContain("Last reading");
   expect(render({ hub, windows: [{ ...local, stale: true }] })).toContain("Last reading");
   for (const row of [
@@ -735,9 +740,9 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   };
   const dashboard = plain(render({ hub: connected, windows: [] }));
   expect(dashboard).toContain("Home Hermes");
-  expect(dashboard).toContain("155 tokens");
+  expect(dashboard).not.toContain("155 tokens");
   expect(dashboard).toContain("openrouter · claude");
-  expect(dashboard).toContain("Token share");
+  expect(dashboard).toContain("Share of activity");
   expect(dashboard).toContain("100%");
   expect(dashboard).not.toMatch(/100 uncached input|5 reasoning within output/);
   expect(dashboard).not.toContain("No subscription data");
@@ -769,7 +774,7 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   const noRate = { ...window, remoteUsage: { tokens: 100, awaitingCalibration: true, unpriced: false } };
   for (const settings of [false, true])
     expect(plain(render({ hub: linked, windows: [noRate] }, settings))).toContain(
-      "100 tokens · Waiting for local Codex calibration",
+      "Waiting for local Codex calibration",
     );
   expect(render({ hub: connected }, true)).toContain("Create invite");
   expect(render({ hub }, true)).not.toContain('aria-label="Connect Hermes"');
@@ -832,7 +837,7 @@ it("shows current Mac totals when a live local reading replaces a saved app spli
   expect(render({ hub, windows: [{ ...w, stale: true }] })).not.toContain('aria-label="Usage by app"');
 });
 
-it("shows recorded token colors when projected model estimates exceed the plan", () => {
+it("shows activity separately when independent and projected estimates exceed the plan", () => {
   const w: QuotaWindow = {
     ...pooled,
     deviceShare: 100,
@@ -850,11 +855,14 @@ it("shows recorded token colors when projected model estimates exceed the plan",
   const view = { ...hub, roster: [{ pool: "codex", publisher: "owner", members: [] }] };
   const page = render({ hub: view, windows: [w] });
   expect(page).toContain('aria-valuenow="40"');
-  expect(page).toContain('class="aq-me" title="Me · 60,000 tokens" style="width:24%"');
-  expect(page).toContain('class="aq-source-2" title="Hermes · 10,000 tokens" style="width:4%"');
-  expect(page).toContain('class="aq-p0" title="friend · 30,000 tokens" style="width:12%"');
-  expect(plain(page)).toContain("30K tok · ≈15% of 15% · Astra assumed");
-  expect(plain(page)).toContain("Separate estimates exceed");
+  expect(page).toContain('class="aq-me" title="Me 60% of recorded activity" style="width:24%"');
+  expect(page).toContain('class="aq-source-2" title="Hermes 10% of recorded activity" style="width:4%"');
+  expect(page).toContain('class="aq-p0" title="friend 30% of recorded activity" style="width:12%"');
+  expect(plain(page)).toContain("Recorded activity Me 60% Hermes 10% friend 30%");
+  expect(plain(page)).toContain(
+    "Plan estimates Me ≈36% of 50% Hermes Pending friend ≈15% of 15% · Astra assumed",
+  );
+  expect(plain(page)).not.toMatch(/≈24%|≈4%|≈12%|Others/);
   const aged = (ms: number) =>
     render({
       hub: view,
@@ -867,14 +875,15 @@ it("shows recorded token colors when projected model estimates exceed the plan",
       ],
     });
   expect(aged(120000)).not.toContain("Reports delayed");
-  expect(aged(120001)).toContain("Colors by reported tokens · Reports delayed");
-  expect(aged(300001)).not.toContain("Colors by reported tokens");
-  expect(aged(-1)).not.toContain("Colors by reported tokens");
+  expect(aged(120001)).toContain("Reports delayed");
+  expect(aged(120001)).not.toContain("Recorded activity");
+  expect(aged(300001)).not.toContain("Recorded activity");
+  expect(aged(-1)).not.toContain("Recorded activity");
   for (const change of [{ stale: true }, { end: now }, { source: "budget" as const }])
-    expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Colors by reported tokens");
+    expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Recorded activity");
 });
 
-it("keeps current peer and linked Hermes counts visible when the plan split is unavailable", () => {
+it("keeps calibrated percentages when the independent estimates conflict, counting Hermes once", () => {
   const w: QuotaWindow = {
     ...pooled,
     split: "waiting",
@@ -894,12 +903,10 @@ it("keeps current peer and linked Hermes counts visible when the plan split is u
     windows: [w],
     unassigned: 1001,
   });
-  expect(plain(page)).toContain(
-    "Me 10K tok · ≈43.8% of 50% Hermes 17.3M tok · ≈1.2% Alex 20K tok · ≈25% of 15%",
-  );
-  expect(page).toContain("17,345,678 tokens");
-  expect(page).toContain("20,000 tokens");
-  expect(plain(page)).toContain("Separate estimates");
+  expect(plain(page)).toContain("Me ≈43.8% of 50% Hermes ≈1.2% Alex ≈25% of 15%");
+  expect(page).not.toContain("17,345,678 tokens");
+  expect(page).not.toMatch(/20,000 tokens|20K tok/);
+  expect(plain(page)).toContain("Recorded activity");
   const pending = plain(
     render({
       hub,
@@ -915,14 +922,14 @@ it("keeps current peer and linked Hermes counts visible when the plan split is u
       ],
     }),
   );
-  expect(pending).toContain("Hermes 17.3M tok · ≈1.2%");
-  expect(pending).toContain("Plan breakdown pending");
+  expect(pending).toContain("Hermes ≈1.2%");
+  expect(pending).toContain("Recorded activity");
   expect(pending).not.toContain("Separate estimates");
   expect(page).toContain('aria-label="Partial data"');
   expect(plain(page)).not.toContain("3 BB records with gaps");
-  expect(plain(page)).toContain("Unassigned tokens · 1,001");
-  expect(page).toContain('class="aq-p0" title="Alex · 20,000 tokens"');
-  expect(page).toContain('aria-valuetext="60% · Colors by reported tokens"');
+  expect(plain(page)).toContain("Unassigned activity");
+  expect(page).toContain('class="aq-p0" title="Alex 0.1% of recorded activity"');
+  expect(page).toContain('aria-valuetext="60% · Colors by recorded activity"');
   expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("≈1.2%");
   const old = plain(
     render({
@@ -963,8 +970,63 @@ it("leads with additive plan percentages and keeps the shared personal quota in 
   const top = view.split("Hide")[0];
   expect(top).toContain("Sky ≈18.5% Hermes ≈1.25% Alex ≈2.78% Others ≈1.48%");
   expect(top).not.toMatch(/19.75%/i);
-  expect(top).toContain("10K tokens");
+  expect(top).not.toContain("10K tokens");
   expect(view).toContain("Sky + Hermes · ≈19.75% of 50%");
   expect(view).toContain("Local model estimates");
   expect(view).toContain("Plan (My usage)");
+});
+
+it("retains the dated app split while marking new activity in the main and Details legends", () => {
+  const w: QuotaWindow = {
+    ...pooled,
+    split: "waiting",
+    source: "unknown",
+    total: 15,
+    used: null,
+    personalUsed: null,
+    start: now - 600000,
+    members: [
+      { ...member, used: null },
+      { ...friend, used: null },
+      { ...friend, member: "late", used: null, lastSeen: now - 121000 },
+    ],
+    savedSplit: {
+      at: now - 200000,
+      total: 10,
+      shares: [6, 0, 3],
+      counts: [10000, 0, 20000],
+      apps: { bb: 2, desktop: 1, hermes: 3 },
+    },
+  };
+  const page = render({ hub, windows: [w] });
+  expect(plain(page)).toContain("Last reading");
+  expect(plain(page)).toContain("Plan now 15%");
+  expect(plain(page).match(/friend New activity/g)).toHaveLength(2);
+  expect(plain(page)).not.toContain("friend 0%");
+  expect(page).toContain('class="aq-unknown" style="width:5%"');
+});
+
+it("preserves only fresh independent prices without turning the rest into a price", () => {
+  const w: QuotaWindow = {
+    ...pooled,
+    split: "waiting",
+    source: "unknown",
+    total: 40,
+    used: null,
+    personalUsed: null,
+    start: now - 300000,
+    deviceShare: 100,
+    tokens: 60000,
+    members: [
+      { ...member, used: null },
+      { ...friend, tokens: 30000, used: null, independent: 5 },
+    ],
+  };
+  const top = (asOf: number) => plain(render({ hub, windows: [{ ...w, asOf }] })).split("Hide")[0];
+  expect(top(now)).toContain("Recorded activity Me 66.7% friend 33.3%");
+  expect(top(now)).toContain("friend ≈5% of 15%");
+  expect(top(now)).not.toMatch(/≈13.33%|≈26.67%|Others/);
+  expect(top(now - 179000)).toContain("Recorded activity Me 66.7% friend 33.3%");
+  expect(top(now - 179000)).not.toContain("≈5%");
+  expect(top(now - 179000)).not.toContain("—");
 });

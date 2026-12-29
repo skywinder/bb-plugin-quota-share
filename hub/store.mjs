@@ -13,6 +13,8 @@ const issuedDigest = (issuer, code) => digest(issuer + ':' + code)
 const FRESH = 120_000
 const RESET_JITTER = 5_000
 const NEW_DEVICE = 'bb'
+const SYNC_BUCKET_MS = 5 * 60_000
+const SYNC_HISTORY_MS = 7 * 24 * 60 * 60_000
 
 // No alias carries authority on its own. The operator grants one exact device
 // access to a finite set of member/device pairs. Invalid settings fail closed.
@@ -64,6 +66,12 @@ export class Hub {
         member TEXT, device TEXT, checked INTEGER, submitted INTEGER,
         accepted INTEGER, expired INTEGER, excluded INTEGER, outdated INTEGER,
         PRIMARY KEY(member,device)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS sync_history (
+        bucket INTEGER, member TEXT, device TEXT, packets INTEGER,
+        submitted INTEGER, accepted INTEGER, expired INTEGER, excluded INTEGER, outdated INTEGER,
+        reports INTEGER, missing_points INTEGER, discarded_points INTEGER,
+        PRIMARY KEY(bucket,member,device)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS upload_issues (
         member TEXT, device TEXT, reason TEXT NOT NULL, PRIMARY KEY(member,device)
@@ -120,6 +128,15 @@ export class Hub {
       WHERE pool=? AND label=? AND reset>? AND reset<?
       LIMIT 2
     `)
+    this.addSyncHistory = this.db.prepare(`
+      INSERT INTO sync_history VALUES (?,?,?,1,?,?,?,?,?,?,?,?)
+      ON CONFLICT(bucket,member,device) DO UPDATE SET
+        packets=packets+1, submitted=submitted+excluded.submitted, accepted=accepted+excluded.accepted,
+        expired=expired+excluded.expired, excluded=sync_history.excluded+excluded.excluded,
+        outdated=outdated+excluded.outdated, reports=reports+excluded.reports,
+        missing_points=missing_points+excluded.missing_points, discarded_points=discarded_points+excluded.discarded_points
+    `)
+    this.pruneSyncHistory = this.db.prepare('DELETE FROM sync_history WHERE bucket<?')
   }
 
   close() { this.db.close() }
@@ -919,6 +936,7 @@ export class Hub {
         reports.set(id, r)
       }
       const failed = new Set(rejected.map(i => JSON.stringify(resolve(payload.records[i]))))
+      let savedReports = 0, missingPoints = 0, discardedPoints = 0
       this.db.prepare('DELETE FROM model_reference WHERE seen<?').run(now-FRESH)
       for (const id of accepted) {
         const key = JSON.parse(id)
@@ -940,6 +958,9 @@ export class Hub {
         const usable = !failed.has(id) && windows.get(id).devices[device] === 100 &&
           rows.every(x => x.device === device && x.seen === now && x.used !== null) &&
           rows.reduce((n, x) => n + x.tokens, 0) === r.tokens
+        savedReports++
+        if (r.points === null) missingPoints++
+        else if (!usable) discardedPoints++
         this.db.prepare('INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
           .run(...key, member, device, r.tokens, usable ? r.points : null, r.scale, r.meter, r.at, +r.partial, now)
       }
@@ -958,10 +979,14 @@ export class Hub {
       result.catalogV1 = true
       result.matchV1 = true
       result.contacts = this.contacts(owner)
-      // Keep only the latest packet counts for the local operator. No request
-      // bodies, unknown pool names or other devices' diagnostics go to peers.
+      // The operator can distinguish successful uploads from usable estimates.
+      // Keep only aggregates in history and do not expose them in sync replies.
       this.db.prepare('INSERT OR REPLACE INTO sync_status VALUES (?,?,?,?,?,?,?,?)')
         .run(member, device, now, payload.records.length, receipt.accepted, receipt.expired, receipt.excluded, receipt.outdated)
+      const bucket = Math.floor(now / SYNC_BUCKET_MS) * SYNC_BUCKET_MS
+      this.addSyncHistory.run(bucket, member, device, payload.records.length,
+        receipt.accepted, receipt.expired, receipt.excluded, receipt.outdated, savedReports, missingPoints, discardedPoints)
+      this.pruneSyncHistory.run(bucket - SYNC_HISTORY_MS + SYNC_BUCKET_MS)
       if (rejected.length) result.rejected = rejected
       result.weightedV1 = true
       result.receipt = receipt
@@ -993,5 +1018,22 @@ export class Hub {
     const windows = this.db.prepare('SELECT pool,label,reset,member,state FROM allocations WHERE reset>?').all(this.now())
       .map(r => ({ pool:r.pool, window:r.label, end:r.reset, member:r.member, ...JSON.parse(r.state) }))
     return {devices, plans, windows, sync: this.db.prepare('SELECT s.*,i.reason FROM sync_status s LEFT JOIN upload_issues i USING(member,device)').all()}
+  }
+
+  diagnostics(hours) {
+    const now = this.now()
+    const since = now - hours * 60 * 60_000
+    const history = this.db.prepare('SELECT * FROM sync_history WHERE bucket>=? ORDER BY bucket DESC,member,device')
+      .all(Math.floor(since / SYNC_BUCKET_MS) * SYNC_BUCKET_MS)
+    const windows = this.db.prepare(`
+      SELECT c.member,c.device,c.pool,c.label,c.reset,MAX(c.seen) AS seen,SUM(c.tokens) AS tokens,
+        SUM(c.used IS NULL) AS records_without_usage,e.points,e.meter,e.partial,e.at AS meter_at,e.seen AS report_seen
+      FROM counters c LEFT JOIN estimates e USING(pool,label,reset,member,device)
+      WHERE c.reset>?
+      GROUP BY c.pool,c.label,c.reset,c.member,c.device
+      HAVING MAX(c.seen)>=?
+      ORDER BY seen DESC,c.member,c.device
+    `).all(now,since)
+    return { now, history, windows }
   }
 }

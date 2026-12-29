@@ -43,17 +43,17 @@ function render(update: Partial<ThreadView> = {}, busy = false) {
 }
 
 describe("Thread side panel", () => {
-  it("keeps model shares, raw counters and reasoning within output distinct", () => {
+  it("keeps model shares and reasoning within output distinct without raw counters", () => {
     const page = render();
-    expect(page).toContain("12,000");
-    expect(page).toContain("75% of thread tokens");
-    expect(page).toContain("25% of thread tokens");
+    expect(page).not.toContain("12,000");
+    expect(page).toContain("75% of thread activity");
+    expect(page).toContain("25% of thread activity");
     expect(page).toContain("width:75%");
     expect(page).toContain("width:25%");
     expect(page).toContain("Uncached input");
     expect(page).toContain("Includes reasoning");
     expect(page).toContain('aria-expanded="false"');
-    expect(page).toContain("Unlinked · 3,000");
+    expect(page).toContain("Unlinked · 25% of thread");
     expect(page).toContain("All quotas");
   });
   it("shows each provider once and never adds overlapping periods", () => {

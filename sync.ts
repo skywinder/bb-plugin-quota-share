@@ -107,6 +107,7 @@ export const remote = z.array(
     window: z.string().min(1).max(100),
     end: counter,
     ...overview,
+    split: split.optional(),
     members: z.array(
       seatSummary.extend({
         used: pct.nullable(),
@@ -228,7 +229,7 @@ export function savedSplit(sw: SharedWindow, member: string) {
   const at = sw.members.find((m) => m.member === member)?.lastSeen;
   const shares = sw.members.map((m) => m.used!);
   if (at && shares.reduce((sum, n) => sum + n, 0) <= sw.reading + 1e-9)
-    return { at, total: sw.reading, shares };
+    return { at, total: sw.reading, shares, counts: sw.members.map((m) => m.tokens) };
 }
 
 function uploadView(ledger: Ledger, w: LocalWindow) {
@@ -1359,6 +1360,7 @@ export class Peer {
                 end: sw.end,
                 ...(sw.meter != null && { meter: sw.meter }),
                 ...(sw.preview && { preview: sw.preview }),
+                ...(sw.split && { split: sw.split }),
                 members: sw.members.map(({ models, ...summary }) => summary),
               });
             if (

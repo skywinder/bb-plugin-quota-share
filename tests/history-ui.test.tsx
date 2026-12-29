@@ -39,8 +39,9 @@ describe("Local history view", () => {
     const html = render();
     expect(html.match(/data-missing="true"/g)).toHaveLength(4);
     expect(html).toContain("Partial history · since");
-    expect(html).toContain("60 tokens · partial day");
-    expect(html).toContain("0 tokens");
+    expect(html).toContain("33.3% · partial day");
+    expect(html).toMatch(/aria-label="[^"]+ · 0%"/);
+    expect(html).not.toMatch(/60 tokens|0 tokens/);
     expect(html).toContain("height:50%");
     expect(html).toContain("height:100%");
     expect(html).toContain("Peak · ");

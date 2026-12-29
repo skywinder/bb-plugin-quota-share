@@ -5,7 +5,7 @@ import { panelUsage } from "../distribution.js";
 import { guestHue } from "../types.js";
 import { Glyph, priority, guestColor } from "./Compact.js";
 import { TokenMix } from "./TokenMix.js";
-import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 
 const tokens = (m: HermesCounters) => m.input + m.cacheRead + m.cacheWrite + m.output;
 
@@ -13,12 +13,10 @@ export function HermesUsage({
   instances,
   separate = false,
   share,
-  usage,
 }: {
   instances: HermesInstance[];
   separate?: boolean;
   share?: number;
-  usage?: RemoteUsage;
 }) {
   const paired = instances.filter((instance) => instance.pendingUntil === null);
   if (!paired.length) return null;
@@ -34,20 +32,12 @@ export function HermesUsage({
             />
             <strong>{instance.name}</strong> ·{" "}
             {!separate && <strong>{portionPercent(share ?? null, true)} of plan</strong>}
-            {!separate && usage && <small> · {count(usage.tokens)} tokens this period</small>}
-            {separate && (
-              <small title={count(tokens(instance.week))}>
-                {instance.week.requests
-                  ? shortCount(tokens(instance.week)) + " tokens · 7 days"
-                  : "No usage in 7 days"}
-              </small>
-            )}
+            {separate && <small>{instance.week.requests ? "Active this week" : "No usage in 7 days"}</small>}
             {instance.revoked && <small> · Disconnected</small>}
           </summary>
           <div className="flow close">
             <small>
-              {count(tokens(instance.month))} tokens in 30 days · {count(instance.month.requests)} measured
-              requests in 30 days
+              {count(instance.month.requests)} measured requests in 30 days
               {instance.lastSeen != null && <> · Last seen {dateTime(instance.lastSeen)}</>}
             </small>
             <TokenMix row={instance.month} />
@@ -56,8 +46,7 @@ export function HermesUsage({
                 <thead>
                   <tr>
                     <th>Provider / model</th>
-                    <th>Token share</th>
-                    <th>Tokens</th>
+                    <th>Share of activity</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -68,9 +57,6 @@ export function HermesUsage({
                       </th>
                       <td>
                         <strong>{percent(ratio(tokens(model), tokens(instance.month)))}</strong>
-                      </td>
-                      <td>
-                        <small>{count(tokens(model))}</small>
                       </td>
                     </tr>
                   ))}
@@ -87,11 +73,7 @@ export function HermesUsage({
 
 export function remoteNote(usage?: RemoteUsage) {
   if (!usage || (!usage.unpriced && !usage.awaitingCalibration)) return "";
-  return (
-    count(usage.tokens) +
-    " tokens · " +
-    (usage.awaitingCalibration ? "Waiting for local Codex calibration" : "Partial · unknown model")
-  );
+  return usage.awaitingCalibration ? "Waiting for local Codex calibration" : "Partial · unknown model";
 }
 
 function connectionLabel(instance: HermesInstance, now: number) {
@@ -279,9 +261,7 @@ export function HermesSettings({
               <strong>{instance.name}</strong> <small>{connectionLabel(instance, data.now)}</small>
               {!instance.pendingUntil &&
                 hub.hermesQuota?.id !== instance.id &&
-                instance.week.requests > 0 && (
-                  <small> · {shortCount(tokens(instance.week))} tokens · 7 days</small>
-                )}
+                instance.week.requests > 0 && <small> · Active this week</small>}
               {hub.hermesQuota?.id === instance.id && (
                 <strong className="aq-share">
                   {hub.hermesUnavailable

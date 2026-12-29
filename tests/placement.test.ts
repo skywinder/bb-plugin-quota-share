@@ -4,6 +4,44 @@ import app from "../app.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+function browser(values: Record<string, string>) {
+  const storage = new Map(Object.entries(values));
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  return storage;
+}
+
+it("imports Astra placement and all three fold choices once, keeping later Store changes", () => {
+  const storage = browser({
+    "astra-quota-share.placement": '{"surface":"provider-usage","navigation":true}',
+    "astra-quota-share.footer.seen": "1",
+    "astra-quota-share.footer.folded": "0",
+    "astra-quota-share.provider-usage.footer.folded": "1",
+    "astra-quota-share.provider-usage.settings.folded": "0",
+  });
+  expect(collectPluginAppRegistrations(app).appOverlays).toHaveLength(1);
+  for (const [key, value] of storage) {
+    if (key.startsWith("astra-")) expect(storage.get(key.replace("astra-quota-share", "quota-share-peers"))).toBe(value);
+  }
+  storage.set("quota-share-peers.placement", '{"surface":"standalone","navigation":true}');
+  const slots = collectPluginAppRegistrations(app);
+  expect(slots.navPanels[0].experimental_hideFromNavigation ?? false).toBe(false);
+  expect(slots.experimentalSidebarFooterItems[0].runtime.getSnapshot().command?.kind).toBeUndefined();
+});
+
+it("keeps existing Store defaults even when Astra has an explicit placement", () => {
+  browser({ "quota-share-peers.footer.seen": "1", "astra-quota-share.placement": '{"surface":"provider-usage"}' });
+  expect(collectPluginAppRegistrations(app).experimentalSidebarFooterItems).toHaveLength(1);
+});
+
+it("migrates legacy hidden Astra without opening the disclosure", () => {
+  browser({ "astra-quota-share.placement": '{"footer":false,"navigation":false}' });
+  const [footer] = collectPluginAppRegistrations(app).experimentalSidebarFooterItems;
+  expect(footer.runtime.getSnapshot().command?.kind).toBeUndefined();
+});
+
 it.each([
   [null, true, false],
   ["invalid", true, false],

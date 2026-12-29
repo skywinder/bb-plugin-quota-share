@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Dashboard, Member, QuotaWindow } from "../types.js";
 import { Distribution } from "../ui/Distribution.js";
-import { distribution } from "../distribution.js";
+import { distribution, panelUsage, recordedActivityShares, hermesEstimate } from "../distribution.js";
 
 const now = Date.UTC(2026, 11, 25);
 const hub = {
@@ -86,7 +86,7 @@ describe("provider usage distribution", () => {
   });
   it("does not invent a friend, even with a reserved slot or a delayed own heartbeat", () => {
     const reserved = { ...peer, lastSeen: null, used: null, tokens: 0 };
-    expect(render({ members: [reserved, me] })).toBe("Me ≈23% of 50% guest — of 50% Others ≈44%");
+    expect(render({ members: [reserved, me] })).toBe("Me ≈23% of 50% guest Waiting · cap 50% Others ≈44%");
     expect(render({ shared: false, members: [] })).toBe("Me ≈23% of 50% Others ≈44%");
     expect(render({ members: [reserved, me] })).not.toContain("guest 0%");
     expect(render({ shared: false, members: [] })).not.toContain("guest");
@@ -100,7 +100,7 @@ describe("provider usage distribution", () => {
       { ...peer, lastSeen: now - 121000 },
       { ...peer, lastSeen: now + 5000 },
     ]) {
-      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest 8,000 tok · cap 50%");
+      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest Pending · cap 50%");
     }
   });
   it("keeps a local remainder separate from reported, expired or incompatible shares", () => {
@@ -113,7 +113,7 @@ describe("provider usage distribution", () => {
       source: "unknown",
       members: [me, { ...peer, used: null, lastSeen: null }],
     };
-    expect(render(local)).toContain("Me (local) ≈15.5% of 50% guest — of 50% Others ≈15.5%");
+    expect(render(local)).toContain("Me (local) ≈15.5% of 50% guest Waiting · cap 50% Others ≈15.5%");
     const { me: mine, others } = distribution(props(local));
     expect(mine! + others!).toBe(31);
     for (const override of [
@@ -170,9 +170,15 @@ describe("provider usage distribution", () => {
       { used: 24 },
     ]) {
       const d = distribution(props(override));
-      const validPeer = !("end" in override || "approximateStart" in override);
+      const validPeer = !(
+        "end" in override ||
+        "approximateStart" in override ||
+        "stale" in override ||
+        "asOf" in override ||
+        ("total" in override && !override.total)
+      );
       expect(d).toMatchObject({ me: null, others: null, peers: [{ used: validPeer ? 11 : null }] });
-      expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest 8,000 tok · cap 50%");
+      expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest Pending · cap 50%");
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
     expect(distribution(props({ total: 33.99 }))).toMatchObject({ me: 23, others: null });
@@ -228,6 +234,45 @@ describe("provider usage distribution", () => {
   });
 });
 
+it("can replace a dated zero after new usage, while an unchanged counter keeps the dated reading", () => {
+  const savedSplit = { at: now - 900_000, total: 4, shares: [0, 3.5] };
+  const waiting = {
+    split: "waiting" as const,
+    source: "unknown" as const,
+    total: 15,
+    used: null,
+    personalUsed: null,
+    savedSplit,
+  };
+  const members = [
+    { ...peer, used: null },
+    { ...me, used: null },
+  ];
+  const current = props({ ...waiting, members });
+  const display = panelUsage(current);
+  expect(display.saved).toBeUndefined();
+  expect(display.d).toMatchObject({ peers: [{ used: null, tokens: 8000 }], others: null });
+  expect(text(renderToStaticMarkup(<Distribution {...current} d={display.d} />))).toContain(
+    "guest Pending · cap 50%",
+  );
+  const idle = props({ ...waiting, members: [{ ...members[0], tokens: 0 }, members[1]] });
+  expect(panelUsage(idle).saved).toEqual(savedSplit);
+  const heartbeat = { ...savedSplit, counts: [members[0].tokens, members[1].tokens] };
+  expect(panelUsage(props({ ...waiting, members, savedSplit: heartbeat })).saved).toEqual(heartbeat);
+  const increased = { ...heartbeat, counts: [0, members[1].tokens] };
+  expect(panelUsage(props({ ...waiting, members, savedSplit: increased })).saved).toBeUndefined();
+  const delayed = [members[0], { ...members[1], lastSeen: now - 120001 }];
+  const snapshot = props({ ...waiting, members: delayed, savedSplit: increased });
+  const result = panelUsage(snapshot);
+  expect(result.saved).toEqual(increased);
+  expect(result.d.peers[0]).toMatchObject({ used: 0, newActivity: true });
+  const legend = text(renderToStaticMarkup(<Distribution {...snapshot} d={result.d} saved />));
+  expect(legend).toContain("guest New activity · cap 50%");
+  expect(legend).not.toContain("guest 0%");
+  const unchanged = panelUsage(props({ ...waiting, members: delayed, savedSplit: heartbeat }));
+  expect(unchanged.d.peers[0]).not.toHaveProperty("newActivity");
+});
+
 it("shows Hub model previews across local gaps without inventing an authoritative remainder", () => {
   const w: Partial<QuotaWindow> = {
     incomplete: true,
@@ -265,4 +310,44 @@ it("shows Hub model previews across local gaps without inventing an authoritativ
     expect(distribution(props({ ...w, ...older })).me).toBeNull();
     expect(render({ ...w, ...older })).not.toContain("≈7.4%");
   }
+});
+
+it("only compares valid recorded activity from multiple positive counters", () => {
+  expect(recordedActivityShares([1, 0, 3])).toEqual([25, null, 75]);
+  for (const counts of [
+    [0, 0],
+    [1, 0],
+    [1, 1, -2],
+    [1, 1, 1.5],
+    [1, 1, NaN],
+  ])
+    expect(recordedActivityShares(counts)).toBeUndefined();
+});
+
+it("keeps independent prices without claiming a balance or authorizing a mixed-time price", () => {
+  const row = {
+    split: "waiting" as const,
+    total: 40,
+    source: "unknown" as const,
+    used: null,
+    personalUsed: null,
+    members: [
+      { ...me, used: null },
+      { ...peer, used: null, independent: 5 },
+    ],
+    remoteUsage: { estimate: 1.2, tokens: 20, unpriced: false, awaitingCalibration: false },
+  };
+  const ready = props(row);
+  expect(distribution(ready)).toMatchObject({ me: null, peers: [{ used: 5 }], others: null });
+  expect(hermesEstimate(ready)).toEqual(1.2);
+  const mismatched = props({ ...row, asOf: now - 179000 });
+  expect(distribution(mismatched)).toMatchObject({ me: null, peers: [{ used: null }], others: null });
+  expect(hermesEstimate(mismatched)).toBeUndefined();
+  const conflict = { ...row, members: [{ ...me, used: null, independent: 38 }, row.members[1]] };
+  expect(distribution(props(conflict))).toMatchObject({ me: 38, peers: [{ used: 5 }], others: null });
+  expect(distribution(props({ ...conflict, split: "incompatible" }))).toMatchObject({
+    me: null,
+    peers: [{ used: null }],
+    others: null,
+  });
 });

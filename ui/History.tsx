@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { History } from "../history.js";
 import type { Session, Stat } from "../types.js";
 import { Breakdown } from "./Usage.js";
-import { count, dateTime, percent, ratio, shortCount } from "./format.js";
+import { dateTime, percent, ratio } from "./format.js";
 
 const dayLabel = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
 const categories = ["tokens", "input", "cacheRead", "cacheWrite", "output", "reasoning"] as const;
@@ -56,19 +56,13 @@ function Days({ data }: { data: History }) {
       hint:
         dayLabel.format(day.start) +
         " · " +
-        (missing
-          ? "—"
-          : percent(ratio(day.tokens, data.tokens)) + " · " + shortCount(day.tokens) + (partial ? "*" : "")),
+        (missing ? "—" : percent(ratio(day.tokens, data.tokens)) + (partial ? "*" : "")),
       label:
         dayLabel.format(day.start) +
         " · " +
         (missing
           ? "before tracking"
-          : percent(ratio(day.tokens, data.tokens)) +
-            " · " +
-            count(day.tokens) +
-            " tokens" +
-            (partial ? " · partial day" : "")),
+          : percent(ratio(day.tokens, data.tokens)) + (partial ? " · partial day" : "")),
     };
   });
   return (
@@ -80,7 +74,7 @@ function Days({ data }: { data: History }) {
           {labels.find((d) => d.start === current.start)?.label}
         </span>
       </div>
-      <div className="days" role="group" aria-label="Daily tokens">
+      <div className="days" role="group" aria-label="Daily share of BB activity">
         {labels.map(({ start, tokens, label, hint, missing }) => (
           <button
             type="button"
@@ -145,10 +139,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
           <h2>No activity this period</h2>
         ) : (
           <>
-            <div className="line">
-              <strong>Share of BB tokens in this range</strong>
-              <small>{count(data.tokens)} tokens</small>
-            </div>
+            <strong>Share of BB activity in this range</strong>
             <TokenMix
               row={{
                 input: sum("input"),
@@ -202,13 +193,7 @@ export function HistoryPanel({ data, openThread }: { data: History; openThread: 
           />
           {query.trim() && (
             <small role="status">
-              {rows.sessions.length
-                ? "Matches · " +
-                  percent(ratio(rows.tokens, data.tokens)) +
-                  " · " +
-                  count(rows.tokens) +
-                  " tokens"
-                : "No matches"}
+              {rows.sessions.length ? "Matches · " + percent(ratio(rows.tokens, data.tokens)) : "No matches"}
             </small>
           )}
           {!!rows.sessions.length && (

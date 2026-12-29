@@ -12,25 +12,21 @@ const date = new Intl.DateTimeFormat("en-US", {
 export const count = (value: number) => integer.format(value);
 export const dateTime = (ms: number | null) => (ms ? date.format(ms) : "—");
 
-export function shortCount(value: number) {
-  if (value < 10_000) return count(value);
-  if (value < 1_000_000) return decimal.format(value / 1_000) + "K";
-  return decimal.format(value / 1_000_000) + "M";
-}
-
 export function percent(value: number | null, estimate = false) {
   if (value === null || !Number.isFinite(value)) return "—";
-  if (value > 0 && value < 0.1) return "<0.1%";
-  if (value > 99.95 && value < 100) return "<100%";
-  return (estimate && value !== 0 ? "≈" : "") + decimal.format(value) + "%";
+  const prefix = estimate && value !== 0 ? "≈" : "";
+  if (value > 0 && value < 0.1) return prefix + "<0.1%";
+  if (value > 99.95 && value < 100) return prefix + "<100%";
+  return prefix + decimal.format(value) + "%";
 }
 
 // A small session can consume much less than a tenth of the whole plan.
 export function portionPercent(value: number | null, estimate: boolean) {
   if (value === null || !Number.isFinite(value)) return "—";
-  if (value > 0 && value < 0.01) return "<0.01%";
-  if (value >= 99.995 && value < 100) return "<100%";
-  return (estimate && value !== 0 ? "≈" : "") + hundredths.format(value) + "%";
+  const prefix = estimate && value !== 0 ? "≈" : "";
+  if (value > 0 && value < 0.01) return prefix + "<0.01%";
+  if (value >= 99.995 && value < 100) return prefix + "<100%";
+  return prefix + hundredths.format(value) + "%";
 }
 
 export function ratio(used: number | null, limit: number | null) {

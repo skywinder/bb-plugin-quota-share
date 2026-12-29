@@ -119,7 +119,7 @@ function render(overrides: Partial<QuotaWindow> = {}, settings = false) {
 describe("Mac usage dashboard", () => {
   it("splits BB and other Codex once, without log internals or private titles", () => {
     const page = render();
-    expect(page).toContain("BB≈4%24,000 tokensCodex outside BB≈3%13,000 tokens");
+    expect(page).toContain("BB≈4%Codex outside BB≈3%");
     expect(page).not.toMatch(/auto-review|matched|Skipped|Tracking since|private|internal/);
     expect(page.match(/Open thread/g)).toHaveLength(1);
   });
@@ -141,12 +141,12 @@ describe("Mac usage dashboard", () => {
         used: null,
         personalUsed: null,
       });
-      expect(page).toContain("BB—12,000 tokensCodex outside BB——");
+      expect(page).toContain("BB—Codex outside BB—");
       expect(page).toContain("BB only");
     }
     const partial = render({ mac: { ...snapshot, status: "partial" } });
     expect(partial).not.toMatch(/Partial Codex log|minimum usage shown/);
-    expect(partial).toContain("Codex outside BB≈3%13,000 tokens");
+    expect(partial).toContain("Codex outside BB≈3%");
   });
   it("shows a capped estimate for me and leaves the remainder unknown", () => {
     const page = render({ weighted: 350, total: 7 });

@@ -8,7 +8,7 @@ type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
 import type { Action, Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
-import { count, dateTime, percent, portionPercent, ratio, shortCount } from "./format.js";
+import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 import {
   AppList,
   Glyph,
@@ -22,9 +22,10 @@ import {
   priority,
   periodName,
   providerName,
+  ActivityLegend,
 } from "./Compact.js";
-import { Distribution } from "./Distribution.js";
-import { panelUsage, person, tokenReportState } from "../distribution.js";
+import { Distribution, hermesPlanShare } from "./Distribution.js";
+import { hermesEstimate, panelUsage, person, tokenReportState } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -88,7 +89,6 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
         result && (
           <>
             <div className="line">
-              <small>{count(result.tokens)} tokens</small>
               <small>
                 {result.start < result.end
                   ? dateTime(result.start) + " — " + dateTime(result.end)
@@ -103,8 +103,7 @@ function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview
               <div className="line" key={m.model}>
                 <span>{m.model}</span>
                 <strong>
-                  {percent(ratio(m.tokens, result.tokens))}{" "}
-                  <small>of earlier tokens · {count(m.tokens)}</small>
+                  {percent(ratio(m.tokens, result.tokens))} <small>of earlier activity</small>
                 </strong>
               </div>
             ))}
@@ -165,14 +164,11 @@ function MacUsage({ w }: { w: QuotaWindow }) {
   if (!mac) return null;
   const approximate = w.source !== "budget";
   const snapshot = mac.checkedAt !== null && (mac.status === "ready" || mac.status === "partial");
-  const row = (label: string, tokens: number | null, value: number | null) => (
+  const row = (label: string, value: number | null) => (
     <tr>
       <th scope="row">{label}</th>
       <td>
         <strong>{portionPercent(value, approximate)}</strong>
-      </td>
-      <td>
-        <small>{tokens === null ? "—" : count(tokens) + " tokens"}</small>
       </td>
     </tr>
   );
@@ -180,8 +176,8 @@ function MacUsage({ w }: { w: QuotaWindow }) {
     <div className="flow close divide">
       <table className="sources" aria-label="Usage by app">
         <tbody>
-          {row("BB", mac.bbTokens, mac.bbUsed)}
-          {row("Codex outside BB", snapshot ? mac.desktopTokens : null, snapshot ? mac.desktopUsed : null)}
+          {row("BB", mac.bbUsed)}
+          {row("Codex outside BB", snapshot ? mac.desktopUsed : null)}
         </tbody>
       </table>
       {(mac.status === "pending" || mac.status === "unavailable") && (
@@ -220,15 +216,22 @@ function Details({
           <small>
             {data.hub?.selfName ?? "Me"} + Hermes · {portionPercent(d.me, true)} of {percent(w.cap)}
             {d.peers.map(
-              (p) => " · " + p.name + " " + portionPercent(p.used, true) + " of " + percent(p.cap),
+              (p) =>
+                " · " +
+                p.name +
+                ("newActivity" in p && p.newActivity
+                  ? " New activity · cap "
+                  : p.used == null
+                    ? " · cap "
+                    : " " + portionPercent(p.used, true) + " of ") +
+                percent(p.cap),
             )}
           </small>
           <AppList apps={apps} me={d.me} />
         </>
       )}
-      <small className="row">
-        {count(w.tokens)} tokens on this device
-        {w.incomplete && (
+      {w.incomplete && (
+        <small className="row">
           <Info label="Partial data">
             {w.gapCount
               ? count(w.gapCount) +
@@ -236,8 +239,8 @@ function Details({
                 " in BB counters this period. Only verified tokens are included."
               : "Some models could not be matched to this quota or priced."}
           </Info>
-        )}
-      </small>
+        </small>
+      )}
       {!!reports.length && (
         <details className="flow close">
           <summary>Last reports{w.end && <small> · Resets {dateTime(w.end)}</small>}</summary>
@@ -254,7 +257,7 @@ function Details({
               ) : (
                 <span>
                   {m.independent != null && (
-                    <small>Separate estimate {percent(m.independent, true)} · excluded from split · </small>
+                    <small>Separate estimate {percent(m.independent, true)} · </small>
                   )}
                   {m.previousShare != null && (
                     <small>Previous share {percent(m.previousShare, true)} · </small>
@@ -265,9 +268,7 @@ function Details({
                       {w.source === "budget" ? " of budget" : ""} ·{" "}
                     </strong>
                   )}
-                  <small>
-                    {count(m.tokens)} tokens · {dateTime(m.lastSeen)}
-                  </small>
+                  <small>{dateTime(m.lastSeen)}</small>
                 </span>
               )}
             </div>
@@ -318,8 +319,7 @@ function Details({
           {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
             <HermesUsage
               instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)}
-              share={linked?.hermes}
-              usage={!saved ? w.remoteUsage : undefined}
+              share={hermesPlanShare({ d, w, hub: data.hub, now: data.now, saved: !!saved })}
             />
           )}
           <div className="flow divide">
@@ -382,32 +382,23 @@ function SubscriptionRow({
         ? w.latestTotal
         : undefined;
   const current = latestTotal ?? total;
+  const reportState = hub?.error ? "invalid" : tokenReportState(w, now);
   const bar = barBreakdown(w, now, {
     me: d.me,
+    selfName: hub?.selfName,
     peers: d.peers,
     apps,
     savedAt: saved?.at,
     memberTokens: d.localTokens,
-    tokenReportState: tokenReportState(w, now),
+    tokenReportState: reportState,
     hermesTokens: w.remoteUsage?.tokens,
+    hermesEstimate: saved ? undefined : hermesEstimate({ w, now, hub }),
   });
-  const over =
-    !w.modelEstimate &&
-    !stale &&
-    !hub?.error &&
-    w.split === "waiting" &&
-    w.total != null &&
-    w.members.reduce(
-      (sum, m) =>
-        sum + (m.lastSeen && m.lastSeen <= now && now - m.lastSeen <= 120000 ? (m.independent ?? 0) : 0),
-      0,
-    ) >
-      w.total + 1e-9;
   const status =
-    w.modelEstimate && d.others == null
+    (w.modelEstimate && d.others == null) || d.note.includes("exceed")
       ? d.note
-      : over
-        ? "Separate estimates exceed the plan reading"
+      : reportState === "delayed" && !stale
+        ? "Reports delayed"
         : readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
   const reading =
     (saved || status) &&
@@ -450,11 +441,6 @@ function SubscriptionRow({
               {w.policy.pool ? (w.shared ? "Shared" : "Sync pending") : "Local only"}
             </span>
           )}
-          {d.me != null && (!bar.tokenParts || d.localTokens !== w.tokens) && (
-            <span className="qs-tokens" title={count(w.tokens) + " tokens on this device"}>
-              {shortCount(w.tokens)} tokens
-            </span>
-          )}
           {d.me != null && w.members.some((m) => m.projected) && <small>Partial</small>}
           {w.incomplete && !stale && !reading && (
             <Info label="Partial data">BB counters have gaps. Only verified tokens are included.</Info>
@@ -486,14 +472,19 @@ function SubscriptionRow({
         latestTotal={latestTotal}
         selfName={hub?.selfName}
         {...bar}
-        attributed={d.others !== null}
+        attributed={!bar.activity && d.others !== null}
         cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
-      {bar.caption && <small>{bar.caption}</small>}
+      {bar.activity && (
+        <>
+          <ActivityLegend activity={bar.activity} />
+          <small>Plan estimates</small>
+        </>
+      )}
       <div className="line">
-        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} byTokens={!!bar.tokenParts} />
+        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} />
         <button
           className="link"
           type="button"
@@ -668,10 +659,10 @@ export function DashboardView({
         {!settings && hub && remote.length > 0 && <RemoteUsage rows={remote} hub={hub} data={data} />}
         {data.unassigned > 0 && (
           <details className="qs-diagnostics">
-            <summary>Unassigned tokens · {shortCount(data.unassigned)}</summary>
+            <summary>Unassigned activity</summary>
             <small>
-              {count(data.unassigned)} BB tokens since installation. BB could not verify the account or
-              counter change. Excluded from quotas and sharing.
+              BB could not verify the account or counter change for some activity since installation. This
+              activity is excluded from quotas and sharing.
             </small>
           </details>
         )}

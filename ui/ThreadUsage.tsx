@@ -35,7 +35,7 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0, t
                   #{count(turnCount - i)} · {dateTime(turn.at)}
                 </small>
                 <strong>
-                  {percent(ratio(turn.tokens, tokens))} <small>of thread · {count(turn.tokens)} tokens</small>
+                  {percent(ratio(turn.tokens, tokens))} <small>of thread</small>
                 </strong>
               </div>
               {turn.models.map((m) => (
@@ -43,7 +43,7 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0, t
                   <span>{m.model}</span>
                   {turn.models.length > 1 && (
                     <span>
-                      {percent(ratio(m.tokens, turn.tokens))} <small>of turn · {count(m.tokens)}</small>
+                      {percent(ratio(m.tokens, turn.tokens))} <small>of turn</small>
                     </span>
                   )}
                 </div>
@@ -52,7 +52,7 @@ export function TurnBreakdown({ turns = [], turnCount = 0, unlinkedTokens = 0, t
           ))}
         </div>
       )}
-      {unlinkedTokens > 0 && <small>Unlinked · {count(unlinkedTokens)} tokens</small>}
+      {unlinkedTokens > 0 && <small>Unlinked · {percent(ratio(unlinkedTokens, tokens))} of thread</small>}
     </div>
   );
 }
@@ -108,15 +108,13 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
           <span className="clip" title={model.model}>
             {model.model}
           </span>
-          <strong>
-            {percent(share)} <small>· {count(model.tokens)}</small>
-          </strong>
+          <strong>{percent(share)}</strong>
         </span>
         {share !== null && (
           <span
             className="track"
             role="img"
-            aria-label={percent(share) + " of thread tokens"}
+            aria-label={percent(share) + " of thread activity"}
             title={percent(share)}
           >
             <span style={{ width: Math.min(100, share) + "%", background: "var(--qs-accent)" }} />
@@ -127,9 +125,7 @@ function ModelRow({ model, tokens }: { model: Stat; tokens: number }) {
         {fields.map(([title, value]) => (
           <div className="line" key={title}>
             <span>{title}</span>
-            <span>
-              {percent(ratio(value, model.tokens))} <small>· {count(value)}</small>
-            </span>
+            <span>{percent(ratio(value, model.tokens))}</span>
           </div>
         ))}
       </div>
@@ -172,7 +168,7 @@ export function ThreadUsage({
       {data.periods.length > 0 && <Contributions periods={data.periods} />}
       {data.tokens > 0 ? (
         <div className="flow close">
-          <small>Share of thread tokens · {count(data.tokens)} tokens</small>
+          <small>Share of thread activity</small>
           {data.models.map((model) => (
             <ModelRow key={model.model} model={model} tokens={data.tokens} />
           ))}

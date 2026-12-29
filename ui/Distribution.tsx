@@ -1,71 +1,49 @@
 import { Info } from "./Info.js";
-import { waitingPeers, type distribution } from "../distribution.js";
-import { ColorDot, separateHermes } from "./Compact.js";
+import { hermesEstimate, waitingPeers, type panelUsage } from "../distribution.js";
+import { ColorDot, planComponents, separateHermes } from "./Compact.js";
 import type { Dashboard, QuotaWindow } from "../types.js";
-import { count, percent, dateTime, portionPercent, shortCount } from "./format.js";
+import { percent, portionPercent } from "./format.js";
 
 type Props = {
-  byTokens?: boolean;
   saved?: boolean;
-  d: ReturnType<typeof distribution>;
+  d: ReturnType<typeof panelUsage>["d"];
   w: QuotaWindow;
   hub: Dashboard["hub"];
   now: number;
 };
 
-export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
+function components(props: Props) {
+  const { d, w, saved } = props;
+  return planComponents(d.me, saved ? w.savedSplit?.apps : w.apps, saved ? undefined : hermesEstimate(props));
+}
+
+export function hermesPlanShare(props: Props) {
+  return components(props).hermes ?? undefined;
+}
+
+export function Distribution(props: Props) {
+  const { d, w, hub, saved } = props;
   const partial = w.mac?.status === "partial";
   const note = [partial && "Partial Mac data", d.note].filter(Boolean).join(" · ");
   const waiting = saved ? [] : waitingPeers(w, hub);
   const budget = w.source === "budget" && w.personalUsed !== null;
-  const apps = saved ? w.savedSplit?.apps : w.apps;
-  const separate = separateHermes(d.me, apps);
+  const separate = separateHermes(d.me, saved ? w.savedSplit?.apps : w.apps);
   const name = hub?.selfName ?? "Me";
-  const recent = (at?: number | null) => at != null && at >= w.start && at <= now && now - at <= 120000;
-  const own = w.members.find((m) => m.member === hub?.member);
-  const standalone =
-    !saved &&
-    !w.stale &&
-    !hub?.error &&
-    w.end &&
-    w.end > now &&
-    !w.approximateStart &&
-    w.split === "waiting" &&
-    !w.members.some((m) => m.projected) &&
-    d.me == null;
-  const hermes =
-    separate?.hermes ?? (standalone && recent(own?.lastSeen) ? w.remoteUsage?.estimate : undefined);
-  // Independent member reports include their linked agent once.
-  const independent = standalone && recent(own?.lastSeen) ? own?.independent : undefined;
-  const local = independent != null && independent >= (hermes ?? 0) ? independent - (hermes ?? 0) : null;
-  const mine = separate?.local ?? d.me ?? local;
-  const projected = !saved && "assumedAstra" in d;
-  const assumedAstra = projected && d.assumedAstra;
+  const { local, hermes } = components(props);
+  const projected = !saved && ("assumedAstra" in d || d.peers.some((p) => p.projected && p.used != null));
+  const assumedAstra = !saved && "assumedAstra" in d && !!d.assumedAstra;
   const share = (value: number | null) =>
-    w.modelEstimate || separate ? portionPercent(value, true) : percent(value, true);
-  const figure = (
-    name: string,
-    kind: string | number,
-    value: string,
-    cap?: number,
-    report?: number | string,
-    at?: number,
-    assumed?: boolean,
-  ) => (
-    <span key={kind + name} title={typeof report === "number" ? count(report) + " tokens" : report}>
+    value == null
+      ? "Pending"
+      : w.modelEstimate || hermes != null
+        ? portionPercent(value, true)
+        : percent(value, true);
+  const figure = (name: string, kind: string | number, value: string, cap?: number, assumed?: boolean) => (
+    <span key={kind + name}>
       <ColorDot color={kind} />
-      {name}{" "}
-      {byTokens && typeof report === "number" && !value.endsWith(" tok") ? (
-        <>
-          <strong>{shortCount(report)} tok</strong>
-          {value !== "—" && " · " + value}
-        </>
-      ) : (
-        <strong>{value}</strong>
-      )}
-      {cap !== undefined && (value.endsWith(" tok") ? " · cap " : " of ") + percent(cap)}
+      {name} <strong>{value}</strong>
+      {cap !== undefined && (value.endsWith("%") ? " of " : " · cap ") + percent(cap)}
       {assumed && <small> · Astra assumed</small>}
-      {at != null && <small> · {dateTime(at)}</small>}
     </span>
   );
   return (
@@ -73,43 +51,29 @@ export function Distribution({ d, w, hub, saved, now, byTokens }: Props) {
       {figure(
         name + (!saved && !projected && w.localEstimate != null && d.me != null ? " (local)" : ""),
         "aq-me",
-        budget ? percent(w.personalUsed) : mine == null ? shortCount(d.localTokens) + " tok" : share(mine),
+        budget ? percent(w.personalUsed) : share(local),
         separate ? undefined : (w.invitedCap ?? w.cap),
-        saved ? undefined : d.localTokens,
-        undefined,
         assumedAstra,
       )}
       {budget && <span>of my token budget</span>}
-      {(hermes != null || (!saved && w.remoteUsage)) &&
-        figure(
-          "Hermes",
-          "aq-source-2",
-          portionPercent(hermes ?? null, true),
-          undefined,
-          saved ? undefined : w.remoteUsage?.tokens,
-        )}
+      {(hermes != null || (!saved && w.remoteUsage)) && figure("Hermes", "aq-source-2", share(hermes))}
       {d.peers.map((p) =>
         figure(
           p.name,
           p.color,
-          p.used == null && !(standalone && recent(p.lastSeen) && p.independent != null)
-            ? shortCount(p.tokens) + " tok"
-            : share(p.used ?? p.independent ?? null),
+          "newActivity" in p && p.newActivity ? "New activity" : share(p.used),
           separate ? undefined : p.cap,
-          saved ? undefined : p.tokens,
-          !saved && p.used != null && p.lastSeen && !recent(p.lastSeen) ? p.lastSeen : undefined,
           !saved && p.used != null && p.assumedAstra,
         ),
       )}
-      {waiting.map((p) => figure(p.name, p.color, "—", p.cap, "No usage report yet"))}
+      {waiting.map((p) => figure(p.name, p.color, "Waiting", p.cap))}
       <span className="qs-rest">
-        {!byTokens && d.others != null && figure("Others", "aq-rest", share(d.others))}
+        {d.others != null && figure("Others", "aq-rest", share(d.others))}
         <Info label={note ? "Who used what · " + note : "Who used what"}>
           {note && <strong>{note}. </strong>}
-          {byTokens &&
-            "Bar length shows plan usage. Colors compare reported tokens for this period. Costs vary by model and cache use. "}
-          Each percentage is a share of the full subscription.
-          {separate && " Hermes is listed separately and counts toward " + name + "’s quota."}
+          Plan estimates use the full subscription. Recorded activity shows each person’s share of reported
+          tokens. Costs vary by model and cache use.
+          {hermes != null && " Hermes is listed separately and counts toward " + name + "’s quota."}
           {w.modelEstimate &&
             " Member estimates use this Mac’s average input, output and cache mix for each matching model. They do not control pauses."}{" "}
           {projected &&

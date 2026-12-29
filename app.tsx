@@ -180,7 +180,14 @@ function BarsIcon({ className }: { className?: string }) {
     () => levels,
   );
   return (
-    <svg viewBox="0 0 20 20" className={className} width="1em" height="1em" aria-hidden="true">
+    <svg
+      viewBox="0 0 20 20"
+      className={className}
+      width="1em"
+      height="1em"
+      aria-hidden="true"
+      style={{ color: "light-dark(#006b57, #6bdabb)" }}
+    >
       {[4, 10, 16].map((y, i) => {
         const level = rows[i];
         const value = level?.value ?? 0;
@@ -193,7 +200,10 @@ function BarsIcon({ className }: { className?: string }) {
               height="3"
               rx="1.5"
               fill="currentColor"
-              opacity={level ? ".22" : ".12"}
+              fillOpacity=".12"
+              stroke="currentColor"
+              strokeOpacity=".8"
+              strokeWidth="1.2"
             />
             {value > 0 && (
               <rect
@@ -212,8 +222,8 @@ function BarsIcon({ className }: { className?: string }) {
                 width="1.5"
                 height="5"
                 rx=".5"
-                fill="currentColor"
-                stroke="var(--background, Canvas)"
+                fill="var(--sidebar-foreground, var(--foreground, CanvasText))"
+                stroke="var(--sidebar, var(--background, Canvas))"
                 strokeWidth=".5"
               />
             )}
@@ -227,9 +237,42 @@ const foldKey = path + ".footer.folded";
 const placementKey = path + ".placement";
 type Placement = { surface: "standalone" | "provider-usage"; navigation: boolean };
 
+// BB keeps these preferences in each browser. A previously configured Store
+// client wins even if Astra used different settings on the same origin.
+function importAstraDisplay() {
+  try {
+    const flags = [
+      ".footer.seen",
+      ".footer.folded",
+      ".provider-usage.footer.folded",
+      ".provider-usage.settings.folded",
+    ];
+    if (localStorage.getItem(placementKey) !== null || flags.some((s) => localStorage.getItem(path + s) !== null))
+      return;
+    const legacy = localStorage.getItem("astra-quota-share.placement");
+    const { placement, legacyFooterHidden } = parsePlacement(legacy);
+    if (legacy) localStorage.setItem(placementKey, JSON.stringify(placement));
+    for (const suffix of flags) {
+      const value = localStorage.getItem("astra-quota-share" + suffix);
+      if (value === "0" || value === "1") writeFlag(path + suffix, value === "1");
+    }
+    if (legacyFooterHidden) writeFlag(path + ".footer.seen", true);
+  } catch {
+    // Storage can be unavailable in ephemeral clients.
+  }
+}
+
 function readPlacement(): { placement: Placement; legacyFooterHidden: boolean } {
   try {
-    const saved = JSON.parse(localStorage.getItem(placementKey) ?? "null");
+    return parsePlacement(localStorage.getItem(placementKey));
+  } catch {
+    return parsePlacement(null);
+  }
+}
+
+function parsePlacement(value: string | null): { placement: Placement; legacyFooterHidden: boolean } {
+  try {
+    const saved = JSON.parse(value ?? "null");
     // Keep a deliberate Provider Usage-only choice from the two-checkbox build.
     const providerUsage =
       saved?.surface === "provider-usage" ||
@@ -406,6 +449,7 @@ function DisplaySettings() {
 }
 
 export default definePluginApp((app) => {
+  importAstraDisplay();
   const { placement, legacyFooterHidden } = readPlacement();
   const standalone = placement.surface === "standalone";
   app.experimental_icons.register({ name: icon, component: BarsIcon });

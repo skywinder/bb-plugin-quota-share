@@ -13,8 +13,8 @@ import {
 } from "../types.js";
 import type { Act } from "./Usage.js";
 import { ColorDot, Glyph, grouped, providerName } from "./Compact.js";
-import { person } from "../distribution.js";
-import { count, dateTime, percent, shortCount } from "./format.js";
+import { person, recordedActivityShares } from "../distribution.js";
+import { dateTime, percent, portionPercent } from "./format.js";
 
 type Controls = { act: Act; busy: boolean; offer?: Offer };
 type Hub = NonNullable<Dashboard["hub"]>;
@@ -77,7 +77,12 @@ function SubscriptionForm({
   offer,
   act,
   busy,
-}: Controls & { windows: QuotaWindow[]; name: string; data: Dashboard; taken: Set<string> }) {
+}: Controls & {
+  windows: QuotaWindow[];
+  name: string;
+  data: Dashboard;
+  taken: Set<string>;
+}) {
   const w = windows[0];
   const { policy } = w;
   const { hub } = data;
@@ -769,7 +774,12 @@ function PersonRow({
   act,
   busy,
   issueInvite,
-}: Controls & { person: Person; data: Dashboard; hub: Hub; issueInvite?: IssueInvite }) {
+}: Controls & {
+  person: Person;
+  data: Dashboard;
+  hub: Hub;
+  issueInvite?: IssueInvite;
+}) {
   const [mode, setMode] = useState<"" | "name" | "remove">("");
   const [name, setName] = useState(p.name);
   const targets = issueInvite ? (hub.inviteTargets ?? []).filter((t) => t.member === p.member) : [];
@@ -1396,7 +1406,12 @@ export function HubStatus({
   act,
   settings,
   openSettings,
-}: Controls & { data: Dashboard; hub: Hub; settings: boolean; openSettings: () => void }) {
+}: Controls & {
+  data: Dashboard;
+  hub: Hub;
+  settings: boolean;
+  openSettings: () => void;
+}) {
   const sharing = data.windows.filter((w) => w.policy.pool);
   const latest = hub.checkedAt ?? hub.lastSync;
   const stale = !fresh(data.now, latest) || !!data.error;
@@ -1589,6 +1604,8 @@ export function HubStatus({
   );
 }
 
+const remoteBudgetSuffix = / · (?:T[0-9]+|W[0-9]+-[0-9a-f]{16})$/;
+
 // Never combine a report for a different account, budget or reset with
 // local totals. A read-only participant can still see their peers here.
 export function RemoteUsage({
@@ -1605,40 +1622,60 @@ export function RemoteUsage({
       <h2>Usage from Hub</h2>
       {rows.map((w) => {
         const sharing = data.windows.some((x) => x.policy.pool === w.pool);
+        const ended = w.end <= data.now;
+        const live = !ended && current(data, hub);
+        const compatible = w.split !== "incompatible";
         const publisher = hub.roster?.find((r) => r.pool === w.pool)?.publisher;
         const anchor = w.members.find((m) => m.member === publisher);
         const projected = w.members.some((m) => m.projected);
         const ready =
-          current(data, hub) &&
+          live &&
+          compatible &&
           (!projected ||
             (!!anchor &&
               fresh(data.now, anchor.lastSeen) &&
               w.members.some((m) => m.projected && fresh(data.now, m.lastSeen))));
-        const budget = / · (T[0-9]+|W[0-9]+-[0-9a-f]{16})$/.test(w.window);
+        const budget = remoteBudgetSuffix.test(w.window);
+        const period = w.window
+          .replace(remoteBudgetSuffix, " · Local budget")
+          .replace(/^Месяц UTC(?= · |$)/, "UTC month");
+        const activity =
+          live &&
+          compatible &&
+          !budget &&
+          w.members.some((m) => m.used == null && m.tokens > 0) &&
+          w.members.every((m) => !m.tokens || fresh(data.now, m.lastSeen))
+            ? recordedActivityShares(w.members.map((m) => m.tokens))
+            : undefined;
         return (
           <div className="flow close divide" key={JSON.stringify([w.pool, w.window, w.end])}>
             <div className="line">
               <strong>
-                {accountName(hub, w.pool)} · {w.window.replace(/^Месяц UTC(?= · |$)/, "UTC month")}
+                {accountName(hub, w.pool)} · {period}
               </strong>
               <span className="row">
-                <small>Resets {dateTime(w.end)}</small>
-                {!budget && w.meter != null && current(data, hub) && <strong>{percent(w.meter)} used</strong>}
+                <small>
+                  {ended ? "Ended " : "Resets "}
+                  {dateTime(w.end)}
+                </small>
+                {!budget && w.meter != null && live && <strong>{percent(w.meter)} used</strong>}
               </span>
             </div>
-            <small>{sharing ? "Different period or settings · shown separately" : "View only"}</small>
-            {w.members.map((m) => {
+            <small>
+              {sharing ? "Different period or settings · shown separately" : "View only"}
+              {live && !compatible && " · Plan measurements are incompatible"}
+            </small>
+            {w.members.map((m, i) => {
               const mine = m.member === hub.member;
-              const old = !!m.lastSeen && (!fresh(data.now, m.lastSeen) || !current(data, hub));
+              const recent = live && fresh(data.now, m.lastSeen);
+              const measured = recent && compatible ? m.used : null;
+              const independent = m.independent ?? (w.preview?.member === m.member ? w.preview.used : null);
               const estimate =
-                ready &&
-                !old &&
-                !budget &&
-                w.meter != null &&
-                m.independent != null &&
-                m.independent <= w.meter
-                  ? m.independent
-                  : undefined;
+                recent && ready && !budget && w.meter != null && independent != null && independent <= w.meter
+                  ? independent
+                  : null;
+              const share = activity?.[i];
+              const unavailable = recent && compatible && measured == null && estimate == null && share == null;
               return (
                 <div className="line" key={m.member}>
                   <span>
@@ -1648,28 +1685,29 @@ export function RemoteUsage({
                     <small>No report</small>
                   ) : (
                     <span>
-                      {m.used !== null && (
+                      {measured !== null && (
                         <strong>
-                          {percent(m.used, !budget)}
-                          {budget ? " of budget" : ""}{" "}
+                          {percent(measured, !budget)}
+                          {budget ? " of budget" : " of plan"}
                         </strong>
                       )}
-                      {m.used == null && (
+                      {measured === null && estimate != null && (
                         <strong>
-                          {estimate != null
-                            ? percent(estimate, true) +
-                              " · " +
-                              shortCount(m.tokens) +
-                              " tokens" +
-                              (projected ? " · Partial" : "") +
-                              (m.assumedAstra ? " · Astra assumed" : "")
-                            : !old && w.preview?.member === m.member
-                              ? percent(w.preview.used, true) + " (estimate)"
-                              : count(m.tokens) + " tokens"}{" "}
+                          {percent(estimate, true)} of plan
+                          {projected && " · Partial"}
+                          {m.assumedAstra && " · Astra assumed"}
                         </strong>
                       )}
-                      <small className={old ? "warn" : ""}>
-                        · {old ? "Last report " : ""}
+                      {share != null && (
+                        <small>
+                          {(measured != null || estimate != null) && " · "}
+                          {portionPercent(share, false)} of recorded activity
+                        </small>
+                      )}
+                      {unavailable && <small>Usage split unavailable</small>}
+                      <small className={recent ? "" : "warn"}>
+                        {(measured != null || estimate != null || share != null || unavailable) && " · "}
+                        {recent ? "" : "Last report "}
                         {dateTime(m.lastSeen)}
                       </small>
                     </span>
