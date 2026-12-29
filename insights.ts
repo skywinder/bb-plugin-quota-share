@@ -458,7 +458,9 @@ export function withInsights(
             w.asOf - w.mac.checkedAt < STALE_MS &&
             previous.mac?.checkedAt === w.mac.checkedAt))
       ) {
-        local = previous.localEstimate;
+        // Carry only device usage. The previous total may already include
+        // Hermes, which must be matched again against the current poll.
+        local = previous.apps ? previous.apps.bb + previous.apps.desktop : previous.localEstimate;
         localPortions = previous.localPortions;
       }
       const apps = w.reportApps;

@@ -974,6 +974,19 @@ it("leads with additive plan percentages and keeps the shared personal quota in 
   expect(view).toContain("Sky + Hermes · ≈19.75% of 50%");
   expect(view).toContain("Local model estimates");
   expect(view).toContain("Plan (My usage)");
+  const delayed = plain(
+    render({
+      hub,
+      windows: [
+        {
+          ...w,
+          start: now - 300000,
+          members: [w.members[0], { ...w.members[1], lastSeen: now - 120001 }],
+        },
+      ],
+    }),
+  );
+  expect(delayed).toContain("Waiting for matching usage reports · Reports delayed");
 });
 
 it("retains the dated app split while marking new activity in the main and Details legends", () => {

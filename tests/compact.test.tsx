@@ -485,6 +485,17 @@ it("shows saved shares and an always-visible refresh control, even in the folded
   expect(local).not.toContain("Waiting for update");
 });
 
+it("does not round a 1999:1 activity split to the entire plan", () => {
+  const row = {
+    ...codex,
+    total: 100,
+    shared: true,
+    tokens: 1999,
+    peers: [{ ...peer(1, null), tokens: 1 }],
+  };
+  expect(text(render([row]))).toContain("Plan by activity Me ≈&lt;100% P1 ≈&lt;0.1%");
+});
+
 it("uses the same activity basis for Hermes as for members in a partial report", () => {
   const w = {
     ...codex,

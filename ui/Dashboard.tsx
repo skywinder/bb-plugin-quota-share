@@ -394,12 +394,11 @@ function SubscriptionRow({
     hermesTokens: w.remoteUsage?.tokens,
     hermesEstimate: saved ? undefined : hermesEstimate({ w, now, hub }),
   });
-  const status =
-    (w.modelEstimate && d.others == null) || d.note.includes("exceed")
-      ? d.note
-      : reportState === "delayed" && !stale
-        ? "Reports delayed"
-        : readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
+  const note = (w.modelEstimate && d.others == null) || d.note.includes("exceed") ? d.note : undefined;
+  const delayed = reportState === "delayed" && !stale;
+  const status = delayed
+    ? [note, "Reports delayed"].filter(Boolean).join(" · ")
+    : note ?? readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
   const reading =
     (saved || status) &&
     [

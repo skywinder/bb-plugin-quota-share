@@ -189,7 +189,11 @@ export function distribution({ w, now, hub }: Props) {
               : "Estimated from local model usage",
       };
     }
-    const local = w.localEstimate;
+    // The legend splits Hermes out of the member total. A fresh scan
+    // without a matching app breakdown prices only this device. Include
+    // the aligned agent once here, never in the ledger or pause guard.
+    const agent = w.apps ? 0 : (hermesEstimate({ w, now, hub }) ?? 0);
+    const local = w.localEstimate == null ? null : w.localEstimate + agent;
     const localAvailable = local != null && local > 0 && local <= total && (!w.incomplete || w.partialLocal);
     const me = preview(own);
     const estimates = peers.map((p) => ({ ...p, used: preview(p) }));

@@ -16,7 +16,7 @@ export function percent(value: number | null, estimate = false) {
   if (value === null || !Number.isFinite(value)) return "—";
   const prefix = estimate && value !== 0 ? "≈" : "";
   if (value > 0 && value < 0.1) return prefix + "<0.1%";
-  if (value > 99.95 && value < 100) return prefix + "<100%";
+  if (value >= 99.95 && value < 100) return prefix + "<100%";
   return prefix + decimal.format(value) + "%";
 }
 

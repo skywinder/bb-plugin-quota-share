@@ -1,5 +1,6 @@
 import { Distribution } from "../ui/Distribution.js";
-import { distribution } from "../distribution.js";
+import { distribution, hermesEstimate } from "../distribution.js";
+import { planComponents } from "../ui/Compact.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Database from "better-sqlite3";
@@ -833,6 +834,34 @@ it("keeps the last local app mix during a BB turn without feeding it into dispat
   expect(current.personalUsed).toBeNull();
   expect(current.blocked).toBe(false);
   expect(panelReading(ledger, { ...current, stale: true }, prior, "owner").apps).toBeUndefined();
+});
+
+it("counts Hermes once before and after a rising meter is scanned, ahead of sync", async () => {
+  const { peer, id, ledger, poll, read } = await withHermes();
+  peer.bindHermes(id, key);
+  await peer.sync();
+  const prior = read(now);
+  const at = now + 61000;
+  const linked = prior.apps!.hermes!;
+  expect(linked).toBeCloseTo(0.123);
+  poll(at, end, 7);
+  const scan = () => withInsights(ledger, ledger.windows(at, "owner")[0], false, prior);
+  const check = (w: ReturnType<typeof scan>, local: number) => {
+    const props = { w, now: at, hub: peer.connection() };
+    const d = distribution(props);
+    const parts = planComponents(d.me, w.apps, hermesEstimate(props));
+    expect(parts.local).toBeCloseTo(local);
+    expect(parts.hermes).toBeCloseTo(linked);
+    expect(d.others).toBeCloseTo(7 - local - linked);
+    expect(w.personalUsed).toBeNull();
+    expect(w.blocked).toBe(false);
+  };
+  check(scan(), 1.5);
+  await ledger.desktop.refresh();
+  const current = scan();
+  expect(current.localEstimate).toBeCloseTo(2.5);
+  expect(current.reportApps).toBeUndefined();
+  check(current, 2.5);
 });
 
 it("retains interval counters without claiming a zero when only Hermes worked", async () => {

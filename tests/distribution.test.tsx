@@ -343,6 +343,11 @@ it("keeps independent prices without claiming a balance or authorizing a mixed-t
   const mismatched = props({ ...row, asOf: now - 179000 });
   expect(distribution(mismatched)).toMatchObject({ me: null, peers: [{ used: null }], others: null });
   expect(hermesEstimate(mismatched)).toBeUndefined();
+  const device = { ...row, localEstimate: 2.5 };
+  expect(distribution(props(device)).me).toBeCloseTo(3.7);
+  expect(distribution(props({ ...device, asOf: now - 179000 })).me).toBe(2.5);
+  expect(distribution(props({ ...device, apps: { bb: 1, desktop: 0.3, hermes: 1.2 } })).me).toBe(2.5);
+  expect(distribution(props({ ...device, total: 3 })).me).toBeNull();
   const conflict = { ...row, members: [{ ...me, used: null, independent: 38 }, row.members[1]] };
   expect(distribution(props(conflict))).toMatchObject({ me: 38, peers: [{ used: 5 }], others: null });
   expect(distribution(props({ ...conflict, split: "incompatible" }))).toMatchObject({
