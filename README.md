@@ -36,7 +36,7 @@ Create a link under **Quota Share → Settings → Hermes** for each instance yo
 - **Local model estimates** uses this Mac’s observed cost per token for each matching model when another member reports counts without a compatible percentage. Different cache and output patterns can affect accuracy. These estimates only affect the display.
 - **Details** shows sync times, sessions, models and the split between BB and Codex outside BB. Rows show the share of the full plan, the share of your own usage in parentheses, then token counts. Linked Hermes usage appears separately in the main view and counts toward your combined quota once. Expand a row for the token mix. **History** covers 7 or 30 days from the BB ledger and shows shares of period tokens.
 
-Open **Quota Share** at the bottom left of BB. The footer shows the same colors for every period and names each person's share of the most urgent one. Use the refresh arrow next to the last check time to update all subscriptions. **Settings** opens **BB Settings → Quota Share**. You can change the footer and navigation shortcuts under **Display**, even after hiding both.
+Open **Quota Share** at the bottom left of BB. To move the summary above the provider limits, choose **Provider Usage** under **BB Settings → Quota Share → Display** and apply the change. The summary also appears on the Provider Usage settings page in this mode. Select a period to open its models and sessions.
 
 ## Check your connection
 

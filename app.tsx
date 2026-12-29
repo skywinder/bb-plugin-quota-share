@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   definePluginApp,
   useBbNavigate,
@@ -14,6 +15,7 @@ import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
 import { Glyph, Mini, badge, grouped, planTotal, priority } from "./ui/Compact.js";
+import { useProviderUsageMounts, type ProviderUsageMount } from "./ui/ProviderUsage.js";
 
 const path = "quota-share-peers";
 const offline = "BB offline. Showing the last reading.";
@@ -223,12 +225,21 @@ function BarsIcon({ className }: { className?: string }) {
 }
 const foldKey = path + ".footer.folded";
 const placementKey = path + ".placement";
-function readPlacement() {
+type Placement = { surface: "standalone" | "provider-usage"; navigation: boolean };
+
+function readPlacement(): Placement {
   try {
     const saved = JSON.parse(localStorage.getItem(placementKey) ?? "null");
-    return { footer: saved?.footer !== false, navigation: saved?.navigation === true };
+    // Keep a deliberate Provider Usage-only choice from the two-checkbox build.
+    const providerUsage =
+      saved?.surface === "provider-usage" ||
+      (saved?.surface === undefined && saved?.providerUsage === true && saved?.footer === false);
+    return {
+      surface: providerUsage ? "provider-usage" : "standalone",
+      navigation: saved?.navigation === true,
+    };
   } catch {
-    return { footer: true, navigation: false };
+    return { surface: "standalone", navigation: false };
   }
 }
 
@@ -271,11 +282,57 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
     </div>
   );
 }
+function ProviderUsageOverlay() {
+  const mounts = useProviderUsageMounts();
+  return mounts.length > 0 ? <ProviderUsageSummaries mounts={mounts} /> : null;
+}
+
+function ProviderUsageSummaries({ mounts }: { mounts: ProviderUsageMount[] }) {
+  const nav = useBbNavigate();
+  const snap = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
+  return mounts.map(({ surface, element }) => {
+    const key = path + ".provider-usage." + surface + ".folded";
+    return createPortal(
+      <section className="aqs aq-provider-usage" aria-label="Quota Share" lang="en">
+        {snap.data ? (
+          <>
+            <Styles />
+            <Mini
+              title="Quota Share"
+              data={snap.data}
+              failed={snap.failed}
+              refresh={() => snap.act({ type: "refresh" })}
+              openSettings={() => nav.experimental_toSettings()}
+              initialFold={readFlag(key)}
+              saveFold={(value) => writeFlag(key, value)}
+              open={(id) => nav.toPluginPanel(path, id ? { subPath: "window/" + id } : undefined)}
+            />
+          </>
+        ) : (
+          <div className="aq-provider-status">
+            <Styles />
+            <strong>Quota Share</strong>
+            {snap.failed ? (
+              <button className="link" type="button" onClick={snap.reload}>
+                Retry
+              </button>
+            ) : (
+              <small role="status">Loading…</small>
+            )}
+          </div>
+        )}
+      </section>,
+      element,
+      surface,
+    );
+  });
+}
+
 function DisplaySettings() {
   const [initial] = useState(readPlacement);
   const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
-  const changed = placement.footer !== initial.footer || placement.navigation !== initial.navigation;
+  const changed = placement.surface !== initial.surface || placement.navigation !== initial.navigation;
   return (
     <section className="box qs-display" aria-label="Display">
       <h2>
@@ -295,22 +352,39 @@ function DisplaySettings() {
           }
         }}
       >
-        <label className="row">
-          <input
-            type="checkbox"
-            checked={placement.footer}
-            onChange={(event) => setPlacement({ ...placement, footer: event.target.checked })}
-          />
-          Bottom-left footer
-        </label>
-        <label className="row">
-          <input
-            type="checkbox"
-            checked={placement.navigation}
-            onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
-          />
-          Left navigation
-        </label>
+        <fieldset className="qs-placement">
+          <legend>Show usage in</legend>
+          <label className="row">
+            <input
+              type="radio"
+              name="quota-share-placement"
+              value="standalone"
+              checked={placement.surface === "standalone"}
+              onChange={() => setPlacement({ ...placement, surface: "standalone" })}
+            />
+            Separate Quota Share button
+          </label>
+          <label className="row">
+            <input
+              type="radio"
+              name="quota-share-placement"
+              value="provider-usage"
+              checked={placement.surface === "provider-usage"}
+              onChange={() => setPlacement({ ...placement, surface: "provider-usage" })}
+            />
+            Provider Usage
+          </label>
+        </fieldset>
+        {placement.surface === "standalone" && (
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={placement.navigation}
+              onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
+            />
+            Left navigation shortcut
+          </label>
+        )}
         <div className="row">
           <button className={changed ? "primary" : ""} type="submit" disabled={!changed}>
             Apply and reload
@@ -323,7 +397,8 @@ function DisplaySettings() {
 }
 
 export default definePluginApp((app) => {
-  const { footer, navigation } = readPlacement();
+  const placement = readPlacement();
+  const standalone = placement.surface === "standalone";
   app.experimental_icons.register({ name: icon, component: BarsIcon });
   app.slots.navPanel({
     id: "dashboard",
@@ -331,14 +406,16 @@ export default definePluginApp((app) => {
     icon,
     title: "Quota Share",
     component: Panel,
-    experimental_hideFromNavigation: !navigation,
-    experimental_useBadge: footer || navigation ? useNavBadge : undefined,
+    experimental_hideFromNavigation: !(standalone && placement.navigation),
+    experimental_useBadge: standalone ? useNavBadge : undefined,
   });
   app.slots.settingsSection({
     id: "quota-share-settings",
     component: PluginSettings,
   });
-  if (footer) {
+  if (!standalone) {
+    app.slots.experimental_appOverlay({ id: "provider-usage", component: ProviderUsageOverlay });
+  } else {
     const disclosure = app.experimental_sidebarFooter.register({
       kind: "disclosure",
       id: "quota-share-footer",

@@ -38,7 +38,7 @@ The most urgent active period is selected by default. Use the selector next to t
 
 ## Choose where Quota Share appears
 
-Open **Quota Share → Settings → Display**. Enable the bottom-left footer, the left navigation shortcut, or both. Clear both to hide them. Choose **Apply and reload** to save the placement in the current app or browser. The dashboard’s **Settings** button opens **BB Settings → Quota Share**. That page remains available even when both shortcuts are hidden.
+Open **BB Settings → Quota Share → Display** and choose **Separate Quota Share button** or **Provider Usage**. The separate button is the default. In that mode you can also enable a dashboard shortcut in the left navigation. **Provider Usage** moves the summary above the built-in limits in the footer and the Provider Usage settings page. Choose **Apply and reload** to save the placement in the current app or browser.
 
 ## Set your quota
 

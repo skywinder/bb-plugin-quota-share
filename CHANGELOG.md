@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Use **Quota Share → Display** to show the summary in the separate **Quota Share** button (default) or at the top of BB’s built-in **Provider Usage**. Selecting **Provider Usage** hides the standalone entry.
+
 ## 0.11.7 — 2026-12-28
 
 ### Shared usage bars

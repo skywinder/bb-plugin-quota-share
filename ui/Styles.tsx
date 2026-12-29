@@ -272,6 +272,16 @@ export function Styles() {
  .aqs .aq-mini .aq-legend {display:grid; gap:3px}
  .aqs .aq-mini .aq-legend > span {flex-direction:row; justify-content:space-between}
 }
+.aqs.aq-provider-usage .aq-mini {padding:0}
+.aqs.aq-provider-usage .aq-head {padding-left:0}
+.aqs.aq-provider-usage .aq-head .qs-glyph {color:var(--soft)}
+.aqs .aq-provider-status {display:flex; align-items:center; gap:8px; justify-content:space-between}
+[data-astra-provider-usage="footer"] > .aq-provider-usage {
+  border-bottom:1px solid var(--sidebar-border,var(--line)); padding-bottom:8px; margin-bottom:8px;
+}
+[data-astra-provider-usage="settings"] > .aq-provider-usage {
+  background:var(--card,Canvas); border:1px solid var(--line); border-radius:8px; padding:10px 16px;
+}
 .aqs .aq-fill {display:flex; height:100%; overflow:hidden; border-radius:inherit}
 .aqs .aq-fill i.aq-me + i.aq-me {box-shadow:inset 1px 0 color-mix(in srgb,var(--panel) 50%,transparent)}
 .aqs .aq-fill i {display:block; height:100%; flex:none; min-width:0}
@@ -417,6 +427,10 @@ export function Styles() {
 .aqs .qs-display,.aqs .qs-display form {display:flex; align-items:center; gap:10px 20px; flex-wrap:wrap}
 .aqs .qs-display form {flex:1 1 auto}
 .aqs .qs-display form > .row {margin-left:auto}
+.aqs .qs-placement {display:flex; flex-wrap:wrap; gap:3px 14px; min-width:0; margin:0; padding:0; border:0}
+.aqs .qs-placement legend {padding:0; color:var(--soft); font-size:11.5px}
+.aqs .qs-placement label {gap:7px; min-height:22px; flex-wrap:nowrap; cursor:pointer}
+.aqs .qs-placement input[type=radio] {width:15px; height:15px; flex:none; padding:0; margin:0; accent-color:var(--qs-accent)}
 .aqs .aq-invite input {flex:1 1 160px; margin:0}
 @container (max-width:610px) {
  .aqs .qs-display {display:grid; grid-template-columns:minmax(0,1fr)}

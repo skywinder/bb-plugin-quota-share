@@ -744,6 +744,7 @@ export function Glyph({ icon }: { icon: keyof typeof icons }) {
 type MiniProps = {
   data: CompactSnapshot;
   open: (id?: string) => void;
+  title?: string;
   openSettings?: () => void;
   refresh?: () => Promise<void>;
   failed?: boolean;
@@ -753,6 +754,7 @@ type MiniProps = {
 export function Mini({
   data,
   open,
+  title = "Quotas",
   openSettings,
   refresh,
   failed,
@@ -780,7 +782,7 @@ export function Mini({
     <div className="aq-mini">
       <div className="aq-head">
         <Glyph icon="quotas" />
-        <strong title="Quota Share">Quotas</strong>
+        <strong title="Quota Share">{title}</strong>
         {focus?.blocked && (
           <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
         )}
