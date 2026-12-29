@@ -26,7 +26,7 @@ function currentMeter(w: QuotaWindow, now: number) {
     w.asOf <= now &&
     now - w.asOf <= 180_000 &&
     w.total != null &&
-    w.total > 0 &&
+    w.total >= 0 &&
     w.total <= 100 &&
     w.source !== "budget" &&
     !(w.budget ?? w.policy.budget) &&
@@ -75,7 +75,10 @@ export function tokenReportState(w: QuotaWindow, now: number) {
     if (lastSeen == null || lastSeen < w.start || lastSeen > now) return "invalid";
     if (now - lastSeen > 120_000) delayed = true;
   }
-  return delayed ? "delayed" : undefined;
+  if (delayed) return "delayed";
+  // Newer local turns are absent from the provider total. Don't use
+  // their counters to distribute that older reading on either surface.
+  if (w.asOf != null && w.sessions.some((s) => s.last > w.asOf!)) return "invalid";
 }
 
 // Hub counters lack the peer's input/cache/output mix. Use the observed

@@ -1,6 +1,6 @@
 """One-time, offline copy from disabled Astra into an unused BB Store slot."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -19,6 +19,18 @@ def readonly(path):
     return closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True))
 
 
+@contextmanager
+def disabled_ledger(path):
+    # On macOS a cleanly closed WAL database can lack both sidecars.
+    # SQLite may need to recreate them even for a read. Never create a
+    # missing ledger and keep SQL writes disabled on this connection.
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular ledger file")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        yield db
+
+
 def check_installation(root):
     with readonly(root / "bb.db") as host:
         rows = dict(host.execute("SELECT id, enabled FROM plugins WHERE id IN (?, ?)", (SOURCE, TARGET)))
@@ -28,7 +40,7 @@ def check_installation(root):
         raise ValueError("Store installation or data already exists. Refusing to merge or overwrite")
 
 
-def copy_pairing(source, stage, row):
+def pairing(source, row):
     key = source / "secrets" / "syncKey"
     if key.parent.is_symlink() or key.is_symlink():
         raise ValueError("Expected a local device key")
@@ -46,9 +58,16 @@ def copy_pairing(source, stage, row):
     token = key.read_bytes()
     if not re.fullmatch(rb"[A-Za-z0-9_-]{43}", token):
         raise ValueError("Invalid Hub device key")
+    return connection["url"], connection["member"], connection["device"], token
+
+
+def copy_pairing(source, stage, row):
+    bound = pairing(source, row)
+    if not bound:
+        return
     (stage / "secrets").mkdir(mode=0o700)
     with os.fdopen(os.open(stage / "secrets" / "syncKey", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
-        f.write(token)
+        f.write(bound[-1])
         f.flush()
         os.fsync(f.fileno())
 
@@ -65,7 +84,7 @@ def migrate(root):
         stage.mkdir(mode=0o700)
         database = stage / "data.db"
         database.touch(mode=0o600)
-        with readonly(source / "data.db") as old, closing(sqlite3.connect(database)) as new:
+        with disabled_ledger(source / "data.db") as old, closing(sqlite3.connect(database)) as new:
             old.backup(new)
             if new.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("Ledger integrity check failed")
@@ -78,11 +97,50 @@ def migrate(root):
     return events, connection is not None
 
 
+def prepare_rollback(root):
+    """Before resuming work, advance only Astra's outgoing sequence for the same device."""
+    root = root.resolve(strict=True)
+    plugins = root / "plugins"
+    old, new = plugins / SOURCE, plugins / TARGET
+    if any(p.is_symlink() for p in (plugins, old, new, old / "data.db")):
+        raise ValueError("Expected local BB plugin directories and ledgers")
+    with readonly(root / "bb.db") as host:
+        rows = dict(host.execute("SELECT id, enabled FROM plugins WHERE id IN (?, ?)", (SOURCE, TARGET)))
+        if rows != {SOURCE: 0, TARGET: 0}:
+            raise ValueError("Both Astra and Store must be installed and disabled for rollback")
+
+    def state(folder, db):
+        bound = pairing(folder, db.execute("SELECT v FROM aq_state WHERE k='connection'").fetchone())
+        row = db.execute("SELECT v FROM aq_state WHERE k='seq'").fetchone()
+        seq = json.loads(row[0]) if row else 0
+        if type(seq) is not int or not 0 <= seq < 2**53:
+            raise ValueError("Invalid outgoing sequence")
+        return bound, seq
+
+    with disabled_ledger(new / "data.db") as store:
+        bound, seq = state(new, store)
+    with closing(sqlite3.connect((old / "data.db").as_uri() + "?mode=rw", uri=True)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        original, previous = state(old, db)
+        if original != bound:
+            raise ValueError("Hub pairing changed. Refusing to modify Astra")
+        if bound and seq > previous:
+            if not db.execute("UPDATE aq_state SET v=? WHERE k='seq'", (str(seq),)).rowcount:
+                db.execute("INSERT INTO aq_state(k,v) VALUES('seq',?)", (str(seq),))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True, help="BB server data directory")
+    parser.add_argument("--prepare-rollback", action="store_true",
+                        help="Carry the Store sync sequence back to disabled Astra before resuming work")
+    args = parser.parse_args()
     try:
-        count, paired = migrate(parser.parse_args().data_dir)
+        if args.prepare_rollback:
+            prepare_rollback(args.data_dir)
+            print("Rollback prepared. Keep Store disabled and re-enable Astra.")
+        else:
+            count, paired = migrate(args.data_dir)
+            print(f"Copied {count} usage events. Hub pairing copied: {paired}. Keep Astra disabled.")
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.exit(1, f"Migration stopped: {error}\n")
-    print(f"Copied {count} usage events. Hub pairing copied: {paired}. Keep Astra disabled.")

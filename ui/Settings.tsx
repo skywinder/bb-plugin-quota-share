@@ -1624,7 +1624,10 @@ export function RemoteUsage({
         const sharing = data.windows.some((x) => x.policy.pool === w.pool);
         const ended = w.end <= data.now;
         const live = !ended && current(data, hub);
-        const compatible = w.split !== "incompatible";
+        // Older senders may hash the entire label, including a budget
+        // suffix. Its denominator cannot be inferred from a percentage.
+        const opaque = /^id-[0-9a-f]{16}$/.test(w.window);
+        const compatible = !opaque && w.split !== "incompatible";
         const publisher = hub.roster?.find((r) => r.pool === w.pool)?.publisher;
         const anchor = w.members.find((m) => m.member === publisher);
         const projected = w.members.some((m) => m.projected);
@@ -1658,12 +1661,13 @@ export function RemoteUsage({
                   {ended ? "Ended " : "Resets "}
                   {dateTime(w.end)}
                 </small>
-                {!budget && w.meter != null && live && <strong>{percent(w.meter)} used</strong>}
+                {!opaque && !budget && w.meter != null && live && <strong>{percent(w.meter)} used</strong>}
               </span>
             </div>
             <small>
               {sharing ? "Different period or settings · shown separately" : "View only"}
-              {live && !compatible && " · Plan measurements are incompatible"}
+              {live && opaque && " · Unknown plan or budget"}
+              {live && !opaque && !compatible && " · Plan measurements are incompatible"}
             </small>
             {w.members.map((m, i) => {
               const mine = m.member === hub.member;

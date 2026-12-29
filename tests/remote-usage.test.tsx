@@ -43,6 +43,9 @@ it("clears ended measurements and keeps budget amounts out of remote period name
     preview: { member: "peer", used: 10 },
   };
   expect(render(withEstimate)).toContain("≈8% of plan");
+  const hidden = render({ ...withEstimate, window: "id-0123456789abcdef" });
+  expect(hidden).toContain("Unknown plan or budget");
+  expect(hidden).not.toMatch(/40% used|of budget|of plan|of recorded activity/);
   const ended = render({ ...withEstimate, end: now });
   expect(ended).toContain("Ended ");
   expect(ended).toContain("Last report ");

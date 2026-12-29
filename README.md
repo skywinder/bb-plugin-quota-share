@@ -10,14 +10,14 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 
 ## Install
 
+**Moving from Astra?** Follow the [migration steps](docs/GUIDE.md#move-from-astra) before installing Quota Share.
+
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
 bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.13'
 bb quota-share-peers status --json
 ```
-
-**Moving from Astra?** Follow the [migration steps](docs/GUIDE.md#move-from-astra) before installing Quota Share.
 
 **Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.13'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
@@ -154,11 +154,11 @@ Upgrade your Hub first, then update both installations. Your connection and quot
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 
-For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the token count. The provider total and any local estimate are separate from the matched split.
+For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the last report time and whether both devices use the same plan and weights. The provider total and any local estimate are separate from the matched split.
 
 To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Choose **Add and share** for a unique match or **View only** to skip uploads. A subscription link grants no provider access.
 
 
 ### Independent estimates
 
-For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. During gaps, a publisher also shares verified token and percentage subtotals by model. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a dash. Calibrated reports are approximate and cannot start an automatic pause on this device.
+For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. During gaps, a publisher also shares verified token and percentage subtotals by model. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a warning and no combined estimate. Calibrated reports are approximate and cannot start an automatic pause on this device.

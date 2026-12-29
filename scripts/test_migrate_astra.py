@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
+from shutil import copyfile
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from migrate_astra import migrate, SOURCE, TARGET
+from migrate_astra import disabled_ledger, migrate, prepare_rollback, SOURCE, TARGET
 
 
 class Migration(unittest.TestCase):
@@ -54,6 +55,41 @@ class Migration(unittest.TestCase):
     def test_unpaired(self):
         self.assertEqual(migrate(self.root), (1, False))
         self.assertFalse((self.target / "secrets").exists())
+
+    def test_checkpointed_wal_without_sidecars(self):
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        ledger = self.root / "closed.db"
+        copyfile(self.source / "data.db", ledger)
+        with disabled_ledger(ledger) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM aq_events").fetchone(), (1,))
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("DELETE FROM aq_events")
+
+    def test_rollback_sequence(self):
+        self.pair()
+        self.db.execute("INSERT INTO aq_state VALUES('seq','10')")
+        migrate(self.root)
+        self.host.execute("INSERT INTO plugins VALUES (?,1)", (TARGET,))
+        with closing(sqlite3.connect(self.target / "data.db")) as store:
+            store.execute("UPDATE aq_state SET v='42' WHERE k='seq'")
+            store.commit()
+        before = self.db.execute("SELECT * FROM aq_pending").fetchall()
+        with self.assertRaises(ValueError):
+            prepare_rollback(self.root)
+        self.host.execute("UPDATE plugins SET enabled=0")
+        key = self.target / "secrets" / "syncKey"
+        key.write_bytes(b"y" * 43)
+        with self.assertRaises(ValueError):
+            prepare_rollback(self.root)
+        self.assertEqual(self.db.execute("SELECT v FROM aq_state WHERE k='seq'").fetchone(), ("10",))
+        key.write_bytes(self.key.read_bytes())
+        prepare_rollback(self.root)
+        prepare_rollback(self.root)
+        self.assertEqual(self.db.execute("SELECT v FROM aq_state WHERE k='seq'").fetchone(), ("42",))
+        self.assertEqual(self.db.execute("SELECT * FROM aq_pending").fetchall(), before)
+        self.db.execute("UPDATE aq_state SET v='50' WHERE k='seq'")
+        prepare_rollback(self.root)
+        self.assertEqual(self.db.execute("SELECT v FROM aq_state WHERE k='seq'").fetchone(), ("50",))
 
     def test_invalid_key(self):
         self.pair()

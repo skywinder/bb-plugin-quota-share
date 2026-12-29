@@ -12,7 +12,7 @@
 
 Update an existing Store or Git installation in place with `bb plugin update quota-share-peers --range '^0.11.13'`. BB 0.52.0 and later are supported. Existing Hub connections continue to work. Upgrade the Hub separately to use diagnostics.
 
-Moving from the local Astra plugin? **Disable Astra before installing the Store version.** Follow the [one-time migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/docs/GUIDE.md#move-from-astra) to copy history, settings and Hub pairing. The helper requires an unused destination. Each browser imports Astra display choices if it has no existing Store preferences.
+Moving from the local Astra plugin? **Disable Astra before installing the Store version.** Follow the [one-time migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/docs/GUIDE.md#move-from-astra) to copy history, settings and Hub pairing. The helper requires an unused destination. Each browser imports Astra display choices if it has no existing Store preferences. To [roll back before resuming work](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/docs/GUIDE.md#roll-back-before-resuming-work), disable Store and run the helper with `--prepare-rollback` before enabling Astra. This keeps the Hub upload sequence current.
 
 [Compare 0.11.8 with 0.11.13](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.8...v0.11.13)
 

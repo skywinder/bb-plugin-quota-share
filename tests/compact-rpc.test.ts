@@ -502,6 +502,29 @@ it("includes missing seats and the same provisional balance in the rail and dash
   expect(JSON.stringify(dash)).not.toContain("meterCosts");
 });
 
+it("marks a newer local turn ineligible for the footer and badge activity split", async () => {
+  const { bb, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  vi.setSystemTime(now + 100);
+  ledger.ingest({
+    ...meta,
+    at: now + 100,
+    id: "later",
+    threadId: "local",
+    session: "local",
+    title: "Local",
+    model: "gpt-6.3-astra",
+    tokens: 900,
+    input: 900,
+    cacheRead: 0,
+    cacheWrite: 0,
+    output: 0,
+    reasoning: 0,
+  });
+  await plugin(bb);
+  expect((await read()).windows[0].tokenReportState).toBe("invalid");
+});
+
 it("keeps the member total across devices separate from the local token count on the rail", async () => {
   const { bb, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", device: 50 });

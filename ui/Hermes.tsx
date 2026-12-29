@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { originOnly } from "../invite.js";
 import type { Dashboard, HermesCounters, HermesInstance, IssuedInvite, RemoteUsage } from "../types.js";
 import { panelUsage } from "../distribution.js";
+import { hermesPlanShare } from "./Distribution.js";
 import { guestHue } from "../types.js";
 import { Glyph, priority, guestColor } from "./Compact.js";
 import { TokenMix } from "./TokenMix.js";
@@ -129,8 +130,9 @@ export function HermesSettings({
     (w) => w.subscription === hub.hermesQuota?.subscription && w.policy.pool === hub.hermesQuota.pool,
   );
   const w = priority(current, data.now);
-  const last = w && panelUsage({ w, now: data.now, hub }).saved;
-  const share = (last ? last.apps : w?.apps)?.hermes;
+  const panel = w && panelUsage({ w, now: data.now, hub });
+  const last = panel?.saved;
+  const share = w && panel && hermesPlanShare({ w, now: data.now, hub, d: panel.d, saved: !!last });
   const [name, setName] = useState("");
   const [pending, setPending] = useState<Pending>();
   const [confirm, setConfirm] = useState<string>();

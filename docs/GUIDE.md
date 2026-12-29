@@ -31,7 +31,19 @@ The Git command uses the Store repository with a minimum version for migration. 
 
 The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
 
-Reload each BB client on the same origin. The new plugin picks up Astra's placement, navigation and fold settings where the client has no Store preferences. Check **History**, **Quotas** and, for a paired device, **Check Hub → Key accepted**. Keep Astra disabled to avoid duplicate checks and reports. If installation fails after copying, retry only the installation step. To roll back before resuming work, disable the Store copy if installed, then enable Astra. Each copy keeps its own data from the time of the switch. Later changes do not merge.
+Reload each BB client on the same origin. The new plugin picks up Astra's placement, navigation and fold settings where the client has no Store preferences. Check **History**, **Quotas** and, for a paired device, **Check Hub → Key accepted**. Keep Astra disabled to avoid duplicate checks and reports. If installation fails after copying, retry only the installation step. If installation failed before Store was registered, you can re-enable Astra directly.
+
+### Roll back before resuming work
+
+If Store started, even an idle sync may have advanced the Hub sequence. Keep both installations and the original pairing. Before any new work, run these steps one at a time from the extracted plugin directory. Stop on any error.
+
+```sh
+bb plugin disable quota-share-peers
+python3 scripts/migrate_astra.py --data-dir "$HOME/.bb" --prepare-rollback
+bb plugin enable astra-quota-share
+```
+
+The rollback helper requires both copies to be disabled. For a matching Hub connection it advances only Astra’s outgoing sequence to at least the last Store value. Histories, settings and upload queues stay separate. Later work and changes do not merge. Leave Store disabled. Run **Check Hub**. For an active shared period, confirm that the Hub accepted records and there is no warning about newer counters or rejected reports. An accepted key alone confirms only authentication.
 
 ## Read the bars
 
@@ -141,7 +153,7 @@ Open **Quota Share** to see the HTTPS address, last successful sync and server s
 | What you see | What to check |
 | --- | --- |
 | View only | In **Settings → Quotas** choose the right subscription, enable **Share** and select **Save and share**. You can continue viewing other reports without sending yours. |
-| Online with no usage | The device contacted Hub. Check Share on that device, then refresh the provider in BB. A period needs a reset time before sharing. A missing report appears as a dash. |
+| Online with no usage | The device contacted Hub. Check Share on that device, then refresh the provider in BB. A period needs a reset time before sharing. Waiting means no report has arrived. Pending means the percentage is unavailable. |
 | Different period or settings | Compare pool, period label, reset and budget on both devices. **Usage from Hub** lists other reports separately. They never change your local quota or pause a message. |
 | Sync issue | Check the reason next to the address. A rejected key requires reconnection. Check the device allocation for a rejected pool. Avoid using the same device key on two installations. |
 | Unavailable or stale | Check the network, DNS, certificate and proxy. Use **Check Hub** again. Old readings show when the last sync succeeded. |
@@ -166,11 +178,11 @@ Upgrade your Hub first, then update both installations. Your connection and quot
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 
-For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the token count. The provider total and any local estimate are separate from the matched split.
+For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the last report time and whether both devices use the same plan and weights. The provider total and any local estimate are separate from the matched split.
 
 To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Choose **Add and share** for a unique match or **View only** to skip uploads. A subscription link grants no provider access.
 
 
 ### Independent estimates
 
-For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. During gaps, a publisher also shares verified token and percentage subtotals by model. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a dash. Calibrated reports are approximate and cannot start an automatic pause on this device.
+For a shared Codex account with Mac tracking and weighted reports enabled, select **Share calibrated percentage** under **Quotas** and save. This replaces your weighted estimate in the shared report with a percentage calculated from verified local steps. It is optional per subscription. During gaps, a publisher also shares verified token and percentage subtotals by model. Step logs stay on this Mac. Turn it off to resume weighted reports. The Hub keeps each estimate independent and leaves unaccounted usage in **Others**. Incompatible totals show a warning and no combined estimate. Calibrated reports are approximate and cannot start an automatic pause on this device.

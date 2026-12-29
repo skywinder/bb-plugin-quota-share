@@ -765,6 +765,17 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   expect(settings).toContain('aria-label="Include Home Hermes in my quota"');
   expect(plain(settings)).toContain("≈1%");
   expect(plain(settings)).toContain("Online");
+  const rescanned = {
+    ...window,
+    apps: undefined,
+    split: "waiting" as const,
+    localEstimate: 2.5,
+    remoteUsage: { estimate: 0.123, tokens: 10, awaitingCalibration: false, unpriced: false },
+  };
+  expect(plain(render({ hub: linked, windows: [rescanned] }, true))).toContain("≈0.12% of plan");
+  expect(plain(render({ hub: linked, windows: [{ ...rescanned, stale: true }] }, true))).not.toContain(
+    "≈0.12% of plan",
+  );
   const paired = { ...linked, hermes: [{ ...linked.hermes[0], lastSeen: null }] };
   expect(plain(render({ hub: paired, windows: [window] }, true))).toContain("Paired · waiting for agent");
   const offline = { ...linked, hermes: [{ ...linked.hermes[0], lastSeen: now - 121000 }] };
@@ -879,6 +890,8 @@ it("shows activity separately when independent and projected estimates exceed th
   expect(aged(120001)).not.toContain("Recorded activity");
   expect(aged(300001)).not.toContain("Recorded activity");
   expect(aged(-1)).not.toContain("Recorded activity");
+  const advanced = { ...w, asOf: now - 2000, sessions: [{ ...session, last: now - 1000 }] };
+  expect(render({ hub: view, windows: [advanced] })).not.toContain("Recorded activity");
   for (const change of [{ stale: true }, { end: now }, { source: "budget" as const }])
     expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Recorded activity");
 });
@@ -1030,6 +1043,7 @@ it("preserves only fresh independent prices without turning the rest into a pric
     start: now - 300000,
     deviceShare: 100,
     tokens: 60000,
+    sessions: [{ ...session, last: now - 180000 }],
     members: [
       { ...member, used: null },
       { ...friend, tokens: 30000, used: null, independent: 5 },

@@ -103,6 +103,13 @@ describe("provider usage distribution", () => {
       expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest Pending · cap 50%");
     }
   });
+  it("retains a confirmed zero after reset without assuming a missing report is zero", () => {
+    const reset = { total: 0, used: null, personalUsed: null, split: "weighted" as const };
+    const zero = { ...peer, used: 0, tokens: 0 };
+    expect(render({ ...reset, members: [me, zero] })).toContain("guest 0% of 50%");
+    for (const pending of [{ ...zero, used: null }, { ...zero, lastSeen: now - 120001 }])
+      expect(render({ ...reset, members: [me, pending] })).toContain("guest Pending");
+  });
   it("keeps a local remainder separate from reported, expired or incompatible shares", () => {
     const local: Partial<QuotaWindow> = {
       split: "waiting",
