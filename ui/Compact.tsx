@@ -502,7 +502,12 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
   if (activity)
-    return activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) }));
+    return [
+      ...activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) })),
+      ...(w.peers ?? []).flatMap((p) =>
+        p.tokens == null && p.used == null ? [{ name: p.name, color: p.color, value: "Waiting" }] : [],
+      ),
+    ];
   const plan = w.source !== "budget" && w.total != null;
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
   const item = (color: string | number, name: string, used: number | null, status = "Pending") => {

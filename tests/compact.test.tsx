@@ -322,7 +322,8 @@ it("shows one plan-based legend when member prices conflict or are missing", () 
       expect(html).toContain('class="aq-source-2" title="Hermes ≈4% of plan by activity" style="width:4%"');
       expect(html).toContain('class="aq-p1" title="P1 ≈12% of plan by activity" style="width:12%"');
       expect(html).toMatch(/aria-label="[^"]*Plan by activity[^"]*Me ≈24%[^"]*Hermes ≈4%[^"]*P1 ≈12%/);
-      expect(html).not.toContain('class="aq-p2"');
+      expect(text(html)).toContain("P2 Waiting");
+      expect(html).not.toMatch(/class="aq-p2" title="P2 .*of plan by activity"/);
       expect(html).toContain('class="aq-mark" style="left:50%"');
       expect(html).toContain(">40%</span>");
       expect(text(html).match(/Me |Hermes |P1 /g)).toHaveLength(3);

@@ -6,7 +6,7 @@ Quota Share keeps raw token counts separate from the percentage charged by a pro
 
 ## Which percentage am I seeing?
 
-The compact **Plan by activity** fallback multiplies the provider's usage by each participant's share of recorded activity. For a 12% meter and a 5-to-1 activity ratio, the footer shows ≈10% and ≈2%. This calculation only affects the display. The dashboard keeps the recorded activity ratio separate from the plan estimates, and the Hub continues to wait for compatible measurements.
+The compact **Plan by activity** fallback multiplies the provider's usage by each participant's share of recorded activity. For a 12% meter and a 5-to-1 activity ratio, the footer shows ≈10% and ≈2%. If a local session or a peer's activity report is newer than the provider reading, the breakdown waits for the next poll. This calculation only affects the display. The dashboard keeps the recorded activity ratio separate from the plan estimates, and the Hub continues to wait for compatible measurements.
 
 Suppose a provider reports **60% used**. Your personal allocation is **50%** of the full limit, and the plugin estimates you consumed **24 percentage points**.
 
@@ -30,7 +30,7 @@ The expanded bar shows the composition of that row’s tokens. Cache reads and w
 
 **Local model estimates** appears when a calibrated Codex device has a current report and a peer supplies model counts without a compatible split. The panel divides this device’s calibrated spend, excluding Hermes, among its models by weighted cost. It multiplies each peer’s count for a matching model by the resulting local plan percentage per token. This assumes a similar input, cache and output mix. A missing model rate leaves the peer’s share unknown. The panel keeps unassigned usage in **Others** and hides the remainder if estimates exceed the plan reading. Old counts carry a timestamp. A fresh compatible Hub breakdown takes priority. These display estimates never enter uploads, grants or pause decisions.
 
-**Me (local)** is a provisional estimate for a shared subscription with one device covering your seat. It appears while the Hub is waiting and no peer has a current usage report. **Others** holds the difference between the plan reading and this estimate. A dash means a member has no current share. A current local estimate takes precedence over an older, dated breakdown. The next compatible Hub split replaces both figures. The local estimate cannot trigger or release a pause. It stays local by default.
+**Me (local)** is a provisional estimate for a shared subscription with one device covering your seat. It appears while the Hub is waiting and no peer has a current usage report. **Others** holds the difference between the plan reading and this estimate. **Waiting** means a member has yet to report. **Pending** means the report has arrived but the percentage is unavailable. A current local estimate takes precedence over an older, dated breakdown. The next compatible Hub split replaces both figures. The local estimate cannot trigger or release a pause. It stays local by default.
 
 For Codex with Mac tracking enabled, the plugin groups verified local work by the whole percentage shown on each step in the same plan and reset window. BB and the native Codex log may differ by less than ten seconds on the reset time. Each step must fall inside both windows, with the same account, plan and duration. A step at 12% can contribute only to the interval from 12% to 13%, up to the latest plan reading. Costs use the configured model weights. Each interval contributes at most one point, so busy intervals cannot absorb increases during gaps. With at least five completed intervals that have readings on both sides, the local rate is the median weighted cost of those intervals, bounded below by the default plan rate. Otherwise it uses the plan rate. Without per-step readings the plugin can show an unclipped plan estimate below the total.
 
@@ -38,7 +38,7 @@ If a price, reading or BB event is missing and the aligned Mac scan has no compl
 
 Rounding, delayed readings, simultaneous work and missing events can shift the estimate in either direction. Work after the last reading waits for the next poll. The command-line JSON field is `localEstimate`, separate from `personalUsed`.
 
-The app hides ratios when the provider reading is zero, stale or the window boundaries are unclear. If model or peer readings are missing, stale or incompatible, check the available counters and refresh. Local activity can arrive before the next provider poll. A missing estimate cannot trigger a new percentage-based pause. A threshold already reached by measured models still applies if an unmeasured model appears.
+A fresh report with zero activity can confirm 0% at reset. A missing report cannot. Stale readings and uncertain window boundaries suppress estimates. Check the timestamps and percentages in **Last reports**, verify the plan and model weights, then refresh. Local activity can arrive before the next provider poll. A missing estimate cannot trigger a new percentage-based pause. A threshold already reached by measured models still applies if an unmeasured model appears.
 
 ### Hub estimates for gaps
 

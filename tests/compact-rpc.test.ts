@@ -525,6 +525,92 @@ it("marks a newer local turn ineligible for the footer and badge activity split"
   expect((await read()).windows[0].tokenReportState).toBe("invalid");
 });
 
+it.each([false, true])(
+  "projects peer activity only after a covering provider poll (polled = %s)",
+  async (polled) => {
+    const { bb, ledger, read, now } = fixture();
+    ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+    const w = ledger.windows(now)[0];
+    const later = now + 100;
+    vi.setSystemTime(later);
+    ledger.set("connection", {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync: later,
+      error: null,
+    });
+    const seat = { cap: 50, used: null, models: [] };
+    ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+      pool: "team",
+      window: w.label,
+      end: w.end,
+      cap: 50,
+      deviceShare: 100,
+      allowance: 50,
+      version: 1,
+      split: "waiting",
+      members: [
+        { ...seat, member: "owner", tokens: 100000, lastSeen: now },
+        { ...seat, member: "friend", tokens: 900000, lastSeen: later },
+      ],
+    });
+    if (polled)
+      ledger.limits({
+        ...meta,
+        at: later,
+        planLabel: "Pro",
+        windows: [{ label: "Weekly limit", used: 78, end: w.end! }],
+      });
+    await plugin(bb);
+    const row = (await read()).windows[0];
+    expect(row.peers?.[0].tokens).toBe(900000);
+    expect(row.asOf).toBe(polled ? later : now);
+    expect(row.tokenReportState).toBe(polled ? undefined : "invalid");
+  },
+);
+
+it("preserves confirmed zeroes through an automatic window without extended reports", async () => {
+  const { bb, ledger, read, now, harness } = fixture();
+  ledger.db.exec("DELETE FROM aq_events");
+  vi.setSystemTime(now + 1);
+  ledger.limits({
+    ...meta,
+    at: now + 1,
+    planLabel: "Pro",
+    windows: [{ label: "Weekly limit", used: 0, end: now + 5 * 86400_000 }],
+  });
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const w = ledger.windows(now + 1)[0];
+  ledger.set("connection", {
+    member: "owner",
+    device: "mac",
+    url: "https://example.org",
+    lastSync: now + 1,
+    reportsEnabled: false,
+    error: null,
+  });
+  const seat = { cap: 50, tokens: 0, used: 0, lastSeen: now + 1, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team",
+    window: w.label,
+    end: w.end,
+    cap: 50,
+    deviceShare: 100,
+    allowance: 50,
+    version: 1,
+    members: [
+      { ...seat, member: "owner" },
+      { ...seat, member: "friend" },
+      { ...seat, member: "absent", used: null, lastSeen: null },
+    ],
+  });
+  await plugin(bb);
+  const dash = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(dash.windows[0]).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+  expect((await read()).windows[0]).toMatchObject({ total: 0, me: 0, peers: [{ used: 0 }, { used: null }] });
+});
+
 it("keeps the member total across devices separate from the local token count on the rail", async () => {
   const { bb, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", device: 50 });

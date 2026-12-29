@@ -25,7 +25,7 @@ import {
   ActivityLegend,
 } from "./Compact.js";
 import { Distribution, hermesPlanShare } from "./Distribution.js";
-import { hermesEstimate, panelUsage, person, tokenReportState } from "../distribution.js";
+import { activityReportState, hermesEstimate, panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -382,7 +382,7 @@ function SubscriptionRow({
         ? w.latestTotal
         : undefined;
   const current = latestTotal ?? total;
-  const reportState = hub?.error ? "invalid" : tokenReportState(w, now);
+  const reportState = activityReportState({ w, now, hub });
   const bar = barBreakdown(w, now, {
     me: d.me,
     selfName: hub?.selfName,

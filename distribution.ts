@@ -81,6 +81,22 @@ export function tokenReportState(w: QuotaWindow, now: number) {
   if (w.asOf != null && w.sessions.some((s) => s.last > w.asOf!)) return "invalid";
 }
 
+// Receipt time is the only upper bound we have for remote activity.
+// A local-only seat has exact session times even if its upload came later.
+export function activityReportState({ w, now, hub }: Props) {
+  if (hub?.error) return "invalid";
+  const state = tokenReportState(w, now);
+  if (state || w.asOf == null) return state;
+  if (w.remoteUsage?.tokens) {
+    const own = w.members.find((m) => m.member === hub?.member);
+    if (own?.lastSeen == null || own.lastSeen > w.asOf || !aligned(w, now, own)) return "invalid";
+  }
+  for (const m of w.members) {
+    if (m.lastSeen == null || m.lastSeen <= w.asOf) continue;
+    if (m.tokens > 0 && (m.member !== hub?.member || w.deviceShare !== 100)) return "invalid";
+  }
+}
+
 // Hub counters lack the peer's input/cache/output mix. Use the observed
 // points per token for the *same* model on this device. Do not price an
 // unknown model, assign the residual to a person, or use their quota.

@@ -1053,7 +1053,8 @@ it("preserves only fresh independent prices without turning the rest into a pric
   expect(top(now)).toContain("Recorded activity Me 66.7% friend 33.3%");
   expect(top(now)).toContain("friend ≈5% of 15%");
   expect(top(now)).not.toMatch(/≈13.33%|≈26.67%|Others/);
-  expect(top(now - 179000)).toContain("Recorded activity Me 66.7% friend 33.3%");
+  expect(top(now - 179000)).not.toContain("Recorded activity");
+  expect(top(now - 1)).not.toContain("Recorded activity");
   expect(top(now - 179000)).not.toContain("≈5%");
   expect(top(now - 179000)).not.toContain("—");
 });

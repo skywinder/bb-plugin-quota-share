@@ -29,7 +29,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { hermesEstimate, panelUsage, tokenReportState, waitingPeers } from "./distribution.js";
+import { activityReportState, hermesEstimate, panelUsage, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -602,7 +602,7 @@ export default async function plugin(bb: BbPluginApi) {
       windows: visible.map((w) => {
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
-        const reportState = !saved && (hub?.error ? "invalid" : tokenReportState(w, now));
+        const reportState = !saved && activityReportState({ w, now, hub });
         const apps = saved ? saved.apps : w.apps;
         const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
         const people = [

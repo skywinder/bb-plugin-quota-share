@@ -2,7 +2,7 @@
 
 Hub lets a trusted group compare usage and divide a quota across computers. Each BB installation connects outbound to the same HTTPS address. Participants can use separate networks. Nobody needs access to another person's BB, SSH, or provider credentials.
 
-Hub is optional. Set up [local tracking](../docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
+Hub is optional. Set up [local tracking](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
 
 ## Upgrade to 0.11.6
 

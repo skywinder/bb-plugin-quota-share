@@ -484,6 +484,9 @@ export function withInsights(
         members: w.members.map((m) => ({
           ...m,
           used: null,
+          // Without weighted reports the Hub can still acknowledge a
+          // zero counter. Keep it for the dated preview only.
+          ...(!w.split && w.total === 0 && m.tokens === 0 && m.used === 0 && { independent: 0 }),
           ...(m.used != null &&
             (w.split === "weighted" || w.split === "partial") && { previousShare: m.used }),
         })),
