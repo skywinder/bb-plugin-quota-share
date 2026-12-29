@@ -44,6 +44,7 @@ def archive(prefix, name, files, source=root):
 plugin_zip = archive(
     "Quota-Share", plugin,
     """package.json package-lock.json PLUGIN_OVERVIEW.md ZOD-LICENSE.txt assets/icon.svg docs/preview.png
+    docs/provider-usage-settings.png docs/provider-usage-footer.png
     app.tsx desktop.ts rollout.ts weights.ts recovery.ts turns.ts personal.ts estimate.ts insights.ts cli.ts history.ts invite.ts distribution.ts preinstall.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
     ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ProviderUsage.ts ui/ThreadUsage.tsx ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/TokenMix.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
     dist/package.json dist/server.js dist/server.js.map dist/server.meta.json

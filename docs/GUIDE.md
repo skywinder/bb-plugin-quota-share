@@ -7,13 +7,13 @@ Quota Share works locally in BB. You can track one computer, include Codex used 
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.7'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.8'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.7'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.8'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.7/Quota-Share-0.11.7.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.8/Quota-Share-0.11.8.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Read the bars
 

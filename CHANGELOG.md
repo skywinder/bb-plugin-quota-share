@@ -1,9 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.11.8 — 2026-12-29
 
-- Use **Quota Share → Display** to show the summary in the separate **Quota Share** button (default) or at the top of BB’s built-in **Provider Usage**. Selecting **Provider Usage** hides the standalone entry.
-- An older hidden Quota Share button returns closed unless Provider Usage was explicitly selected. Display settings explain how to restore the separate button if the Provider Usage summary is unavailable.
+### Provider Usage
+
+- Choose **Separate Quota Share button** or **Provider Usage** under **Quota Share → Display**. The separate button is the default. Provider Usage shows the summary above the built-in limits in the sidebar and on its settings page. Select a period to open its models and sessions.
+- A button hidden in an earlier version returns closed. If you had explicitly chosen Provider Usage, that choice is preserved. Display settings explain how to restore the separate button if Provider Usage is unavailable.
+- Local and public builds can share one Provider Usage panel without fighting for the first position. When the active summary is removed, the other build can take its place. The summary also mounts when BB adds the panel in stages.
+
+### Upgrade
+
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.8'`. Keep the existing plugin ID to retain settings and history. BB 0.52.0 or later is supported. This update works with the existing Hub and Hermes integration.
+
+[Compare 0.11.7 with 0.11.8](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.7...v0.11.8)
 
 ## 0.11.7 — 2026-12-28
 

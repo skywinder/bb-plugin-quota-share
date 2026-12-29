@@ -52,7 +52,9 @@
   "bbMarketplace": {
     "category": "token-usage-and-limits",
     "screenshots": [
-      "./docs/preview.png"
+      "./docs/preview.png",
+      "./docs/provider-usage-settings.png",
+      "./docs/provider-usage-footer.png"
     ]
   },
   "repository": {
