@@ -299,6 +299,14 @@ const disputed: CompactWindow = {
   peers: [{ ...peer(1, 15), tokens: 30000 }, peer(2, null)],
 };
 
+it("uses the same activity estimate in the badge and footer when reports conflict", () => {
+  const nav = badge(data([disputed]));
+  expect(nav?.text).toBe("≈24%");
+  expect(nav?.label).toContain("Mine ≈24% by activity");
+  expect(nav?.label).not.toContain("≈36%");
+  expect(badge(data([{ ...disputed, tokenReportState: "delayed" }]))?.text).toBe("≈36%");
+});
+
 it("shows one plan-based legend when member prices conflict or are missing", () => {
   for (const folded of [true, false]) {
     for (const [me, used] of [

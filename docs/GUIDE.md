@@ -24,8 +24,10 @@ For a first Store installation on the same BB 0.52 server, download and extract 
 ```sh
 bb plugin disable astra-quota-share
 python3 scripts/migrate_astra.py --data-dir "$HOME/.bb"
-bb plugin install quota-share-peers@bb-community
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.13'
 ```
+
+The Git command uses the Store repository with a minimum version for migration. You can also install **Quota Share** from BB Community if the confirmation shows version 0.11.13 or later. Check the version before confirming.
 
 The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
 

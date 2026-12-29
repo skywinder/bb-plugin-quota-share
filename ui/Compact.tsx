@@ -194,8 +194,10 @@ export function priority<T extends Row>(windows: readonly T[], now: number): T |
 export function badge(data: CompactSnapshot) {
   const w = priority(data.windows, data.now);
   if (!w) return null;
-  const known = amount(w) != null;
-  const value = known ? amount(w) : planTotal(w);
+  const { activity } = barBreakdown(w, data.now, w);
+  const mine = activity ? activity.find((part) => part.color === "aq-me")?.planPoints : amount(w);
+  const known = mine != null;
+  const value = mine ?? planTotal(w);
   if (!value && !w.blocked && !w.warning && !data.paused && !data.attention) return null;
   const critical = !!data.paused || w.blocked;
   const warn =
@@ -206,9 +208,11 @@ export function badge(data: CompactSnapshot) {
       : (known && w.source !== "budget" ? "≈" : "") +
         (value >= 999.5 ? "999+" : value > 0 && value < 1 ? "<1" : String(Math.round(value))) +
         "%";
+  const hint = grouped(data.windows).find((g) => g.id === w.subscription)?.hint;
+  const label = summary(w, data.now, hint, !!activity);
   return {
     text,
-    label: summary(w, data.now, grouped(data.windows).find((g) => g.id === w.subscription)?.hint),
+    label: activity && known ? label + " · Mine " + percent(mine, true) + " by activity" : label,
     tone: critical ? ("critical" as const) : warn ? ("warning" as const) : ("neutral" as const),
   };
 }
