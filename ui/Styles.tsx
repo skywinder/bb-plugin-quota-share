@@ -431,6 +431,7 @@ export function Styles() {
 .aqs .qs-placement legend {padding:0; color:var(--soft); font-size:11.5px}
 .aqs .qs-placement label {gap:7px; min-height:22px; flex-wrap:nowrap; cursor:pointer}
 .aqs .qs-placement input[type=radio] {width:15px; height:15px; flex:none; padding:0; margin:0; accent-color:var(--qs-accent)}
+.aqs .qs-placement-help {flex-basis:100%}
 .aqs .aq-invite input {flex:1 1 160px; margin:0}
 @container (max-width:610px) {
  .aqs .qs-display {display:grid; grid-template-columns:minmax(0,1fr)}

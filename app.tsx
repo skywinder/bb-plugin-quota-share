@@ -227,7 +227,7 @@ const foldKey = path + ".footer.folded";
 const placementKey = path + ".placement";
 type Placement = { surface: "standalone" | "provider-usage"; navigation: boolean };
 
-function readPlacement(): Placement {
+function readPlacement(): { placement: Placement; legacyFooterHidden: boolean } {
   try {
     const saved = JSON.parse(localStorage.getItem(placementKey) ?? "null");
     // Keep a deliberate Provider Usage-only choice from the two-checkbox build.
@@ -235,11 +235,14 @@ function readPlacement(): Placement {
       saved?.surface === "provider-usage" ||
       (saved?.surface === undefined && saved?.providerUsage === true && saved?.footer === false);
     return {
-      surface: providerUsage ? "provider-usage" : "standalone",
-      navigation: saved?.navigation === true,
+      placement: {
+        surface: providerUsage ? "provider-usage" : "standalone",
+        navigation: saved?.navigation === true,
+      },
+      legacyFooterHidden: saved?.surface === undefined && saved?.footer === false,
     };
   } catch {
-    return { surface: "standalone", navigation: false };
+    return { placement: { surface: "standalone", navigation: false }, legacyFooterHidden: false };
   }
 }
 
@@ -329,7 +332,7 @@ function ProviderUsageSummaries({ mounts }: { mounts: ProviderUsageMount[] }) {
 }
 
 function DisplaySettings() {
-  const [initial] = useState(readPlacement);
+  const [initial] = useState(() => readPlacement().placement);
   const [placement, setPlacement] = useState(initial);
   const [error, setError] = useState(false);
   const changed = placement.surface !== initial.surface || placement.navigation !== initial.navigation;
@@ -390,6 +393,12 @@ function DisplaySettings() {
             Apply and reload
           </button>
         </div>
+        {placement.surface === "provider-usage" && (
+          <small className="qs-placement-help">
+            Enable Provider Usage in Installed plugins to see the summary there. If the summary is missing,
+            choose Separate Quota Share button and apply the change.
+          </small>
+        )}
         {error && <small role="alert">BB couldn’t save your display settings.</small>}
       </form>
     </section>
@@ -397,7 +406,7 @@ function DisplaySettings() {
 }
 
 export default definePluginApp((app) => {
-  const placement = readPlacement();
+  const { placement, legacyFooterHidden } = readPlacement();
   const standalone = placement.surface === "standalone";
   app.experimental_icons.register({ name: icon, component: BarsIcon });
   app.slots.navPanel({
@@ -427,7 +436,7 @@ export default definePluginApp((app) => {
     const seen = path + ".footer.seen";
     if (!readFlag(seen)) {
       writeFlag(seen, true);
-      disclosure.open();
+      if (!legacyFooterHidden) disclosure.open();
     }
   }
 });

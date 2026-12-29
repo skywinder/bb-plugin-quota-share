@@ -13,6 +13,7 @@ it.each([
   ['{"footer":true,"providerUsage":true,"navigation":true}', true, true],
   ['{"footer":false,"providerUsage":true,"navigation":true}', false, false],
   ['{"footer":false,"providerUsage":false}', true, false],
+  ['{"footer":false,"navigation":false}', true, false],
   ['{"footer":false,"navigation":true}', true, true],
 ])("registers one usage surface for %s and keeps the dashboard route", (saved, standalone, navigation) => {
   vi.stubGlobal("localStorage", {
@@ -28,4 +29,19 @@ it.each([
   expect(slots.tabs).toHaveLength(0);
   expect(slots.threadContextSegments).toHaveLength(0);
   expect(slots.settingsSections).toHaveLength(1);
+});
+
+it.each([
+  [null, "open"],
+  ['{"footer":false,"navigation":false}', null],
+  ['{"footer":false,"navigation":true}', null],
+])("opens the standalone footer on first use only when it was not explicitly hidden (%s)", (saved, command) => {
+  const setItem = vi.fn();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => (key.endsWith(".placement") ? saved : null),
+    setItem,
+  });
+  const [footer] = collectPluginAppRegistrations(app).experimentalSidebarFooterItems;
+  expect(footer.runtime.getSnapshot().command?.kind ?? null).toBe(command);
+  expect(setItem).toHaveBeenCalledWith(expect.stringMatching(/\.footer\.seen$/), "1");
 });

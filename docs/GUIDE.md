@@ -40,6 +40,8 @@ The most urgent active period is selected by default. Use the selector next to t
 
 Open **BB Settings → Quota Share → Display** and choose **Separate Quota Share button** or **Provider Usage**. The separate button is the default. In that mode you can also enable a dashboard shortcut in the left navigation. **Provider Usage** moves the summary above the built-in limits in the footer and the Provider Usage settings page. Choose **Apply and reload** to save the placement in the current app or browser.
 
+If the summary is missing, enable **Provider Usage** in **Installed plugins** or switch back to **Separate Quota Share button** under **Quota Share → Display**. A hidden button from an older version returns on upgrade unless you had explicitly chosen Provider Usage. The restored button stays closed until you open it.
+
 ## Set your quota
 
 Open **Settings**. Each subscription has one line.

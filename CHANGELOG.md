@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Use **Quota Share → Display** to show the summary in the separate **Quota Share** button (default) or at the top of BB’s built-in **Provider Usage**. Selecting **Provider Usage** hides the standalone entry.
+- An older hidden Quota Share button returns closed unless Provider Usage was explicitly selected. Display settings explain how to restore the separate button if the Provider Usage summary is unavailable.
 
 ## 0.11.7 — 2026-12-28
 

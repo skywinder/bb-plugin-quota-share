@@ -123,6 +123,8 @@ BB is the primary data source. A request count cannot determine Gemini token usa
 
 Use Node.js 24+, npm, Python 3, OpenSSL with `-addext` and the BB CLI. The build looks for `$HOME/.bb/bin/bb` and then `bb` on the path. Override the location with `BB_CLI`. These steps do not install or publish the plugin.
 
+The build supports BB 0.52.0 and later. Run `bb plugin types --check .` separately with BB 0.52.1 to check the development SDK pin against that version.
+
 ```sh
 npm ci
 npm run typecheck

@@ -5,11 +5,6 @@ import { join } from "node:path";
 
 const local = join(homedir(), ".bb", "bin", "bb");
 const cli = process.env.BB_CLI || (existsSync(local) ? local : "bb");
-for (const args of [
-  ["plugin", "types", "--check", "."],
-  ["plugin", "build", "."],
-]) {
-  const r = spawnSync(cli, args, { stdio: "inherit" });
-  if (r.error) throw r.error;
-  if (r.status !== 0) process.exit(r.status ?? 1);
-}
+const result = spawnSync(cli, ["plugin", "build", "."], { stdio: "inherit" });
+if (result.error) throw result.error;
+if (result.status !== 0) process.exit(result.status ?? 1);

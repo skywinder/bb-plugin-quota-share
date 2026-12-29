@@ -8,6 +8,7 @@ const panels = {
   settings: 'section[class~="@container/usage-settings"]',
 } as const;
 const panelSelector = Object.values(panels).join(",");
+const arrivalSelector = panelSelector + ",[data-provider-usage-header]";
 type Surface = keyof typeof panels;
 export type ProviderUsageMount = { surface: Surface; element: HTMLDivElement };
 
@@ -21,7 +22,14 @@ export function useProviderUsageMounts() {
       for (const surface of Object.keys(panels) as Surface[]) {
         const panel = document.querySelector(panels[surface]);
         const current = active.get(surface);
-        if (current && panel && current.element.parentElement === panel) {
+        // Astra and the public build share this marker. An older build may
+        // already have mounted here, or may mount after we do.
+        const occupied =
+          panel &&
+          Array.from(panel.children).some(
+            (child) => child !== current?.element && child.hasAttribute("data-astra-provider-usage"),
+          );
+        if (current && panel && !occupied && current.element.parentElement === panel) {
           if (panel.firstElementChild !== current.element) panel.prepend(current.element);
           continue;
         }
@@ -30,7 +38,7 @@ export function useProviderUsageMounts() {
           active.delete(surface);
           changed = true;
         }
-        if (panel) {
+        if (panel && !occupied) {
           const element = document.createElement("div");
           element.dataset.astraProviderUsage = surface;
           panel.prepend(element);
@@ -43,15 +51,25 @@ export function useProviderUsageMounts() {
 
     const observer = new MutationObserver((records) => {
       // Ignore updates inside the portal and elsewhere in the app shell.
-      const relevant = records.some(({ target, addedNodes }) =>
-        (target instanceof Element && target.matches(panelSelector)) ||
-        Array.from(addedNodes).some((node) =>
-          node instanceof Element && (node.matches(panelSelector) || node.querySelector(panelSelector)),
-        ),
+      const relevant = records.some(
+        ({ target, addedNodes }) =>
+          (target instanceof Element && target.matches(arrivalSelector)) ||
+          Array.from(addedNodes).some(
+            (node) =>
+              node instanceof Element && (node.matches(arrivalSelector) || node.querySelector(arrivalSelector)),
+          ),
       );
-      if (relevant || [...active.values()].some(({ element }) => !element.isConnected)) sync();
+      const lostPanel = [...active.values()].some(
+        ({ element, surface }) => !element.isConnected || !element.parentElement?.matches(panels[surface]),
+      );
+      if (relevant || lostPanel) sync();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-provider-usage-header", "role", "class"],
+    });
     sync();
     return () => {
       observer.disconnect();
