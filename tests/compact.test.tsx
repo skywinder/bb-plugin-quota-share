@@ -93,11 +93,13 @@ it("shows apps within my quota and never stacks them on top of my total", () => 
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
-it("distinguishes an empty Hermes counter from a confirmed zero in the expanded summary", () => {
+it("shows the dated Hermes estimate or a confirmed zero and omits a missing estimate", () => {
   const w = { ...codex, shared: true, total: 20, me: 12, others: 8, hermesTokens: 0 };
-  expect(text(render([w]))).toContain("Hermes Pending");
+  expect(text(render([w]))).not.toMatch(/Hermes|Pending/);
   expect(text(render([{ ...w, hermesEstimate: 0 }]))).toContain("Hermes 0%");
-  expect(text(render([{ ...w, savedAt: now - 1000 }]))).not.toContain("Hermes Pending");
+  const history = { ...w, previous: { at: now - 10000, hermes: 0.75 } };
+  expect(text(render([history]))).toContain("Hermes ≈0.8% · Last reading");
+  expect(text(render([{ ...history, hermesEstimate: 0 }]))).not.toContain("Last reading");
 });
 
 it("keeps guest agents outside my quota and omits them when folded", () => {
@@ -343,19 +345,56 @@ it("uses the same activity estimate in the badge and footer when reports conflic
   expect(badge(data([{ ...disputed, tokenReportState: "delayed" }]))?.text).toBe("≈36%");
 });
 
-it("keeps separate current estimates visible while the confirmed split waits", () => {
+it.each([false, true])("shows a conflict and recorded activity separately with reversed roles %s", (owner) => {
   const row = {
-    ...disputed, total: 42, me: 1.25, separateEstimates: true,
-    peers: [{ ...disputed.peers![0], used: 42, partialEstimate: true }],
+    ...disputed,
+    blocked: false,
+    total: 42,
+    me: owner ? 42 : 1.25,
+    ownPartialEstimate: owner,
+    separateEstimates: true,
+    estimateConflict: true,
+    tokens: owner ? 70_000 : 30_000,
+    hermesTokens: undefined,
+    peers: [{ ...peer(1, owner ? 1.25 : 42), tokens: owner ? 30_000 : 70_000, partialEstimate: !owner }],
   };
   for (const folded of [true, false]) {
-    const html = text(render([row], folded));
-    expect(html).toContain("Me ≈1.3%");
-    expect(html).toContain("P1 (partial) ≈42%");
+    const html = render([row], folded);
+    expect(html).toContain('class="aq-stamp warn">Separate estimates exceed the plan reading');
+    expect(html).toContain(`class="aq-me" title="Me ${owner ? "70%" : "30%"} of recorded activity"`);
+    expect(html).toContain(`class="aq-p1" title="P1 ${owner ? "30%" : "70%"} of recorded activity"`);
+    expect(text(html)).toContain(owner
+      ? "Plan estimates Me (partial) ≈42% P1 ≈1.3%"
+      : "Plan estimates Me ≈1.3% P1 (partial) ≈42%");
     expect(html).not.toContain("Plan by activity");
-    expect(text(render([{ ...row, ownPartialEstimate: true }], folded))).toContain("Me (partial) ≈1.3%");
   }
-  expect(badge(data([row]))?.label).toContain("Mine ≈1.3%");
+  const nav = badge(data([row]));
+  expect(nav?.label).toContain(owner ? "Mine ≈42%" : "Mine ≈1.3%");
+  expect(nav?.label).toContain("Separate estimates exceed the plan reading");
+  expect(nav?.tone).toBe("warning");
+});
+
+it("keeps a neutral bar for a conflict without comparable activity", () => {
+  const row = {
+    ...disputed, blocked: false, total: 42, me: 1.25, separateEstimates: true, estimateConflict: true,
+    hermesTokens: undefined, peers: [{ ...peer(1, 42), partialEstimate: true }],
+  };
+  for (const w of [row, { ...row, tokenReportState: "invalid" as const, peers: [{ ...row.peers[0], tokens: 30_000 }] }]) {
+    for (const folded of [true, false]) {
+      const html = render([w], folded);
+      expect(html).toContain('class="aq-stamp warn">Separate estimates exceed the plan reading');
+      expect(html).toContain('class="aq-unavailable" title="Usage attribution unavailable" style="width:42%"');
+      expect(html).not.toMatch(/of recorded activity|class="aq-unknown"/);
+      expect(text(html)).toContain("Me ≈1.3% P1 (partial) ≈42%");
+    }
+  }
+  const unknown = render([{
+    ...row, me: null, tokens: 0, peers: [{ ...peer(1, null), cap: 20 }],
+    separateEstimates: undefined, estimateConflict: undefined,
+  }]);
+  expect(unknown).not.toMatch(/Separate estimates exceed|aq-unavailable|of recorded activity/);
+  expect(text(unknown)).toContain("P1 Waiting · cap 20%");
+  expect(text(unknown)).not.toContain("Pending");
 });
 
 it("shows one plan-based legend when member prices conflict or are missing", () => {
@@ -392,16 +431,18 @@ it("keeps zero, unpriced and absent peer reports distinct in the activity legend
   ];
   for (const folded of [true, false]) {
     const html = render([{ ...disputed, peers }], folded);
-    expect(text(html)).toContain("Plan by activity Me ≈24% Hermes ≈4% P1 ≈12% P2 Waiting P3 0% P4 Pending");
-    expect(html).toMatch(/aria-label="[^"]*P2 Waiting[^"]*P3 0%[^"]*P4 Pending/);
+    expect(text(html)).toContain("Plan by activity Me ≈24% Hermes ≈4% P1 ≈12% P2 Waiting P3 0%");
+    expect(html).toMatch(/aria-label="[^"]*P2 Waiting[^"]*P3 0%/);
+    expect(text(html)).not.toMatch(/P4|Pending/);
     expect(html).not.toMatch(/class="aq-p[234]" title="P[234] .*of plan by activity"/);
   }
 });
 
-it("keeps the local seat and a linked idle agent in a peer-only activity split", () => {
+it("omits unpriced local and Hermes estimates and keeps their measured zeros", () => {
   const peers = [1, 2].map((i) => ({ ...peer(i, null), tokens: 40000 }));
   const row = { ...disputed, tokens: 0, me: null, hermesTokens: 0, peers };
-  expect(text(render([row]))).toContain("Me Pending P1 ≈20% P2 ≈20% Hermes Pending");
+  expect(text(render([row]))).toContain("Plan by activity P1 ≈20% P2 ≈20%");
+  expect(text(render([row]))).not.toMatch(/Hermes|Pending/);
   expect(text(render([{ ...row, me: 0, hermesEstimate: 0 }]))).toContain("Me 0% P1 ≈20% P2 ≈20% Hermes 0%");
 });
 
@@ -423,7 +464,7 @@ it("uses activity for incomplete prices and keeps a complete split within meter 
     const rounded = render([{ ...row, me: 12, peers: [{ ...row.peers[0], used: 8.3 }] }], folded);
     expect(rounded).not.toContain("Plan by activity");
     expect(rounded).toContain('class="aq-p1" title="P1 ≈8.3%"');
-    expect(text(rounded)).toContain(folded ? "Me ≈12% P1 ≈8.3%" : "Me ≈12% Hermes Pending P1 ≈8.3%");
+    expect(text(rounded)).toContain("Me ≈12% P1 ≈8.3%");
   }
 });
 

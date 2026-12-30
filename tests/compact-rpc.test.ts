@@ -1,9 +1,13 @@
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_POLICY, Ledger, STALE_MS, subKey, windowKey } from "../ledger.js";
 import plugin from "../server.js";
 import { Peer } from "../sync.js";
 import type { CompactSnapshot, Dashboard } from "../types.js";
+import { UsageGrid } from "../ui/Compact.js";
+import { DashboardView } from "../ui/Dashboard.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -1040,5 +1044,129 @@ it.each(["fresh", "delayed"] as const)(
       expect(rail.latestTotal).toBe(78);
     }
     expect(JSON.stringify(rail)).not.toMatch(/private-|savedSplit|independent/);
+  },
+);
+
+it.each([false, true])("gives the compact row and dashboard identical conflict bars with reversed roles %s", async (owner) => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const [w] = ledger.windows(now);
+  const member = owner ? "publisher" : "guest";
+  ledger.set("connection", {
+    member, device: "mac", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: owner ? 80 : 20, deviceShare: 100,
+    allowance: owner ? 80 : 20, version: 1, split: "waiting",
+    members: [
+      { ...seat, member: "publisher", cap: 80, independent: 78, partialEstimate: true },
+      { ...seat, member: "guest", cap: 20, independent: 1.5 },
+    ].map((m) => ({ ...m, tokens: m.member === member ? 100000 : owner ? 25000 : 400000 })),
+  });
+  await plugin(bb);
+  const compact = await read();
+  const rail = compact.windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({ separateEstimates: true, estimateConflict: true, others: null });
+  const dashboard = await harness.callRpc("dashboard") as Dashboard;
+  const renderDetail = (data: Dashboard) => renderToStaticMarkup(createElement(DashboardView, {
+    data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+  }));
+  const renderCompact = (row: typeof rail) => renderToStaticMarkup(createElement(UsageGrid, {
+    windows: [row], now: compact.now, onSelect: () => {}, folded: true,
+  }));
+  const detail = renderDetail(dashboard);
+  const compactHtml = renderCompact(rail);
+  const segments = (html: string) => html.match(/<i class="aq-(?:me|p\d+)" title="[^"]+of recorded activity"[^>]*>/g);
+  expect(segments(detail)).toHaveLength(2);
+  expect(segments(compactHtml)).toEqual(segments(detail));
+  for (const html of [detail, compactHtml]) {
+    expect(html).toContain("Separate estimates exceed the plan reading");
+    expect(html).not.toMatch(/of plan by activity|class="aq-unknown"/);
+  }
+
+  const beforeReports = {
+    ...dashboard, windows: dashboard.windows.map((row) => row.id === w.id ? { ...row, asOf: now - 1000 } : row),
+  };
+  for (const html of [renderDetail(beforeReports), renderCompact({ ...rail, tokenReportState: "invalid" })]) {
+    expect(html).toContain("Separate estimates exceed the plan reading");
+    expect(html).toContain('class="aq-unavailable" title="Usage attribution unavailable" style="width:78%"');
+    expect(segments(html)).toBeNull();
+  }
+});
+
+it.each([false, true])("shows the last dated member estimate only in the legend with reversed roles %s", async (owner) => {
+  const { bb, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const [w] = ledger.windows(now);
+  const missing = owner ? "publisher" : "guest";
+  ledger.set("connection", {
+    member: "publisher", device: "mac", url: "https://example.org",
+    lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { tokens: 100000, used: null, lastSeen: now, models: [] };
+  const at = now - 50000;
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 80, deviceShare: 100, allowance: 80, version: 1, split: "waiting",
+    members: [{ ...seat, member: "publisher", cap: 80 }, { ...seat, member: "guest", cap: 20 }]
+      .map((m) => ({ ...m, ...(m.member !== missing && { independent: 9 }) })),
+    savedSplit: { at, total: 70, shares: [31, 17] },
+  });
+  await plugin(bb);
+  const result = await read();
+  const rail = result.windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({
+    total: 78,
+    me: owner ? null : 9,
+    peers: [owner ? { used: 9 } : { used: null, previousUsed: 17 }],
+    previous: owner ? { at, me: 31 } : { at },
+    others: null,
+  });
+  expect(rail.savedAt).toBeUndefined();
+  const html = renderToStaticMarkup(createElement(UsageGrid, {
+    windows: [rail], now: result.now, onSelect: () => {}, folded: true,
+  }));
+  expect(html).toContain(owner ? "≈31% · Last reading" : "≈17% · Last reading");
+  expect(html).not.toMatch(/Pending|title="[^"]+≈(?:17|31)%/);
+  vi.setSystemTime(w.end!);
+  expect((await read()).windows.find((row) => row.id === w.id)?.previous).toBeUndefined();
+});
+
+it.each(["local", "reported", "delayed"] as const)(
+  "never resurrects a saved personal zero after activity (%s)",
+  async (state) => {
+    const { bb, ledger, read, now } = fixture();
+    ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });
+    const [w] = ledger.windows(now);
+    ledger.set("connection", {
+      member: "guest", device: "bb", url: "https://example.org",
+      lastSync: now, reportsEnabled: true, error: null,
+    });
+    const seat = { tokens: 100000, used: null, lastSeen: now, models: [] };
+    const at = now - 300000;
+    ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+      pool: "team", window: w.label, end: w.end, cap: 20, deviceShare: 100, allowance: 20, version: 1,
+      split: "waiting",
+      members: [
+        { ...seat, member: "publisher", cap: 80, lastSeen: state === "delayed" ? now - 121000 : now },
+        { ...seat, member: "guest", cap: 20, tokens: state === "local" ? 0 : seat.tokens },
+      ],
+      savedSplit: { at, total: 45, shares: [38, 0], counts: [100000, 0] },
+    });
+    await plugin(bb);
+    const result = await read();
+    const rail = result.windows.find((row) => row.id === w.id)!;
+    // An expired peer enables the existing local-only estimate.
+    const delayed = state === "delayed";
+    expect(rail).toMatchObject({ total: 78, me: delayed ? 0.25 : null, others: delayed ? 77.75 : null,
+      cap: 20, blocked: false,
+      previous: { at }, peers: [{ used: null, previousUsed: 38 }] });
+    expect(rail.savedAt).toBeUndefined();
+    expect(rail.previous?.me).toBeUndefined();
+    const html = renderToStaticMarkup(createElement(UsageGrid, {
+      windows: [rail], now: result.now, onSelect: () => {}, folded: true,
+    }));
+    expect(html).not.toMatch(/(?:Me|Mine) ≈?0%|Pending/);
+    if (state === "delayed") expect(html).toContain("≈38% · Last reading");
   },
 );

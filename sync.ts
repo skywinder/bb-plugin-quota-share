@@ -3,7 +3,7 @@ import { originOnly } from "./invite.js";
 import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
-import { localShare } from "./estimate.js";
+import { localShare, sharedPlanRate } from "./estimate.js";
 import { modelReference, withInsights } from "./insights.js";
 import { weightedUnits, weightSignature } from "./weights.js";
 import { z } from "zod";
@@ -1355,8 +1355,11 @@ export class Peer {
                 r.used != null && points != null && w.used ? Math.min(100, (r.used / w.used) * points) : null;
             }
           }
+          // A missing price must not change the plan's weight signature.
+          // Do not use the fallback rate to compute points, app shares or grants.
+          const scaleRate = rate ?? sharedPlanRate(w, sub?.planLabel ?? null);
           const scale = createHash("sha256")
-            .update(JSON.stringify([weightSignature(w.policy), rate]))
+            .update(JSON.stringify([weightSignature(w.policy), scaleRate]))
             .digest("hex")
             .slice(0, 16);
           // The calibrated publisher can have verified completed intervals

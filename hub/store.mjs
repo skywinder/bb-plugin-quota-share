@@ -867,27 +867,38 @@ export class Hub {
         .all(...key,now-FRESH,now-180000,now+RESET_JITTER)
         .filter(r=>usage.members.some(m=>m.member===r.member && r.seen===m.lastSeen && r.tokens===m.tokens))
       const latest = readings.sort((a,b)=>b.seen-a.seen)[0]
-      if (readings.length > 1 && usage.split === 'waiting') {
+      if (latest && usage.split === 'waiting') {
         const plan = this.config(pool)
         const paired = this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0')
-        const comparable = readings.filter(r =>
-          Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device) &&
+        const eligible = readings.filter(r =>
+          Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device))
+        const comparable = eligible.filter(r =>
           Math.abs(r.at - latest.at) <= FRESH && Math.abs(r.meter - latest.meter) <= 1)
-        if (comparable.length > 1) {
+        // A counters-only client may send a scale with no rate. Only
+        // compare scales of actual prices for direct display. Keep model
+        // references, apportionment and grants on their stricter paths.
+        const priced = eligible.filter(r => r.points != null)
+        const single = priced.length === 1 ? priced[0] : null
+        const joint = comparable.length > 1
+        const ceiling = joint ? Math.min(...comparable.map(r => r.meter)) : null
+        for (const m of usage.members) {
+          const r = priced.find(r => r.member === m.member)
+          if (!r || (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
+          const matched = joint && comparable.includes(r) && r.points <= ceiling &&
+            comparable.every(x => x.points == null || x.scale === r.scale)
+          // Without a comparable peer, show only the reporter's own
+          // positive price on that device, bounded by its own provider poll.
+          const self = single === r && (!joint || !comparable.includes(r)) &&
+            r.member === member && r.device === device &&
+            r.points > 0 && r.points <= r.meter
+          if (!matched && !self) continue
+          m.independent = r.points
+          if (r.partial) m.partialEstimate = true
+        }
+        if (joint) {
           const sameScale = comparable.every(r => r.scale === latest.scale)
-          // A current report can stand on its own when another member has
-          // only counters. Leave `used` and the grant calculation untouched.
-          if (sameScale) {
-            const ceiling = Math.min(...comparable.map(r => r.meter))
-            for (const m of usage.members) {
-              const r = comparable.find(r => r.member === m.member)
-              if (!r || r.points == null || r.points > ceiling ||
-                (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
-              m.independent = r.points
-              if (r.partial) m.partialEstimate = true
-            }
-          }
-          this.modelPreview(key,usage.members,comparable,latest.meter,sameScale)
+          if (sameScale || !priced.length)
+            this.modelPreview(key,usage.members,comparable,latest.meter,sameScale)
         }
       }
       const preview = latest && usage.split === 'waiting' && readings.length === 1 &&

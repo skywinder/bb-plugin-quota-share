@@ -1,7 +1,7 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
-import { recordedActivityShares } from "../distribution.js";
+import { estimateConflictLabel, recordedActivityShares } from "../distribution.js";
 import { dateTime, percent, portionPercent, ratio } from "./format.js";
 import { agentStatus } from "./presence.js";
 
@@ -113,11 +113,13 @@ export function readingStatus(w: Row, now: number, missing: boolean, lastChecked
       "peers" in w
         ? w.peers?.some((p) => p.tokens != null)
         : "members" in w && w.members.some((m) => m.lastSeen != null);
+    if (hasCounts && "me" in w) return;
     return (hasCounts ? "Plan breakdown pending" : "No matching usage reports") + checked;
   }
   return "Usage split unavailable" + checked;
 }
 function syncLabel(w: Row, now: number) {
+  if (expired(w, now)) return "Waiting for reset";
   const at = savedTime(w, now);
   if (at) {
     const time = new Date(now).toDateString() === new Date(at).toDateString() ? clock(at) : dateTime(at);
@@ -127,9 +129,12 @@ function syncLabel(w: Row, now: number) {
       ("latestTotal" in w && w.latestTotal != null ? " · Now " + percent(w.latestTotal) : "")
     );
   }
+  if (hasEstimateConflict(w, now)) return estimateConflictLabel;
   if ("tokenReportState" in w && w.tokenReportState === "delayed" && !old(w, now)) return "Reports delayed";
   return readingStatus(w, now, w.shared && "me" in w && w.me == null);
 }
+const hasEstimateConflict = (w: Row, now: number) =>
+  "estimateConflict" in w && w.estimateConflict && !old(w, now) && !expired(w, now);
 const partial = (w: Row) =>
   "partial" in w ? w.partial : w.partialLocal || w.incomplete || (!!w.mac && w.mac.status !== "ready");
 const low = (w: Row) =>
@@ -163,7 +168,7 @@ function summary(w: Row, now: number, hint?: string, byActivity = false) {
       );
     if (w.total != null) parts.push("Plan " + percent(planTotal(w)));
   }
-  if (savedTime(w, now)) parts.push(syncLabel(w, now)!);
+  if (savedTime(w, now) || hasEstimateConflict(w, now)) parts.push(syncLabel(w, now)!);
   return parts.filter(Boolean).join(" · ");
 }
 function description(w: Row, now: number, byActivity: boolean) {
@@ -203,14 +208,16 @@ function badgeNumber(value: number) {
 export function badge(data: CompactSnapshot) {
   const w = priority(data.windows, data.now);
   if (!w) return null;
-  const { activity } = barBreakdown(w, data.now, w);
+  const activity = !w.separateEstimates && barBreakdown(w, data.now, w).activity;
   const mine = activity ? activity.find((part) => part.color === "aq-me")?.planPoints : amount(w);
   const known = mine != null;
   const value = mine ?? planTotal(w);
   if (!value && !w.blocked && !w.warning && !data.paused && !data.attention) return null;
   const critical = !!data.paused || w.blocked;
-  const warn =
-    !!w.savedAt || partial(w) || w.warning || old(w, data.now) || data.attention || (planTotal(w) ?? 0) >= 90;
+  const warn = !!(
+    w.savedAt || partial(w) || hasEstimateConflict(w, data.now) || w.warning ||
+    old(w, data.now) || data.attention || (planTotal(w) ?? 0) >= 90
+  );
   const text =
     old(w, data.now) || value == null
       ? "!"
@@ -336,7 +343,7 @@ type BarReading = Pick<
   | "hermesTokens"
   | "hermesEstimate"
   | "tokenReportState"
-  | "separateEstimates"
+  | "estimateConflict"
 >;
 export function barBreakdown(
   w: Row,
@@ -345,6 +352,7 @@ export function barBreakdown(
 ): {
   parts: Part[];
   activity?: ActivityPart[];
+  attributionUnavailable?: boolean;
 } {
   const { me, peers = [], apps, savedAt, memberTokens: local = w.tokens, hermesTokens: hermes } = reading;
   const plan = planComponents(me, apps, reading.hermesEstimate);
@@ -353,10 +361,10 @@ export function barBreakdown(
       ? [{ value: plan.local }, { app: "Hermes", value: plan.hermes }]
       : myParts(me, apps);
   const parts = w.source === "budget" ? [] : [...mine, ...peers.map((p) => ({ value: p.used, person: p }))];
+  const fallback = reading.estimateConflict ? { parts: [], attributionUnavailable: true } : { parts };
   if (
     !w.shared ||
     reading.tokenReportState != null ||
-    reading.separateEstimates ||
     savedAt != null ||
     w.source === "budget" ||
     w.split === "incompatible" ||
@@ -372,18 +380,18 @@ export function barBreakdown(
     w.total <= 0 ||
     w.total > 100
   )
-    return { parts };
+    return fallback;
 
-  // The footer and its colors use the same full-plan denominator. The
-  // detailed view keeps activity shares and independent readings separate.
+  // Activity determines the segments within the provider's total.
+  // The caller labels these either as activity shares or as plan estimates.
   const sum = parts.reduce((n, p) => n + (p.value ?? 0), 0);
   const missing =
     (local > 0 && plan.local == null) ||
     (hermes && plan.hermes == null && (me == null || !apps)) ||
     peers.some((p) => p.tokens && p.used == null);
-  if (!missing && sum <= w.total + meterTolerance(w.total)) return { parts };
+  if (!reading.estimateConflict && !missing && sum <= w.total + meterTolerance(w.total)) return { parts };
   const shares = recordedActivityShares([local, hermes ?? 0, ...peers.map((p) => p.tokens ?? 0)]);
-  if (!shares) return { parts };
+  if (!shares) return fallback;
   const people = [
     { name: reading.selfName ?? "Me", color: "aq-me" },
     { name: "Hermes", color: "aq-source-2" },
@@ -404,6 +412,7 @@ export function UsageBar({
   parts = [],
   activity,
   activityUnit = "activity",
+  attributionUnavailable = false,
   selfName = "Me",
   attributed = false,
   cap,
@@ -415,6 +424,7 @@ export function UsageBar({
   parts?: Part[];
   activity?: ActivityPart[];
   activityUnit?: "plan" | "activity";
+  attributionUnavailable?: boolean;
   selfName?: string;
   attributed?: boolean;
   cap: number | null;
@@ -462,9 +472,11 @@ export function UsageBar({
       aria-valuemin={meter ? 0 : undefined}
       aria-valuemax={meter ? 100 : undefined}
       aria-valuenow={meter ? current : undefined}
-      aria-valuetext={
-        meter ? percent(current) + (activity ? " · Colors by recorded activity" : "") : undefined
-      }
+      aria-valuetext={meter
+        ? percent(current) + (activity
+            ? " · Colors by recorded activity"
+            : attributionUnavailable ? " · Usage attribution unavailable" : "")
+        : undefined}
     >
       {known && (
         <span className="aq-fill">
@@ -482,7 +494,8 @@ export function UsageBar({
             ))}
           {left > 1e-6 && (
             <i
-              className={fits && attributed ? "aq-rest" : "aq-unknown"}
+              className={attributionUnavailable ? "aq-unavailable" : fits && attributed ? "aq-rest" : "aq-unknown"}
+              title={attributionUnavailable ? "Usage attribution unavailable" : undefined}
               style={{ width: +left.toFixed(6) + "%" }}
             />
           )}
@@ -504,41 +517,51 @@ export function UsageBar({
 
 const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
 
-function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]) {
+function planLegend(w: CompactWindow, now: number, activity?: ActivityPart[]) {
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
+  const { previous } = w;
+  const previousTime = previous && (new Date(previous.at).toDateString() === new Date(now).toDateString()
+    ? clock(previous.at)
+    : dateTime(previous.at));
+  const self = w.selfName ?? "Me";
+  const share = (value: number) =>
+    w.modelEstimate || hermes != null ? portionPercent(value, true) : percent(value, true);
+  const item = (
+    color: string | number,
+    name: string,
+    used: number | null,
+    previousUsed?: number,
+    status?: string,
+  ) => {
+    const value = used != null
+      ? share(used)
+      : previousTime && previousUsed != null
+        ? share(previousUsed) + " · Last reading " + previousTime
+        : status;
+    return value ? [{ color, name, value }] : [];
+  };
   if (activity) {
     // Zero counters have no segment. Only an explicit zero is a price.
-    const status = (name: string, color: string | number, used: number | null, fallback = "Pending") => ({
-      name,
-      color,
-      value: used === 0 ? "0%" : fallback,
-    });
     return [
-      ...((w.memberTokens ?? w.tokens) === 0 ? [status(w.selfName ?? "Me", "aq-me", local)] : []),
+      ...((w.memberTokens ?? w.tokens) === 0 ? item("aq-me", self, local === 0 ? 0 : null, previous?.me) : []),
       ...activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) })),
-      ...(w.hermesTokens === 0 ? [status("Hermes", "aq-source-2", hermes)] : []),
+      ...(!w.hermesTokens ? item("aq-source-2", "Hermes", hermes === 0 ? 0 : null, previous?.hermes) : []),
       ...(w.peers ?? []).flatMap((p) =>
-        p.tokens ? [] : [status(p.name, p.color, p.used, p.tokens == null ? waiting(p.cap) : "Pending")],
+        p.tokens ? [] : item(
+          p.color, p.name, p.used === 0 ? 0 : null, p.previousUsed,
+          p.tokens == null ? waiting(p.cap) : undefined,
+        ),
       ),
     ];
   }
   const plan = w.source !== "budget" && w.total != null;
-  const item = (color: string | number, name: string, used: number | null, status = "Pending") => {
-    const value =
-      used == null
-        ? status
-        : w.modelEstimate || hermes != null
-          ? portionPercent(used, true)
-          : percent(used, true);
-    return [{ color, name, value }];
-  };
   return [
     ...(plan
       ? item(
           "aq-me",
-          (w.selfName ?? "Me") +
+          self +
             (w.assumedAstra
               ? " · Astra assumed"
               : w.ownPartialEstimate
@@ -547,17 +570,17 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
                   ? " (local)"
                   : ""),
           local,
+          previous?.me,
         )
       : []),
-    ...(hermes != null || (!folded && w.hermesTokens != null && !w.savedAt)
-      ? item("aq-source-2", "Hermes", hermes)
-      : []),
+    ...item("aq-source-2", "Hermes", hermes, previous?.hermes),
     ...(w.peers ?? []).flatMap((p) =>
       item(
         p.color,
         p.name + (p.assumedAstra ? " · Astra assumed" : p.partialEstimate ? " (partial)" : ""),
         p.newActivity ? null : p.used,
-        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : "Pending",
+        p.newActivity ? undefined : p.previousUsed,
+        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : undefined,
       ),
     ),
     ...(plan && w.others != null ? item("aq-rest", "Others", w.others) : []),
@@ -596,6 +619,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
               const stale = old(w, now) && !savedTime(w, now);
               const status = syncLabel(w, now);
+              const conflict = hasEstimateConflict(w, now);
               const value = expired(w, now) || stale ? null : planTotal(w);
               const tone =
                 w.blocked || (value != null && value >= 100)
@@ -606,26 +630,32 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const plan = w.source !== "budget" && value != null;
               const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
               const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
-              const detail = description(w, now, !!bar.activity);
+              const separate = "separateEstimates" in w && w.separateEstimates;
+              const recorded = separate ? bar.activity : undefined;
+              const projected = separate ? undefined : bar.activity;
+              const detail = description(w, now, !!projected);
               const selfName = "selfName" in w ? w.selfName : undefined;
               // A stale meter hides usage, but a missing report and the
               // member's assigned cap are independent of the meter.
               const legend = shared
-                ? planLegend(w, folded, bar.activity)
+                ? planLegend(w, now, projected)
                 : "me" in w && w.shared && !expired(w, now)
                   ? (w.peers ?? [])
                       .filter((p) => p.tokens == null && p.used == null && !p.newActivity)
                       .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap) }))
                   : [];
               const shares = [
-                ...(bar.activity ? [planByActivity] : []),
+                ...(projected ? [planByActivity] : []),
+                ...(recorded
+                  ? [activityLabel, ...recorded.map((p) => p.name + " " + percent(p.share)), "Plan estimates"]
+                  : []),
                 ...legend.map((p) => p.name + " " + p.value),
               ];
               return (
                 <button
                   type="button"
                   key={w.id}
-                  title={summary(w, now, g.hint, !!bar.activity)}
+                  title={summary(w, now, g.hint, !!projected)}
                   aria-label={[...(g.hint ? [g.hint] : []), detail, ...shares].join(" · ")}
                   className={"aq-line" + (stale ? " aq-old" : shared ? " aq-shared" : "")}
                   onClick={() => onSelect(w.id)}
@@ -658,7 +688,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     total={value == null ? null : w.total}
                     latestTotal={"latestTotal" in w ? w.latestTotal : undefined}
                     {...bar}
-                    activityUnit="plan"
+                    activityUnit={separate ? "activity" : "plan"}
                     attributed={!bar.activity && "others" in w && w.others !== null}
                     cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
                     tone={tone}
@@ -667,16 +697,19 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                   <span className="aq-time">
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
+                  {conflict && <span className="aq-stamp warn">{status}</span>}
+                  {recorded && <ActivityLegend activity={recorded} />}
                   {legend.length > 0 && (
                     <>
-                      {bar.activity && (
+                      {recorded && <small className="aq-stamp">Plan estimates</small>}
+                      {projected && (
                         <small className="aq-stamp" title={activityHint}>
                           {planByActivity}
                         </small>
                       )}
                       <span
                         className={"aq-people" + (folded ? " aq-folded" : "")}
-                        title={bar.activity ? activityHint : undefined}
+                        title={projected ? activityHint : undefined}
                       >
                         {legend.map(({ color, name, value }, i) => (
                           <span key={i}>
@@ -691,7 +724,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       </span>
                     </>
                   )}
-                  {status && <span className="aq-stamp">{status}</span>}
+                  {status && !conflict && <span className="aq-stamp">{status}</span>}
                 </button>
               );
             })}
@@ -716,7 +749,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
           The whole bar is the subscription. Green is me, each person has their own color, grey is the rest
           and the tick is my quota. Lime green shows usage without a breakdown. Plan by activity divides the
           provider's total in proportion to recorded activity. Each percentage uses the full plan. Costs vary
-          by model and cache use.
+          by model and cache use. Recorded activity colors show shares of reported activity. A neutral bar
+          shows the provider total when conflicting estimates cannot be separated using activity.
           <small>≈ Estimate · — No reading · ! Stale</small>
         </Info>
       </div>

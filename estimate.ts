@@ -42,6 +42,13 @@ function prior(w: LocalWindow, plan: string) {
   }
 }
 
+// A shared plan has a stable scale even when this particular poll cannot
+// price its activity. The scale alone is never evidence of a percentage.
+export function sharedPlanRate(w: LocalWindow, planLabel: string | null) {
+  const allowance = prior(w, (planLabel ?? "").toLowerCase().trim());
+  return allowance == null ? undefined : allowance / 100;
+}
+
 // Independent local estimate. Only the aggregate can be shared with consent.
 // A shared meter is not a training target for the plan rate or the guard.
 export function localShare(w: LocalWindow, plan: string, fallback: AutoEstimate | null) {

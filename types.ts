@@ -404,6 +404,7 @@ export type CompactWindow = Pick<
   budgetWeighted: boolean;
   estimated: boolean;
   separateEstimates?: boolean;
+  estimateConflict?: boolean;
   ownPartialEstimate?: boolean;
   assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.
@@ -414,6 +415,7 @@ export type CompactWindow = Pick<
   hermesTokens?: number;
   hermesEstimate?: number;
   savedAt?: number;
+  previous?: { at: number; me?: number; hermes?: number };
   latestTotal?: number;
   apps?: AppShares;
   me: number | null;
@@ -423,6 +425,7 @@ export type CompactWindow = Pick<
     cap?: number;
     newActivity?: boolean;
     partialEstimate?: boolean;
+    previousUsed?: number;
     assumedAstra?: boolean;
   })[];
   // Unattributed usage after the displayed shares, including local estimates.

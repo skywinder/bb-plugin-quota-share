@@ -941,8 +941,11 @@ test('mixed-version reports keep separate current estimates when the publisher c
   assert.deepEqual(hub.usage(['codex','7d',week.end],start).members.map(m=>m.used),[null,null])
   assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
 
+  // A different scale on a counters-only report cannot invalidate a
+  // direct price, but its model reference must not be mixed with it.
   guest.reports[0].scale = 'b'.repeat(16)
-  assert.deepEqual(read().members.map(m=>m.independent),[undefined,undefined])
+  assert.deepEqual(read().members.map(m=>m.independent),[1.25,undefined])
+  assert.deepEqual(find(hub.sync(desktop,owner)).members.map(m=>m.independent),[1.25,undefined])
   guest.reports[0].scale = report.scale
   assert.equal(read().members[0].independent,1.25)
 
@@ -989,4 +992,40 @@ for (const label of ['unknown','auto','default','gpt-6.3-astra']) test('reverse-
   assert.equal(read().members.find(m=>m.member==='me').independent,6)
   hub.sync(mac,packet(800,astra))
   assert.equal(read().members.find(m=>m.member==='me').projected,undefined)
+})
+
+test('a current self report survives a missing peer price without relaxing joint checks', t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:60,devices:{desktop:100}},friend:{cap:40,devices:{mac:100}}})
+  const base = {...week,tokens:100,meter:52,at:start,scale:'a'.repeat(16),partial:false}
+  const send = (token,seq,points,extra={},tokens=100) => find(hub.sync(token,{
+    records:[record(points,tokens,seq)], reports:[{...base,points,...extra}]
+  }))
+  const check = w => {
+    assert.equal(w.split,'waiting')
+    assert.deepEqual(w.members.map(m=>m.used),[null,null])
+    assert.equal(w.members[0].independent,3)
+    assert.equal(w.members[1].independent,undefined)
+    assert.equal(w.allowance,40)
+    assert.equal(hub.spent([week.pool,week.window,week.end],'friend'),null)
+  }
+  check(send(mac,1,3))
+  send(desktop,1,null,{scale:'b'.repeat(16)})
+  check(send(mac,2,3))
+  advance(121000)
+  check(send(mac,3,3,{at:start+121000}))
+  send(desktop,2,null,{at:start+121000,meter:48})
+  check(send(mac,4,3,{at:start+121000}))
+  assert.equal(send(mac,5,3,{at:start+121000},110).members[0].independent,undefined)
+  assert.equal(send(mac,6,53,{at:start+121000,tokens:110},110).members[0].independent,undefined)
+  advance(61000)
+  assert.equal(send(mac,7,3,{tokens:110},110).members[0].independent,undefined)
+  assert.equal(send(mac,8,3,{tokens:110,at:start+188000},110).members[0].independent,undefined)
+  const partial = send(mac,9,3,{tokens:110,at:start+182000,partial:true},110)
+  check(partial)
+  assert.equal(partial.members[0].partialEstimate,true)
+  send(desktop,3,9,{at:start+182000,scale:'b'.repeat(16)})
+  const mismatch = send(mac,10,3,{tokens:110,at:start+182000},110)
+  assert.equal(mismatch.split,'incompatible')
+  assert.deepEqual(mismatch.members.map(m=>m.independent),[undefined,undefined])
 })

@@ -144,7 +144,7 @@ function QuotaShare({ settings = false, detailId }: { settings?: boolean; detail
 // can mount icons outside this plugin's RPC scope, so they only subscribe
 // to three anonymous meter values. No additional network calls per icon.
 const bars = new Set<() => void>();
-type Level = { value: number | null; blocked: boolean; cap: number | null };
+type Level = { value: number | null; cap: number | null };
 let levels: Level[] = [];
 function subscribe(fn: () => void) {
   bars.add(fn);
@@ -165,7 +165,6 @@ function useNavBadge() {
               return {
                 value: w && !w.stale ? planTotal(w) : null,
                 cap: w && !w.stale && w.total != null && w.source !== "budget" ? w.cap : null,
-                blocked: !!w?.blocked,
               };
             });
     for (const fn of bars) fn();
@@ -186,7 +185,6 @@ function BarsIcon({ className }: { className?: string }) {
       width="1em"
       height="1em"
       aria-hidden="true"
-      style={{ color: "light-dark(#006b57, #6bdabb)" }}
     >
       {[4, 10, 16].map((y, i) => {
         const level = rows[i];
@@ -212,7 +210,7 @@ function BarsIcon({ className }: { className?: string }) {
                 width={Math.min(18, Math.max(1.8, value * 0.18))}
                 height="3"
                 rx="1.5"
-                fill={level?.blocked ? "var(--destructive, #d44)" : "currentColor"}
+                fill="currentColor"
               />
             )}
             {level?.cap != null && level.cap > 0 && level.cap < 100 && (
@@ -222,7 +220,7 @@ function BarsIcon({ className }: { className?: string }) {
                 width="1.5"
                 height="5"
                 rx=".5"
-                fill="var(--sidebar-foreground, var(--foreground, CanvasText))"
+                fill="currentColor"
                 stroke="var(--sidebar, var(--background, Canvas))"
                 strokeWidth=".5"
               />

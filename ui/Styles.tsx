@@ -225,6 +225,8 @@ export function Styles() {
 .aqs .aq-shared > .aq-value {font-weight:650; grid-column:4; grid-row:1}
 .aqs .aq-shared > .aq-time {grid-column:3; grid-row:1}
 .aqs .aq-stamp {grid-column:1/-1; color:var(--soft); font-size:11px; white-space:normal; text-align:left}
+.aqs .aq-stamp.warn {color:var(--alert)}
+.aqs .aq-shared > .qs-activity {grid-column:1/-1}
 .aqs .aq-people {grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:4px; color:var(--ink)}
 .aqs .aq-people > span {display:flex; align-items:center; gap:5px; min-width:0}
 .aqs .aq-people .qs-dot {margin:0; flex:none; width:6px; height:6px}
@@ -294,6 +296,7 @@ export function Styles() {
 .aqs i.aq-p5 {background:var(--p5)}
 .aqs i.aq-rest {background:var(--rest)}
 .aqs i.aq-unknown {background:color-mix(in oklch, #82aa12 91%, var(--ink))}
+.aqs i.aq-unavailable {background:var(--rest)}
 .aqs .qs-rows {display:grid; grid-template-columns:minmax(0,1fr); gap:12px}
 .aqs .qs-sub {display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding-block:14px; container-type:inline-size}
 .aqs .qs-sub > .aq-track {display:block; height:8px; border-radius:5px}

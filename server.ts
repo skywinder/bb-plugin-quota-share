@@ -31,7 +31,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { activityReportState, hermesEstimate, panelUsage, waitingPeers } from "./distribution.js";
+import { activityReportState, datedSplit, hermesEstimate, panelUsage, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -248,12 +248,14 @@ const compact = z.strictObject({
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
         separateEstimates: z.boolean().optional(),
+        estimateConflict: z.boolean().optional(),
         ownPartialEstimate: z.boolean().optional(),
         assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
         memberTokens: amount.optional(),
         tokenReportState: z.enum(["delayed", "invalid"]).optional(),
         savedAt: amount.optional(),
+        previous: z.strictObject({ at: amount, me: amount.optional(), hermes: amount.optional() }).optional(),
         hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
@@ -268,6 +270,7 @@ const compact = z.strictObject({
                 cap: amount.optional(),
                 newActivity: z.boolean().optional(),
                 partialEstimate: z.boolean().optional(),
+                previousUsed: amount.optional(),
                 assumedAstra: z.boolean().optional(),
               })
               .strict(),
@@ -588,10 +591,9 @@ export default async function plugin(bb: BbPluginApi) {
         w.source !== "calibrated"
       ) {
         const stored = ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end));
-        if (stored && !connection.error && !connection.hermesUnavailable) {
-          const modeled = modelPanel(ledger, aligned, stored, connection.member, Date.now(), prior);
-          if (modeled) return modeled;
-        }
+        const modeled = stored && !connection.error && !connection.hermesUnavailable
+          ? modelPanel(ledger, aligned, stored, connection.member, Date.now(), prior)
+          : undefined;
         const last = stored && w.split !== "incompatible" && savedSplit(stored, connection.member);
         if (
           last &&
@@ -600,7 +602,8 @@ export default async function plugin(bb: BbPluginApi) {
           last.shares.length === w.members.length &&
           (w.total == null || w.total >= last.total)
         )
-          return { ...aligned, savedSplit: last };
+          return { ...(modeled ?? aligned), savedSplit: last };
+        if (modeled) return modeled;
       }
       // A prior display snapshot can still carry a split after consent changes.
       // BB rejects undefined properties in RPC responses.
@@ -680,29 +683,52 @@ export default async function plugin(bb: BbPluginApi) {
         const reportState = !saved && activityReportState({ w, now, hub });
         const apps = saved ? saved.apps : w.apps;
         const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
+        const prior = !saved ? datedSplit({ w, now, hub }) : undefined;
+        const historical = prior?.saved;
+        const historicalShare = (value: number | undefined, tokens?: number) =>
+          value === 0 && (tokens ?? 0) > 0 ? undefined : value;
+        const priorMember = prior ? prior.saved.shares[prior.me] : undefined;
+        const priorApps = historical?.apps;
+        const priorHermes = priorApps?.hermes != null && priorMember != null &&
+          Math.abs(priorMember - priorApps.bb - priorApps.desktop - priorApps.hermes) < 1e-8
+          ? priorApps.hermes : undefined;
+        const previousMe = me == null && prior && priorMember != null
+          ? historicalShare(
+              Math.max(0, priorMember - (priorHermes ?? 0)),
+              Math.max(d.localTokens, w.members[prior.me].tokens, w.remoteUsage?.tokens ?? 0),
+            )
+          : undefined;
+        const previousHermes = apps?.hermes == null && hermes == null && w.remoteUsage
+          ? historicalShare(priorHermes, w.remoteUsage.tokens)
+          : undefined;
+        const previousFor = (member: string, tokens?: number) =>
+          historicalShare(historical?.shares[w.members.findIndex((m) => m.member === member)], tokens);
         const people = [
-          ...peers.map((p) => ({
-            name: p.name,
-            color: p.color,
-            used: p.used,
-            tokens: p.tokens,
-            cap: p.cap,
-            ...("newActivity" in p && p.newActivity && { newActivity: true }),
-            ...(!saved && p.used != null && p.partialEstimate && { partialEstimate: true }),
-            ...(!saved && p.used != null && p.assumedAstra && { assumedAstra: true }),
-          })),
-          ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
-            name,
-            color,
-            used,
-            cap,
-          })),
+          ...peers.map((p) => {
+            const previousUsed = p.used == null ? previousFor(p.member, p.tokens) : undefined;
+            return {
+              name: p.name,
+              color: p.color,
+              used: p.used,
+              tokens: p.tokens,
+              cap: p.cap,
+              ...(previousUsed != null && { previousUsed }),
+              ...("newActivity" in p && p.newActivity && { newActivity: true }),
+              ...(!saved && p.used != null && p.partialEstimate && { partialEstimate: true }),
+              ...(!saved && p.used != null && p.assumedAstra && { assumedAstra: true }),
+            };
+          }),
+          ...(saved ? [] : waitingPeers(w, hub)).map(({ member, name, color, used, cap }) => {
+            const previousUsed = previousFor(member);
+            return { name, color, used, cap, ...(previousUsed != null && { previousUsed }) };
+          }),
         ];
         return {
           ...windowSummary.parse(w),
           ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
           ...(reportState && { tokenReportState: reportState }),
           ...(!saved && "separateEstimates" in d && d.separateEstimates && { separateEstimates: true }),
+          ...(!saved && "estimateConflict" in d && d.estimateConflict && { estimateConflict: true }),
           ...(!saved && "ownPartialEstimate" in d && d.ownPartialEstimate && { ownPartialEstimate: true }),
           ...("assumedAstra" in d && d.assumedAstra === true && { assumedAstra: true }),
           ...invitedQuota(w),
@@ -720,6 +746,13 @@ export default async function plugin(bb: BbPluginApi) {
             savedAt: saved.at,
             total: saved.total,
             ...(w.total != null && w.total !== saved.total && !isStale(w, now) && { latestTotal: w.total }),
+          }),
+          ...(historical && (previousMe != null || previousHermes != null || people.some((p) => "previousUsed" in p)) && {
+            previous: {
+              at: historical.at,
+              ...(previousMe != null && { me: previousMe }),
+              ...(previousHermes != null && { hermes: previousHermes }),
+            },
           }),
           ...(hub?.selfName && hub.selfName !== "Me" && { selfName: hub.selfName }),
           label: displayLabel(w.label),

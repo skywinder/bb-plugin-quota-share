@@ -403,6 +403,7 @@ function SubscriptionRow({
     savedAt: saved?.at,
     memberTokens: d.localTokens,
     tokenReportState: reportState,
+    estimateConflict: !saved && "estimateConflict" in d && d.estimateConflict,
     hermesTokens: w.remoteUsage?.tokens,
     hermesEstimate: saved ? undefined : hermesEstimate({ w, now, hub }),
   });

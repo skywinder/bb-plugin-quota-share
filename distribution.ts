@@ -133,6 +133,8 @@ export function waitingPeers(w: QuotaWindow, hub: Dashboard["hub"]) {
     .map((m) => ({ ...person(hub, m.member), cap: m.cap, used: null }));
 }
 
+export const estimateConflictLabel = "Separate estimates exceed the plan reading";
+
 // A clipped local estimate does not prove everyone else spent zero.
 export function clippedEstimate(w: QuotaWindow) {
   return !!(
@@ -204,6 +206,7 @@ export function distribution({ w, now, hub }: Props) {
         return { ...m, used, assumedAstra };
       });
       const rest = total - me - estimates.reduce((n, p) => n + (p.used ?? 0), 0);
+      const conflict = rest < -1e-9;
       const missingPeer = estimates.some((p) => p.used == null && p.tokens > 0);
       const partial = ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate);
       const newer = estimates.some((p) => p.used != null && p.lastSeen != null && p.lastSeen > asOf!);
@@ -211,11 +214,12 @@ export function distribution({ w, now, hub }: Props) {
         localTokens,
         me: me <= total ? me : null,
         peers: estimates,
-        others: rest < -1e-9 || missingPeer || partial || newer ? null : Math.max(0, rest),
-        ...(partial || newer ? { separateEstimates: true, ownPartialEstimate } : {}),
+        others: conflict || missingPeer || partial || newer ? null : Math.max(0, rest),
+        ...(partial || newer || conflict ? { separateEstimates: true, ownPartialEstimate } : {}),
+        ...(conflict && { estimateConflict: true }),
         note:
-          rest < -1e-9
-            ? "Estimates exceed the plan reading"
+          conflict
+            ? estimateConflictLabel
             : partial
               ? "Separate estimates · partial coverage"
               : newer
@@ -237,6 +241,7 @@ export function distribution({ w, now, hub }: Props) {
       const mine = me ?? (localAvailable ? local : null);
       const ownPartialEstimate = me != null ? !!own.partialEstimate : localAvailable && !!w.partialLocal;
       const sum = (mine ?? 0) + estimates.reduce((n, p) => n + (p.used ?? 0), 0);
+      const conflict = sum > total + 1e-9;
       return {
         localTokens,
         me: mine,
@@ -244,9 +249,10 @@ export function distribution({ w, now, hub }: Props) {
         others: null,
         separateEstimates: true,
         ownPartialEstimate,
+        ...(conflict && { estimateConflict: true }),
         note:
-          sum > total + 1e-9
-            ? "Separate estimates exceed the plan reading"
+          conflict
+            ? estimateConflictLabel
             : ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate)
               ? "Separate estimates · partial coverage"
               : w.members.some((m) => m.projected && preview(m) != null)
@@ -332,11 +338,7 @@ export function distribution({ w, now, hub }: Props) {
   };
 }
 
-// A dated bar must use its own total and every share from the same poll.
-// Never derive today's remainder by subtracting yesterday's estimates.
-export function panelUsage(props: Props) {
-  const { w, now, hub } = props;
-  const d = distribution(props);
+export function datedSplit({ w, now, hub }: Props) {
   const saved = w.savedSplit;
   if (
     !saved ||
@@ -348,13 +350,33 @@ export function panelUsage(props: Props) {
     now >= w.end ||
     saved.at > now ||
     saved.at < w.start ||
-    (w.total != null && w.total < saved.total) ||
+    (w.total != null && w.total < saved.total)
+  )
+    return;
+  const me = w.members.findIndex((m) => m.member === hub.member);
+  if (me < 0 || saved.shares.length !== w.members.length) return;
+  const others = saved.total - saved.shares.reduce((sum, n) => sum + n, 0);
+  if (others < -1e-9) return;
+  return { saved, me, others: Math.max(0, others) };
+}
+
+// A dated bar must use its own total and every share from the same poll.
+export function panelUsage(props: Props) {
+  const { w, now, hub } = props;
+  const d = distribution(props);
+  const prior = datedSplit(props);
+  if (
+    !prior ||
+    !hub ||
     (w.split === "waiting" && (d.me != null || d.peers.some((p) => p.used != null)) && !hub.error) ||
     (d.me != null && d.others != null && (w.localEstimate != null || !hub.error))
   )
     return { d };
-  const me = w.members.findIndex((m) => m.member === hub.member);
-  if (me < 0 || saved.shares.length !== w.members.length) return { d };
+  const { saved, me, others } = prior;
+  // The local ledger can be ahead of the last upload, or vice versa.
+  // Neither a late peer nor an older zero can erase this seat's activity.
+  if (saved.shares[me] === 0 && (d.localTokens > 0 || w.members[me].tokens > 0 || w.remoteUsage?.tokens))
+    return { d };
   // A heartbeat alone cannot establish that the saved zero is obsolete.
   // Older snapshots lack counts. Require a newer, higher provider reading
   // before replacing those legacy zeros with a current estimate.
@@ -388,10 +410,8 @@ export function panelUsage(props: Props) {
           ],
     )
     .sort((a, b) => a.color - b.color);
-  const others = saved.total - saved.shares.reduce((sum, n) => sum + n, 0);
-  if (others < -1e-9) return { d };
   return {
     saved,
-    d: { ...d, me: saved.shares[me], peers, others: Math.max(0, others), note: "Last shared reading" },
+    d: { ...d, me: saved.shares[me], peers, others, note: "Last shared reading" },
   };
 }

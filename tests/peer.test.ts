@@ -1039,3 +1039,29 @@ describe("invitation account matching", () => {
     },
   );
 });
+
+it("keeps the same shared plan scale through an unpriced model without enabling quota decisions", async () => {
+  const { hub, computer } = group();
+  hub.plan(pool, { alice: { cap: 60, devices: { mac: 100 } }, bob: { cap: 40, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100), b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    await c.connect();
+  }
+  a.ingest("unpriced", 50000, "no-known-rate");
+  b.ingest("priced", 200000, "gpt-6.3-astra");
+  await a.peer.sync();
+  await b.peer.sync();
+  await a.peer.sync();
+  const report = (c: typeof a) =>
+    (c.packets.at(-1) as Packet & { reports: { scale: string; points: number | null }[] }).reports[0];
+  expect(report(a).points).toBeNull();
+  expect(report(b).points).toBe(4);
+  expect(report(a).scale).toBe(report(b).scale);
+  for (const c of [a, b]) {
+    const row = withInsights(c.ledger, c.window());
+    expect(row).toMatchObject({ split: "waiting", personalUsed: null, blocked: false,
+      members: [{ used: null }, { used: null, independent: 4 }] });
+    expect(row.members[0].independent).toBeUndefined();
+  }
+});
