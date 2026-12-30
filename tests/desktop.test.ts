@@ -1234,7 +1234,16 @@ it.each(["zero", "new poll", "offline", "deferred", "outdated", "no receipt", "c
   },
 );
 
-it.each(["legacy", "cleared", "legacy cleared", "missing", "lost reply"])(
+it.each([
+  "legacy",
+  "cleared",
+  "legacy cleared",
+  "missing",
+  "lost reply",
+  "rollback",
+  "rollback lost reply",
+  "rollback replay",
+])(
   "protects a hidden rolling period after a reset shift (%s)",
   async (cache) => {
     const { ledger, peer: firstPeer, openPeer, owner, hub, poll, read } = await withHermes(true, true);
@@ -1254,6 +1263,8 @@ it.each(["legacy", "cleared", "legacy cleared", "missing", "lost reply"])(
     // of /sync before its counters age out of /member.
     poll(checkedAt, end, 0);
     hub.now = () => now + 120001;
+    const prior = peer.connection()!;
+    const checkpoint = ledger.get<{ at: number; seq: number }>("admissionCheckpoint");
     if (cache === "lost reply") {
       const upload = hub.sync.bind(hub);
       vi.spyOn(hub, "sync").mockImplementationOnce((...args: unknown[]) => {
@@ -1262,7 +1273,22 @@ it.each(["legacy", "cleared", "legacy cleared", "missing", "lost reply"])(
       });
     }
     await peer.sync();
-    if (cache === "lost reply") {
+    if (cache.startsWith("rollback")) {
+      // 0.11.13 advances the queue sequence but copies unknown connection
+      // fields verbatim. Losing the reply also leaves lastSync unchanged.
+      const lost = cache === "rollback lost reply";
+      ledger.set("connection", {
+        ...prior,
+        lastSync: lost ? prior.lastSync : prior.lastSync! + 1,
+      });
+      // Also check a repeated packet where only the sync time changed.
+      ledger.set(
+        "admissionCheckpoint",
+        cache === "rollback replay" ? { ...checkpoint, seq: ledger.get("seq") } : checkpoint,
+      );
+      ledger.forgetPool("codex");
+      peer = openPeer();
+    } else if (cache === "lost reply") {
       expect(peer.connection()?.error).toBeTruthy();
       ledger.forgetPool("codex");
       expect(ledger.get("admissionBarrier")).toBe("pending");
@@ -1279,6 +1305,7 @@ it.each(["legacy", "cleared", "legacy cleared", "missing", "lost reply"])(
       // A policy edit can invalidate local allocations while the Hub still
       // has a fresh counter. It must not also erase the transfer check.
       ledger.forgetPool("codex");
+      peer = openPeer();
     }
     const old = ["codex", "Weekly limit", end];
     const moved = end + 60000;

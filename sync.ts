@@ -435,6 +435,7 @@ const PALETTE = 5;
 
 export class Peer {
   private retriedScan = 0;
+  private receiptGap: boolean;
   private pending?: Promise<AdmissionCheck | void>;
   private epoch = 0;
   // A user can replace a secret through BB settings between heartbeats.
@@ -452,7 +453,18 @@ export class Peer {
     readonly ledger: Ledger,
     private secrets: TokenStore,
     private request: typeof post = post,
-  ) {}
+  ) {
+    // An intervening 0.11.13 client copies recentAllocations unchanged.
+    // Check before staging anything here. A lost reply can advance the
+    // queue sequence without changing the time of the last successful sync.
+    const connection = this.connection();
+    const checkpoint = ledger.get<{ at: number; seq: number }>("admissionCheckpoint");
+    const seq = ledger.get<number>("seq") ?? 0;
+    this.receiptGap =
+      !!connection &&
+      (connection.lastSync != null || seq > 0) &&
+      (checkpoint?.at !== connection.lastSync || checkpoint?.seq !== seq);
+  }
   // Unpublished provider emails stay in RAM. Consent is bound to this subscription,
   // address, Hub and pool. A changed address needs a new confirmation.
   readonly emails = new Map<string, string>();
@@ -848,6 +860,7 @@ export class Peer {
     }
     this.ledger.db.transaction(() => {
       this.ledger.set("connection", undefined);
+      this.ledger.set("admissionCheckpoint", undefined);
       // A new connection can use another Hub clock or re-pair the same device.
       if (connection?.lastSync != null || this.ledger.get("admissionBarrier") !== undefined)
         this.ledger.set("admissionBarrier", "pending");
@@ -1389,7 +1402,7 @@ export class Peer {
       let reportsSent = packet.reports;
       // A single durable marker covers every window in the upload, even
       // across restart, queue cleanup, or a policy change during the POST.
-      const before = this.ledger.get<AdmissionBarrier>("admissionBarrier");
+      const before = this.receiptGap ? "pending" : this.ledger.get<AdmissionBarrier>("admissionBarrier");
       if (sent.size) this.ledger.set("admissionBarrier", "pending");
       try {
         raw = await this.request(c.url, "/v1/sync", packet, token);
@@ -1603,10 +1616,19 @@ export class Peer {
         }
         const { hermesQuota, ...connection } = c;
         const matchedInvite = this.matchInvites(connection, result);
+        const lastSync = Date.now();
+        // Only a drained queue gives a safe restart point. Otherwise a
+        // rollback could replay an old packet without advancing its sequence.
+        this.ledger.set(
+          "admissionCheckpoint",
+          result.admin && result.receipt && !db.prepare("SELECT 1 FROM aq_pending LIMIT 1").get()
+            ? { at: lastSync, seq: this.ledger.get<number>("seq") ?? 0 }
+            : undefined,
+        );
         this.ledger.set("connection", {
           ...connection,
           ...(hermesQuota && result.hermes?.some((h) => h.id === hermesQuota.id) && { hermesQuota }),
-          lastSync: Date.now(),
+          lastSync,
           checkedAt: Date.now(),
           reachable: true,
           keyStatus: "accepted",
@@ -1642,6 +1664,7 @@ export class Peer {
         });
         return matchedInvite;
       })();
+      this.receiptGap = false;
       // Send the current window and receive the assigned cap in the same
       // action, even if BB first discovered the account after joining.
       if (matchedInvite && retryMatch && epoch === this.epoch) return this.perform(false);

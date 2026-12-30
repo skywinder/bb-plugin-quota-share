@@ -17,6 +17,10 @@ For an existing Git install, run `bb plugin update quota-share-peers --range '^0
 
 Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.14/Quota-Share-0.11.14.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
+### Rollback after an update
+
+Back up BB and the plugin data first. Keep the same `quota-share-peers` installation and its current database when reverting the plugin code to 0.11.13. Leave Astra disabled. Restoring an old database can roll back the upload sequence and cause the Hub to reject new reports. If you use a linked Hermes plan, wait to add people until you are back on 0.11.14. Allow just over two minutes after the first successful sync if the older plugin ran in the meantime.
+
 ## Move from Astra
 
 For a first Store installation on the same BB 0.52 server, download and extract the release ZIP above. Open a terminal in the extracted plugin folder. Back up BB first. Pause new work and leave Astra installed. Run each command separately and continue only on success. Substitute your BB data directory if you use a custom one.

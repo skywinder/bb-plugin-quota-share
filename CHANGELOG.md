@@ -17,6 +17,8 @@
 
 Update an existing Store or Git installation in place with `bb plugin update quota-share-peers`. If your version range excludes 0.11.14, use `bb plugin update quota-share-peers --range '^0.11.14'`. BB 0.52.0 and later are supported. This patch preserves the plugin ID, history, settings and Hub pairing. The plugin works with Hub 0.11.13 and Hermes 1.0.1.
 
+If you [return to 0.11.13](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/docs/GUIDE.md#rollback-after-an-update), keep the current database. On the next upgrade, BB checks for uploads made by the older version before allowing **Add person** on a linked plan.
+
 The optional Hub 0.11.14 update also checks which periods it accepted in the administrator's latest counter upload before reducing current quotas for a new member. Sync usage after restarting the Hub.
 
 Moving from Astra for the first time? Follow the [migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/docs/GUIDE.md#move-from-astra) before installing. If you already moved to Quota Share, leave Astra disabled and update Quota Share directly.
