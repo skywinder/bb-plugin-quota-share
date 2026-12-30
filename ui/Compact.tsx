@@ -304,6 +304,8 @@ const meterTolerance = (total: number) => (total > 0 && Number.isInteger(total) 
 export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number) {
   const linked = separateHermes(me, apps);
   if (linked) return linked;
+  // The member price may be newer than both parts of a cached app split.
+  if (me != null && apps && myParts(me, apps).length === 1) return { local: me, hermes: null };
   // A separately calibrated agent already counts toward its member's total.
   if (hermesEstimate != null && (me == null || me >= hermesEstimate))
     return { local: me == null ? null : me - hermesEstimate, hermes: hermesEstimate };

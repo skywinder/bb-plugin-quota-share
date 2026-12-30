@@ -1990,6 +1990,17 @@ it("prices peer counts at the matching local model rate for display only, exclud
   expect(interim()).toMatchObject({ modelEstimate: true, asOf: now, apps: panel.apps });
   const { apps, appsAt, ...delayed } = stored();
   expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, panel)?.apps).toEqual(apps);
+  // A newer receipt at the same meter can arrive without an app breakdown.
+  // The retained poll must not hide the fresh price or split it using old apps.
+  const updated = scan.members.map((m) => m.member === "owner"
+    ? { ...m, tokens: m.tokens + 400, independent: 3, lastSeen: now + 60000 }
+    : { ...m, independent: 3.5, projected: false });
+  const reused = modelPanel(ledger, { ...scan, members: updated }, { ...delayed, members: updated },
+    "owner", now + 60000, panel)!;
+  const p = { w: reused, now: now + 60000, hub: peer.connection() };
+  const current = distribution(p);
+  expect(current).toMatchObject({ me: 3, others: null, estimateConflict: true, peers: [{ used: 3.5 }] });
+  expect(planComponents(current.me, reused.apps, hermesEstimate(p))).toEqual({ local: 3, hermes: null });
   expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, { ...panel, split: "incompatible" }))
     .toBeUndefined();
   expect(modelPanel(ledger, scan, delayed, "owner", now + 180001, panel)).toBeUndefined();

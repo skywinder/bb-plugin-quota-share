@@ -76,6 +76,23 @@ const text = (html: string) =>
 const render = (override: Partial<QuotaWindow> = {}) => text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
+  it.each([true, false])("prefers a direct self price over retained apps with an active peer (owner %s)", (owner) => {
+    const current = owner ? me : peer;
+    const other = owner ? peer : me;
+    const p = props({
+      split: "waiting", total: 50, modelEstimate: true, apps: { bb: 8, desktop: 2 }, personalUsed: null,
+      members: [
+        { ...current, used: null, independent: 12 },
+        { ...other, used: null },
+      ],
+    });
+    p.hub = { ...hub, member: current.member };
+    expect(distribution(p)).toMatchObject({ me: 12, others: null, separateEstimates: true });
+    p.w.members[1].independent = 39;
+    expect(distribution(p)).toMatchObject({ me: 12, estimateConflict: true, others: null });
+    p.w.members[0].projected = true;
+    expect(distribution(p).me).toBe(10);
+  });
   it.each([false, true])("warns on known conflicting prices even with a missing third price (reversed %s)", (reversed) => {
     for (const delayed of [true, false]) {
       const mine = reversed ? 11 : 23;

@@ -198,9 +198,12 @@ export function distribution({ w, now, hub }: Props) {
     // An independently reported amount can arrive after the local meter
     // poll. Model pricing and remainder arithmetic still need that poll.
     if (w.modelEstimate && w.apps && aligned(w, now, own)) {
-      const subtotal = own.partialEstimate ? preview(own) : null;
-      const me = subtotal ?? w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
-      const ownPartialEstimate = subtotal != null || !!w.partialLocal;
+      // modelPanel can retain a prior poll's apps while refreshing the
+      // member receipts. Prefer direct prices, never a Hub projection.
+      const direct = own.projected ? null : preview(own);
+      const appsTotal = w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
+      const me = direct ?? appsTotal;
+      const ownPartialEstimate = direct != null ? !!own.partialEstimate : !!w.partialLocal;
       const estimates = peers.map((m) => {
         // Local calibrated model rates exclude Hermes. A Hub projection
         // derived from the combined report may include the linked agent.
@@ -219,7 +222,8 @@ export function distribution({ w, now, hub }: Props) {
       const conflict = rest < -1e-9;
       const missingPeer = estimates.some((p) => p.used == null && p.tokens > 0);
       const partial = ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate);
-      const newer = estimates.some((p) => p.used != null && p.lastSeen != null && p.lastSeen > asOf!);
+      const newer = Math.abs(me - appsTotal) >= 1e-8 ||
+        estimates.some((p) => p.used != null && p.lastSeen != null && p.lastSeen > asOf!);
       return {
         localTokens,
         me: me <= total ? me : null,
