@@ -1,6 +1,6 @@
 # Using Quota Share
 
-Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md).
+Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/hub/README.md).
 
 ## Install or update
 
@@ -9,13 +9,13 @@ Already using the local Astra build? [Copy its data first](#move-from-astra).
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.13'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.14'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.13'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.14'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.13/Quota-Share-0.11.13.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.14/Quota-Share-0.11.14.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ## Move from Astra
 
@@ -24,10 +24,10 @@ For a first Store installation on the same BB 0.52 server, download and extract 
 ```sh
 bb plugin disable astra-quota-share
 python3 scripts/migrate_astra.py --data-dir "$HOME/.bb"
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.13'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.14'
 ```
 
-The Git command uses the Store repository with a minimum version for migration. You can also install **Quota Share** from BB Community if the confirmation shows version 0.11.13 or later. Check the version before confirming.
+The command selects 0.11.14 or a newer compatible patch from the Store repository. You can also install **Quota Share** from BB Community. Check the version before confirming. The one-time Astra migration requires at least 0.11.13.
 
 The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
 
@@ -120,14 +120,14 @@ BB's **Send now** bypasses the queue check. In-flight work and delayed events ca
 
 ## Connect to a shared Hub
 
-The operator [starts the Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md) and pairs the first device. Participants can use different networks.
+The operator [starts the Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/hub/README.md) and pairs the first device. Participants can use different networks.
 
 **Invite someone.** In **Settings → Friends** select **Invite** next to their name. **Send…** opens the system share sheet where the browser supports it. **Copy invite** copies a message with the link. The link works once for 15 minutes. Closing the panel hides it. A new link replaces a pending one.
 
 **Several people.** Each person has their own seat, link, name and color. Everyone sees everyone else's usage in the subscriptions they share.
 
 - **Rename** gives someone a name that only you see. Clear it to return to the original name.
-- **Add person** appears on the device the Hub operator [put in charge](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
+- **Add person** appears on the device the Hub operator [put in charge](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/hub/README.md#manage-people-and-quotas-from-bb). Enter a name and a quota and choose the subscriptions, then invite them. The quota comes from the free share first and then from your own. Nobody else's quota changes. The new person joins the open period if you synced within the last two minutes and have not spent what you give away. Otherwise they join after the reset.
 - **Remove** cuts that person's access at once and frees their quota. Their past usage stays in the open period.
 
 **Accept an invite.** Open **Quota Share → Settings → Join a Hub**, paste the message or link and check the address. A code plus the HTTPS address also works. Select **Connect and share** once. The Hub supplies the available subscriptions. BB compares each published account fingerprint locally, including after a delayed provider login. Clear **Share matching BB subscriptions** before connecting for view only.
@@ -170,7 +170,7 @@ The optional BB history preview looks back up to eight days, bounded by the sele
 
 ## Track a Hermes profile
 
-Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
+Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
 
 Each profile starts separately. **Waiting for agent** means the Hub has yet to receive its first check-in. **Online · No usage in 7 days** means the agent has checked in recently and the Hub has recorded no requests in that period. Expand a profile in **Usage** for the measured request count and each model’s share of recorded activity over the last 30 days.
 

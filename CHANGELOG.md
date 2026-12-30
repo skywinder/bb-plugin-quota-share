@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.11.14 — 2026-12-30
 
-- Separate Hermes profiles now show whether the agent has checked in, is online with no requests in seven days, or has gone offline. A stale Hub connection keeps the last known check-in visible.
-- Friends and usage details distinguish device presence from missing reports. A confirmed 0% remains visible. The guide explains what can be attributed to people without a reporting device.
-- The plugin ZIP includes the Codex audit self-test. Both package builds run it from the extracted archive. The Hermes guide now describes the seven-day status and the 30-day request and model breakdown.
+### Hermes and shared usage
+
+- A separate Hermes profile now distinguishes an agent waiting for its first check-in, an online agent with no recorded requests in seven days, and an offline agent. If BB loses contact with the Hub, you can still see the last known check-in.
+- **Friends** and **Last reports** distinguish a device’s connection from its usage. Someone can be online with no report for the current period. A confirmed **0%** stays visible. The **Others** explanation clarifies why the remaining usage cannot identify a person.
+- The plugin ZIP includes the Codex audit self-test. Both package builds run it after extraction. The Hermes guide describes the seven-day activity indicator and the 30-day request count and model breakdown.
+
+### Upgrade
+
+Update an existing Store or Git installation in place with `bb plugin update quota-share-peers`. If your version range excludes 0.11.14, use `bb plugin update quota-share-peers --range '^0.11.14'`. BB 0.52.0 and later are supported. This patch preserves the plugin ID, history, settings and Hub pairing. No Hub or Hermes upgrade is required for these fixes.
+
+Moving from Astra for the first time? Follow the [migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/docs/GUIDE.md#move-from-astra) before installing. If you already moved to Quota Share, leave Astra disabled and update Quota Share directly.
+
+[Compare 0.11.13 with 0.11.14](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.13...v0.11.14)
 
 ## 0.11.13 — 2026-12-30
 
