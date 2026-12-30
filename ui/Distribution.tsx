@@ -14,7 +14,8 @@ type Props = {
 
 function components(props: Props) {
   const { d, w, saved } = props;
-  return planComponents(d.me, saved ? w.savedSplit?.apps : w.apps, saved ? undefined : hermesEstimate(props));
+  return planComponents(d.me, saved ? w.savedSplit?.apps : w.apps, saved ? undefined : hermesEstimate(props),
+    !saved && "partialHermes" in d ? d.partialHermes : undefined);
 }
 
 export function hermesPlanShare(props: Props) {
@@ -62,7 +63,8 @@ export function Distribution(props: Props) {
         assumedAstra,
       )}
       {budget && <span>of my token budget</span>}
-      {(hermes != null || (!saved && w.remoteUsage)) && figure("Hermes", "aq-source-2", share(hermes, history?.hermes))}
+      {(hermes != null || (!saved && w.remoteUsage)) &&
+        figure("partialHermes" in d ? "Hermes (partial)" : "Hermes", "aq-source-2", share(hermes, history?.hermes))}
       {d.peers.map((p) =>
         figure(
           p.name + (!saved && p.used != null && p.partialEstimate ? " (partial)" : ""),
@@ -82,7 +84,9 @@ export function Distribution(props: Props) {
           {note && <strong>{note}. </strong>}
           Plan estimates use the full subscription. Recorded activity shows each person’s share of reported
           tokens. Costs vary by model and cache use.
-          {hermes != null && " Hermes is listed separately and counts toward " + name + "’s quota."}
+          {"partialHermes" in d
+            ? " This Hermes estimate uses verified local intervals. It is separate from the Mac subtotal and does not control quotas."
+            : hermes != null && " Hermes is listed separately and counts toward " + name + "’s quota."}
           {w.modelEstimate &&
             " Member estimates use this Mac’s average input, output and cache mix for each matching model. They do not control pauses."}{" "}
           {projected &&

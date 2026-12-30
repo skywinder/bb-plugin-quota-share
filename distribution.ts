@@ -1,4 +1,5 @@
 import type { AppShares, Dashboard, Member, Person, QuotaWindow } from "./types.js";
+import { hermesContact, hubCurrent } from "./types.js";
 import { displayModel } from "./weights.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
@@ -58,11 +59,13 @@ export function separateHermes(me: number | null, apps?: AppShares) {
     return { local: apps.bb + apps.desktop, hermes: apps.hermes };
 }
 
-export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number) {
+export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number, partialHermes?: number) {
   const linked = separateHermes(me, apps);
   if (linked) return linked;
   // The member price may be newer than both parts of a cached app split.
   if (me != null && apps && !matchesApps(me, apps)) return { local: me, hermes: null };
+  // The partial Mac subtotal excludes Hermes. Never subtract a preview from it.
+  if (!apps && hermesEstimate == null && partialHermes != null) return { local: me, hermes: partialHermes };
   // A separately calibrated agent already counts toward its member's total.
   if (hermesEstimate != null && (me == null || me >= hermesEstimate))
     return { local: me == null ? null : me - hermesEstimate, hermes: hermesEstimate };
@@ -439,10 +442,48 @@ export function previousEstimates(props: Props) {
   };
 }
 
+// The independent estimate is valid only alongside the partial Mac subtotal
+// from the very same provider poll. An activity update alone cannot renew it.
+function partialHermesEstimate({ w, now, hub }: Props, me: number | null) {
+  const usage = w.remoteUsage;
+  const preview = usage?.preview;
+  const binding = hub?.hermesQuota;
+  if (!preview || !usage.awaitingCalibration || usage.unpriced || !usage.tokens || usage.estimate != null) return;
+  if (
+    !hub?.admin || !hub.reportsEnabled || hub.hermesUnavailable || !hubCurrent({ now, error: null }, hub) ||
+    binding?.subscription !== w.subscription || binding.pool !== w.policy.pool ||
+    !hermesContact(hub.hermes?.find((h) => h.id === binding.id && h.pendingUntil == null), w.start, now) ||
+    !aligned(w, now, w.members.find((m) => m.member === hub.member))
+  )
+    return;
+  if (
+    w.provider === "codex" && w.shared && w.split === "waiting" && !w.apps && w.partialLocal &&
+    w.deviceShare === 100 && w.policy.shareCalibrated && w.policy.shareDesktop && currentMeter(w, now) &&
+    w.start === preview.start && w.asOf === preview.at && w.total === preview.total &&
+    w.mac?.checkedAt === preview.at && w.localEstimate === preview.local &&
+    me != null && Math.abs(me - preview.local) < 1e-8 && preview.hermes > 0 && preview.hermes <= preview.total
+  )
+    return preview.hermes;
+}
+
 // A dated bar must use its own total and every share from the same poll.
 export function panelUsage(props: Props) {
   const { w, now, hub } = props;
   const d = distribution(props);
+  const partialHermes = partialHermesEstimate(props, d.me);
+  if (partialHermes != null && d.me != null && w.total != null) {
+    const sum = d.me + partialHermes + d.peers.reduce((n, m) => n + (m.used ?? 0), 0);
+    return {
+      d: {
+        ...d,
+        partialHermes,
+        others: null,
+        separateEstimates: true,
+        ownPartialEstimate: true,
+        ...(sum > w.total + 1e-9 && { estimateConflict: true, note: estimateConflictLabel }),
+      },
+    };
+  }
   const prior = datedSplit(props);
   // On every split path a current percentage wins. Only fill individual
   // gaps with dated labels, without substituting an entire historical bar.

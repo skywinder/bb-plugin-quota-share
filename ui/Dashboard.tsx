@@ -406,6 +406,7 @@ function SubscriptionRow({
     estimateConflict: !saved && "estimateConflict" in d && d.estimateConflict,
     hermesTokens: w.remoteUsage?.tokens,
     hermesEstimate: saved ? undefined : hermesEstimate({ w, now, hub }),
+    partialHermes: "partialHermes" in d ? d.partialHermes : undefined,
   });
   const note = (w.modelEstimate && d.others == null) || d.note.includes("exceed") ? d.note : undefined;
   const delayed = reportState === "delayed" && !stale;
@@ -509,7 +510,9 @@ function SubscriptionRow({
         </button>
       </div>
       {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
-      {remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
+      {"partialHermes" in d
+        ? <small>Hermes · Estimated from verified local intervals</small>
+        : remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
       {open && children(w)}
     </section>
   );

@@ -329,6 +329,7 @@ type BarReading = Pick<
   | "memberTokens"
   | "hermesTokens"
   | "hermesEstimate"
+  | "partialHermes"
   | "tokenReportState"
   | "estimateConflict"
 >;
@@ -342,7 +343,7 @@ export function barBreakdown(
   attributionUnavailable?: boolean;
 } {
   const { me, peers = [], apps, savedAt, memberTokens: local = w.tokens, hermesTokens: hermes } = reading;
-  const plan = planComponents(me, apps, reading.hermesEstimate);
+  const plan = planComponents(me, apps, reading.hermesEstimate, reading.partialHermes);
   const mine =
     plan.hermes != null && !apps
       ? [{ value: plan.local }, { app: "Hermes", value: plan.hermes }]
@@ -507,7 +508,7 @@ const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " +
 function planLegend(w: CompactWindow, now: number, activity?: ActivityPart[]) {
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
-  const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
+  const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate, w.partialHermes);
   const { previous } = w;
   const previousTime = previous && (new Date(previous.at).toDateString() === new Date(now).toDateString()
     ? clock(previous.at)
@@ -572,7 +573,7 @@ function planLegend(w: CompactWindow, now: number, activity?: ActivityPart[]) {
           previous?.me,
         )
       : []),
-    ...item("aq-source-2", "Hermes", hermes, previous?.hermes),
+    ...item("aq-source-2", w.partialHermes != null ? "Hermes (partial)" : "Hermes", hermes, previous?.hermes),
     ...(w.peers ?? []).flatMap((p) =>
       item(
         p.color,
