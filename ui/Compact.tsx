@@ -167,11 +167,12 @@ function summary(w: Row, now: number, hint?: string, byActivity = false) {
   return parts.filter(Boolean).join(" · ");
 }
 function description(w: Row, now: number, byActivity: boolean) {
+  const showUsage = !old(w, now) || !!savedTime(w, now);
   return [
     providerName(w.provider) + " · " + w.label,
     w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
-    w.total == null ? "No provider reading" : "Plan " + percent(planTotal(w)),
-    !byActivity && amount(w) != null && "Mine " + own(w) + " of " + goal(w),
+    w.total == null ? "No provider reading" : showUsage && "Plan " + percent(planTotal(w)),
+    showUsage && !byActivity && amount(w) != null && "Mine " + own(w) + " of " + goal(w),
     w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset —",
     syncLabel(w, now),
     old(w, now) && "Stale",

@@ -1122,10 +1122,18 @@ it("keeps the dated solo split through a failed period request, then recovers", 
   expect(read(Date.now()).personalUsed).toBeCloseTo(before.personalUsed!);
 });
 
-it.each([false, true])(
-  "keeps a verified zero eligible for admission (empty remote agent: %s)",
-  async (link) => {
-    const { ledger, peer, owner, hub, packets } = await withHermes(true, true);
+it.each([
+  { link: false, meter: 6, eligible: true },
+  { link: true, meter: 0, eligible: true },
+  { link: true, meter: 6, eligible: false },
+])(
+  "checks a zero local counter before admission (linked agent: $link, plan: $meter%)",
+  async ({ link, meter, eligible }) => {
+    const { ledger, peer, owner, hub, packets, poll } = await withHermes(true, true);
+    if (meter === 0) {
+      poll(now + 1, end, meter);
+      await ledger.desktop.refresh();
+    }
     const empty = hub.hermes.join({
       invite: hub.hermes.invite(owner, { name: "Idle" }).code,
       token: "K".repeat(43),
@@ -1137,17 +1145,20 @@ it.each([false, true])(
     vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => ({
       ...append(...args)!,
       status: "ready",
-      checkedAt: now,
+      checkedAt: meter === 0 ? now + 1 : now,
     }));
     await peer.sync();
-    expect(packets.at(-1)).toMatchObject({ records: [{ tokens: 0, used: 0 }] });
-    expect(ledger.windows(Date.now(), "owner")[0].split).toBeUndefined();
-    const { member } = hub.addMember(owner, { name: "New", cap: 5, pools: ["codex"] });
-    expect(
-      hub
-        .usage(["codex", "Weekly limit", end], Date.now())
-        .members.some((m: { member: string }) => m.member === member),
-    ).toBe(true);
+    expect(packets.at(-1)).toMatchObject({
+      records: [{ tokens: 0, used: eligible ? 0 : null }],
+      reports: [{ meter, partial: !eligible }],
+    });
+    if (!eligible) expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+    const before = hub.usage(["codex", "Weekly limit", end], Date.now()).members;
+    expect(before).toMatchObject([{ member: "owner", used: eligible ? 0 : null }]);
+    const { member } = hub.addMember(owner, { name: "New", cap: 98, pools: ["codex"] });
+    const members = hub.usage(["codex", "Weekly limit", end], Date.now()).members;
+    expect(members.some((m: { member: string }) => m.member === member)).toBe(eligible);
+    expect(members.find((m: { member: string }) => m.member === "owner").cap).toBe(eligible ? 2 : 100);
   },
 );
 
@@ -1214,7 +1225,7 @@ it.each(["never", "expired", "online", "revoked", "no charge"])(
     const props = { w, now: Date.now(), hub: peer.connection() };
     const view = { ...props, d: distribution(props) };
     expect(packets.at(-1)).toMatchObject({
-      reports: [{ points: 1.5, partial: state === "never" || state === "expired" }],
+      reports: [{ points: 1.5, partial: !confirmed }],
     });
     expect(w.blocked).toBe(false);
     expect(w.remoteUsage?.tokens).toBe(confirmed ? 100 : 0);
@@ -1257,21 +1268,32 @@ function hermesEvent(input: number, cacheWrite = 0) {
   };
 }
 
-it("does not infer zero while a request after a heartbeat is still queued", async () => {
-  const { ledger, peer, hub, owner, read } = await withHermes(true);
-  const token = "Q".repeat(43);
-  const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Queued" }).code, token });
-  hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 30000, id);
-  await peer.sync();
-  peer.bindHermes(id, key);
-  const event = hermesEvent(1000000);
-  await peer.sync();
-  expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
-  expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.apps?.hermes).toBeUndefined();
-  hub.hermes.upload(token, { events: [event] });
-  await peer.sync();
-  expect(read(Date.now()).remoteUsage?.estimate).toBeGreaterThan(0);
-});
+it.each([false, true])(
+  "protects the current quota while Hermes uploads are queued (delivered: %s)",
+  async (delivered) => {
+    const { ledger, peer, hub, owner, read, packets } = await withHermes(true);
+    const token = "Q".repeat(43);
+    const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Queued" }).code, token });
+    hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 30000, id);
+    await peer.sync();
+    peer.bindHermes(id, key);
+    const event = hermesEvent(1000000);
+    await peer.sync();
+    expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
+    expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.apps?.hermes).toBeUndefined();
+    expect(packets.at(-1)).toMatchObject({ reports: [{ meter: 6, points: 1.5, partial: true }] });
+    if (delivered) {
+      hub.hermes.upload(token, { events: [event] });
+      await peer.sync();
+      expect(read(Date.now()).remoteUsage?.estimate).toBeGreaterThan(0);
+      expect(packets.at(-1)).toMatchObject({ reports: [{ points: expect.closeTo(1.623), partial: false }] });
+    }
+    const { member } = hub.addMember(owner, { name: "New", cap: 98, pools: ["codex"] });
+    const members = hub.usage(["codex", "Weekly limit", end], Date.now()).members;
+    expect(members.some((m: { member: string }) => m.member === member)).toBe(delivered);
+    expect(members.find((m: { member: string }) => m.member === "owner").cap).toBe(delivered ? 2 : 100);
+  },
+);
 
 it.each([false, true])(
   "waits for new counters after a window reset (heartbeat during sync: %s)",

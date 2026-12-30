@@ -1177,9 +1177,8 @@ export class Peer {
             binding.pool === w.policy.pool &&
             agent
           ) {
-            // A paired agent with no recent heartbeat may have an offline queue.
-            // Revocation freezes the received subtotal for admission but
-            // cannot prove that an empty period had no unreported work.
+            // Revocation freezes the received subtotal. Neither a heartbeat
+            // nor revocation proves an empty interval had no queued work.
             const silent =
               !agent.revoked && (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
             partial ||= silent;
@@ -1206,7 +1205,12 @@ export class Peer {
                 else cost += units;
               }
               remote.set(key, { tokens, unpriced, awaitingCalibration: !apps });
-              partial ||= unpriced;
+              // An empty remote interval cannot authorize giving away the
+              // owner's quota. Keep known local points as a subtotal. For
+              // an idle Mac the Hub checks used directly, so withhold the
+              // zero sentinel unless the provider also confirms zero.
+              const idle = !tokens && !w.tokens && w.total === 0 && checkedIn && !partial;
+              partial ||= unpriced || (!tokens && !idle);
               if (apps && points != null && w.weighted) {
                 // Only price the known subset. An unknown model isn't a
                 // measured zero and also cannot invalidate BB's own share.
@@ -1220,7 +1224,7 @@ export class Peer {
                     points += estimate;
                   }
                 }
-              } else if (tokens > 0 || silent) {
+              } else if (!idle) {
                 unmeasuredRemote = true;
                 points = null;
                 partial = true;

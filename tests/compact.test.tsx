@@ -494,6 +494,8 @@ it("keeps the shared legend visible with no report and separates my local share 
     const stale = render([{ ...row, stale: true }], folded);
     expect(text(stale)).toContain("Sam Waiting · cap 15%");
     expect(stale).toMatch(/aria-label="[^"]*Sam Waiting · cap 15%/);
+    expect(stale).toMatch(/aria-label="[^"]*Stale[^"]*Checked/);
+    expect(stale).not.toMatch(/aria-label="[^"]*(Plan 6%|Mine )/);
     expect(text(stale)).not.toMatch(/≈1.6%|≈4.4%/);
   }
 });
