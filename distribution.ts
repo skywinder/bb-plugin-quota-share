@@ -157,8 +157,9 @@ export function clippedEstimate(w: QuotaWindow) {
   );
 }
 
-// The independent estimate is valid only alongside the partial Mac subtotal
-// from the very same provider poll. An activity update alone cannot renew it.
+// A preview always uses one completed poll. During the short wait for
+// the next Hub read it may be shown with its original time, provided
+// the same window, meter and verified subtotal still apply.
 function partialHermesEstimate({ w, now, hub }: Props, me: number | null) {
   const usage = w.remoteUsage;
   const preview = usage?.preview;
@@ -174,11 +175,12 @@ function partialHermesEstimate({ w, now, hub }: Props, me: number | null) {
   if (
     w.provider === "codex" && w.shared && w.split === "waiting" && !w.apps && w.partialLocal &&
     w.deviceShare === 100 && w.policy.shareCalibrated && w.policy.shareDesktop && currentMeter(w, now) &&
-    w.start === preview.start && w.asOf === preview.at && w.total === preview.total &&
-    w.mac?.checkedAt === preview.at && w.localEstimate === preview.local &&
+    w.start === preview.start && w.asOf != null && w.asOf >= preview.at && w.total === preview.total &&
+    preview.at >= w.start && now - preview.at <= 120_000 &&
+    w.mac?.checkedAt === w.asOf && w.localEstimate === preview.local &&
     me != null && Math.abs(me - preview.local) < 1e-8 && preview.hermes > 0 && preview.hermes <= preview.total
   )
-    return preview.hermes;
+    return preview;
 }
 
 // Values here are percentage points of the whole subscription, never shares
@@ -189,7 +191,7 @@ export function distribution(props: Props) {
   const agent = hermesEstimate(props);
   // Match the original subtotal before scaling. A local preview never
   // changes the shared bar or the relative prices seen by other clients.
-  const partialHermes = partialHermesEstimate(props, d.me);
+  const preview = partialHermesEstimate(props, d.me);
   // A linked agent is already included in the member price. If that
   // price is missing, its independent estimate can stand alone.
   const scale = w.shared && currentMeter(w, props.now)
@@ -198,7 +200,8 @@ export function distribution(props: Props) {
   return {
     ...d,
     scale,
-    ...(partialHermes != null && { partialHermes }),
+    ...(preview && { partialHermes: preview.hermes }),
+    ...(preview && preview.at !== w.asOf && { partialHermesAt: preview.at }),
     me: d.me == null ? null : d.me * scale,
     peers: d.peers.map((p) => ({ ...p, used: p.used == null ? null : p.used * scale })),
     apps: scaledApps(w.apps, scale),

@@ -255,6 +255,7 @@ const compact = z.strictObject({
         previous: z.strictObject({ at: amount, me: amount.optional(), hermes: amount.optional() }).optional(),
         hermesEstimate: amount.optional(),
         partialHermes: amount.max(100).optional(),
+        partialHermesAt: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
         peers: z
@@ -676,6 +677,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...invitedQuota(w, connection),
           ...(hermes != null && { hermesEstimate: hermes }),
           ...(partialHermes != null && { partialHermes }),
+          ...(d.partialHermesAt != null && { partialHermesAt: d.partialHermesAt }),
           ...(apps &&
             me != null && {
               apps: {

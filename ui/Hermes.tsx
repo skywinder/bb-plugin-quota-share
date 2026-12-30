@@ -140,6 +140,7 @@ export function HermesSettings({
   const w = priority(current, data.now);
   const panel = w && panelUsage({ w, now: data.now, hub });
   const last = panel?.saved;
+  const estimateAt = last?.at ?? panel?.d.partialHermesAt;
   const share = w && panel && hermesPlanShare({ w, now: data.now, hub, d: panel.d, saved: !!last });
   const [name, setName] = useState("");
   const [pending, setPending] = useState<Pending>();
@@ -281,7 +282,7 @@ export function HermesSettings({
                             ? ""
                             : portionPercent(share, true) +
                               " of plan" +
-                              (last ? " · " + dateTime(last.at) : ""),
+                              (estimateAt != null ? " · " + dateTime(estimateAt) : ""),
                           panel?.d.partialHermes != null
                             ? "Partial estimate from verified local intervals · separate from the bar"
                             : remoteNote(w.remoteUsage),

@@ -401,6 +401,8 @@ export type CompactWindow = Pick<
   tokenReportState?: "delayed" | "invalid";
   hermesEstimate?: number;
   partialHermes?: number;
+  // A dated preview during the gap between two client polls.
+  partialHermesAt?: number;
   savedAt?: number;
   previous?: { at: number; me?: number; hermes?: number };
   latestTotal?: number;

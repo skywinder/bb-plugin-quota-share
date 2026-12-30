@@ -920,6 +920,8 @@ it("prices Hermes independently from completed Mac intervals without modifying t
   const d = panelUsage(current).d;
   expect(d).toMatchObject({ me: 1.5, partialHermes: preview.hermes, others: null });
   expect(hermesPlanShare({ ...current, d })).toBe(preview.hermes);
+  const delayed = (ms: number) => ({ ...w.remoteUsage!, preview: { ...preview, at: now - ms } });
+  expect(panelUsage({ ...current, w: { ...w, remoteUsage: delayed(121000) } }).d.partialHermes).toBeUndefined();
   expect(hermesEstimate(current)).toBeUndefined();
   for (const update of [
     { start: w.start + 1 }, { total: 7 }, { asOf: now - 1 }, { stale: true }, { localEstimate: 1.6 }, { partialLocal: false },
@@ -947,6 +949,28 @@ it("prices Hermes independently from completed Mac intervals without modifying t
   expect(panel().remoteUsage?.preview).toBeUndefined();
   peer.bindHermes(id, null);
   expect(panel().remoteUsage).toBeUndefined();
+});
+
+it("still reads the Hermes period when a delegated BB step is withheld from the upload", async () => {
+  const { ledger, peer, id, read, packets } = await withHermes();
+  peer.bindHermes(id, key);
+  ledger.ingest({
+    ...meta, id: "held", threadId: "thread", session: "child-" + hash("bb-sess"),
+    at: now - 1100, model: "unknown", tokens: 80000, input: 80000, output: 0,
+    cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const w = panelReading(ledger, read(now), undefined, "owner");
+  const packet = packets.at(-1) as { records: SharedRecord[] };
+  expect(packet.records.reduce((n, r) => n + r.tokens, 0)).toBe(w.tokens - 80000);
+  expect(packet).toMatchObject({ reports: [{ points: null, partial: true }] });
+  expect(JSON.stringify(packet)).not.toMatch(/"preview"|"partialHermes"|"remoteUsage"/);
+  expect(w).toMatchObject({ partialLocal: true, personalUsed: null, used: null, blocked: false });
+  expect(w.remoteUsage).toMatchObject({ awaitingCalibration: true, preview: { at: now, total: 6 } });
+  const { d } = panelUsage({ w, now: Date.now(), hub: peer.connection() });
+  expect(d.partialHermes).toBeGreaterThan(0);
+  expect(d.hermesEstimate).toBeUndefined();
 });
 
 it("excludes incomplete and open bands from the Hermes sample and never guesses a zero", async () => {

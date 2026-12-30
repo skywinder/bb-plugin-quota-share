@@ -1265,7 +1265,8 @@ export class Peer {
             points = null;
             partial = true;
           }
-          const aligned = complete && calibrated && w.asOf && !w.approximateStart && !w.stale;
+          const period = calibrated && w.asOf && !w.approximateStart && !w.stale;
+          const aligned = complete && period;
           if (aligned && points != null && w.used && w.weighted && w.mac?.bbUsed != null) {
             const bb = Math.min(points, (points * w.mac.bbUsed) / w.used);
             apps = { bb, desktop: points - bb };
@@ -1273,8 +1274,13 @@ export class Peer {
           let unmeasuredRemote = false;
           const binding = c.hermesQuota;
           const agent = binding && c.hermes?.find((h) => h.id === binding.id && h.pendingUntil === null);
+          // A pending BB child can delay a complete upload, but it does
+          // not invalidate the separate read of an already dated period.
+          // Keep the outgoing price null and all app attribution disabled.
+          const previewOnly = period && !complete && sent.get(key)! < w.tokens && w.deviceShare === 100 &&
+            w.mac?.checkedAt === w.asOf && w.verifiedCosts?.bands.size && !w.calibrating && !w.inactive;
           if (
-            aligned &&
+            (aligned || previewOnly) &&
             c.admin &&
             binding?.subscription === w.subscription &&
             binding.pool === w.policy.pool &&
