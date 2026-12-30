@@ -76,6 +76,32 @@ const text = (html: string) =>
 const render = (override: Partial<QuotaWindow> = {}) => text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
+  it.each(["partial", "weighted"] as const)("retains current %s estimates with dated gaps", (split) => {
+    const p = props({
+      split, total: 50, asOf: now, cap: 40,
+      members: [
+        { ...me, cap: 40 }, { ...peer, cap: 40 },
+        { ...peer, member: "visitor", cap: 20, used: null },
+      ],
+      savedSplit: { at: now - 120000, total: 30, shares: [10, 8, 2] },
+    });
+    const display = panelUsage(p);
+    expect(display.saved).toBeUndefined();
+    expect(display.d).toMatchObject({ me: 23, others: null, peers: [{ used: 11 }, { used: null }] });
+    const row = { ...p.w, ...display.d, action: "wait" as const, estimated: true, partial: false, budgetWeighted: false,
+      previous: { at: p.w.savedSplit!.at }, peers: display.d.peers.map((m) => m.member === "visitor" ?
+        { ...m, previousUsed: 2 } : m) };
+    for (const html of [
+      renderToStaticMarkup(<Distribution {...p} d={display.d} />),
+      renderToStaticMarkup(<UsageGrid windows={[row]} now={now} onSelect={() => {}} folded />),
+    ]) {
+      expect(text(html)).toContain("visitor ≈2% · Last reading");
+      expect(text(html)).toContain("Me ≈23%");
+      expect(text(html)).toContain("guest ≈11%");
+    }
+    p.w.members[1].lastSeen = now - 121000;
+    expect(panelUsage(p).d).toMatchObject({ me: 23, others: null, peers: [{ used: null }, { used: null }] });
+  });
   it.each([true, false])("prefers a direct self price over retained apps with an active peer (owner %s)", (owner) => {
     const current = owner ? me : peer;
     const other = owner ? peer : me;
@@ -90,6 +116,12 @@ describe("provider usage distribution", () => {
     expect(distribution(p)).toMatchObject({ me: 12, others: null, separateEstimates: true });
     p.w.members[1].independent = 39;
     expect(distribution(p)).toMatchObject({ me: 12, estimateConflict: true, others: null });
+    p.w.members[1].lastSeen = p.w.asOf;
+    p.w.members[0].tokens = p.w.tokens;
+    expect(activityReportState(p)).toBeUndefined();
+    p.w.members[0].tokens++;
+    expect(activityReportState(p)).toBe("invalid");
+    expect(distribution(p)).toMatchObject({ me: 12, estimateConflict: true, others: null });
     p.w.members[0].projected = true;
     expect(distribution(p).me).toBe(10);
   });
@@ -97,7 +129,7 @@ describe("provider usage distribution", () => {
     for (const delayed of [true, false]) {
       const mine = reversed ? 11 : 23;
       const p = props({
-        asOf: now, total: 30, personalUsed: mine, used: mine, cap: 40,
+        asOf: now, total: 30, personalUsed: mine, used: mine, cap: 40, tokens: reversed ? peer.tokens : me.tokens,
         members: [
           { ...me, cap: 40, used: 23 },
           { ...peer, cap: 40, used: 11 },

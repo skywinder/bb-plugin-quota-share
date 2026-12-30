@@ -87,8 +87,11 @@ export function activityReportState({ w, now, hub }: Props) {
   if (hub?.error) return "invalid";
   const state = tokenReportState(w, now);
   if (state || w.asOf == null) return state;
+  // A retained poll can receive newer member rows without its local
+  // sessions being refreshed. The old counters cannot size the bar.
+  const own = w.members.find((m) => m.member === hub?.member);
+  if (w.deviceShare === 100 && own && own.tokens > w.tokens) return "invalid";
   if (w.remoteUsage?.tokens) {
-    const own = w.members.find((m) => m.member === hub?.member);
     if (own?.lastSeen == null || own.lastSeen > w.asOf || !aligned(w, now, own)) return "invalid";
   }
   for (const m of w.members) {
@@ -419,12 +422,15 @@ export function panelUsage(props: Props) {
   const { w, now, hub } = props;
   const d = distribution(props);
   const prior = datedSplit(props);
+  // On every split path a current percentage wins. Only fill individual
+  // gaps with dated labels, without substituting an entire historical bar.
+  const hasPrice = d.me != null || d.peers.some((p) => p.used != null);
   if (
     !prior ||
     !hub ||
     ("estimateConflict" in d && d.estimateConflict) ||
-    (w.split === "waiting" && (d.me != null || d.peers.some((p) => p.used != null)) && !hub.error) ||
-    (d.me != null && d.others != null && (w.localEstimate != null || !hub.error))
+    (hasPrice && !hub.error) ||
+    (d.me != null && d.others != null && w.localEstimate != null)
   )
     return { d };
   const { saved, me, others } = prior;
