@@ -924,7 +924,19 @@ test('mixed-version reports keep separate current estimates when the publisher c
   assert.deepEqual(hub.usage(['codex','7d',week.end],start).members.map(m=>m.used),[null,null])
   assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
 
-  const missing = {...owner, reports:[{...report,points:null,tokens:800,partial:true}]}
+  guest.reports[0].scale = 'b'.repeat(16)
+  assert.deepEqual(read().members.map(m=>m.independent),[undefined,undefined])
+  guest.reports[0].scale = report.scale
+  assert.equal(read().members[0].independent,1.25)
+
+  const complete = {...owner, records:[record(20,800,2)],
+    reports:[{...report,points:20,tokens:800}]}
+  const confirmed = find(hub.sync(desktop,complete))
+  assert.equal(confirmed.split,'weighted')
+  assert.deepEqual(confirmed.members.map(m=>[m.used,m.partialEstimate]),[[1.25,undefined],[20,undefined]])
+
+  const missing = {...owner, records:[record(null,800,3)],
+    reports:[{...report,points:null,tokens:800,partial:true}]}
   const next = find(hub.sync(desktop,missing))
   assert.deepEqual(next.members.map(m=>m.independent),[1.25,undefined])
   missing.reports[0].meter = 45

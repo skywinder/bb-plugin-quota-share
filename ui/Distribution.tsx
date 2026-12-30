@@ -29,7 +29,7 @@ export function Distribution(props: Props) {
   const budget = w.source === "budget" && w.personalUsed !== null;
   const separate = separateHermes(d.me, saved ? w.savedSplit?.apps : w.apps);
   const name = hub?.selfName ?? "Me";
-  const ownPartial = !saved && d.me != null && w.members.some((m) => m.member === hub?.member && m.partialEstimate);
+  const ownPartial = !saved && "ownPartialEstimate" in d && d.ownPartialEstimate;
   const { local, hermes } = components(props);
   const projected = !saved && ("assumedAstra" in d || d.peers.some((p) => p.projected && p.used != null));
   const assumedAstra = !saved && "assumedAstra" in d && !!d.assumedAstra;
@@ -50,9 +50,9 @@ export function Distribution(props: Props) {
   return (
     <div className="qs-stats" role="group" aria-label="Subscription usage by member">
       {figure(
-        name + (!saved && !projected && w.localEstimate != null && d.me != null
-          ? " (local)"
-          : ownPartial ? " (partial)" : ""),
+        name + (ownPartial
+          ? " (partial)"
+          : !saved && !projected && w.localEstimate != null && d.me != null ? " (local)" : ""),
         "aq-me",
         budget ? percent(w.personalUsed) : share(local),
         separate ? undefined : (w.invitedCap ?? w.cap),

@@ -404,6 +404,7 @@ export type CompactWindow = Pick<
   budgetWeighted: boolean;
   estimated: boolean;
   separateEstimates?: boolean;
+  ownPartialEstimate?: boolean;
   assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.

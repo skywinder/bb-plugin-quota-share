@@ -100,15 +100,20 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               const apps = !row.stale && !data.hub?.error ? row.apps : undefined;
               const pending = row.split === "waiting" ? distribution({ w: row, now: data.now, hub: data.hub }) : undefined;
               const estimate = pending?.me ?? w.localEstimate;
+              const partial = pending && "ownPartialEstimate" in pending
+                ? pending.ownPartialEstimate
+                : row.partialLocal;
+              const appsPartial = partial || row.partialLocal;
               return [
                 w.provider,
                 w.plan,
                 w.label,
                 "plan " + percent(row.latestTotal ?? w.total),
                 apps
-                  ? "this device " + portionPercent(apps.bb + apps.desktop, true)
+                  ? (appsPartial ? "this device partial estimate " : "this device ") +
+                    portionPercent(apps.bb + apps.desktop, true)
                   : (estimate != null
-                      ? row.partialLocal || row.members.some((m) => m.member === data.hub?.member && m.partialEstimate)
+                      ? partial
                         ? "partial estimate "
                         : "personal estimate "
                       : w.source === "budget"
@@ -119,7 +124,7 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                     percent(w.cap),
                 apps?.hermes != null && "Hermes " + portionPercent(apps.hermes, true),
                 apps &&
-                  "my quota " +
+                  (appsPartial ? "my quota partial estimate " : "my quota ") +
                     portionPercent(apps.bb + apps.desktop + (apps.hermes ?? 0), true) +
                     " of " +
                     percent(w.cap),

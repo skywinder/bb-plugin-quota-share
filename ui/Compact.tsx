@@ -541,9 +541,11 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
           (w.selfName ?? "Me") +
             (w.assumedAstra
               ? " · Astra assumed"
-              : w.partialLocal || w.localEstimate != null
-                ? " (local)"
-                : ""),
+              : w.ownPartialEstimate
+                ? " (partial)"
+                : w.localEstimate != null
+                  ? " (local)"
+                  : ""),
           local,
         )
       : []),

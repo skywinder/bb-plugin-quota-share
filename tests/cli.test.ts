@@ -96,7 +96,7 @@ it("prints only local quota fields and never mutates history", async () => {
   expect(ledger.db.serialize()).toEqual(before);
 });
 
-it("labels a partial current percentage while keeping the machine status unconfirmed", async () => {
+it.each([false, true])("labels partial usage, with app breakdown %s", async (apps) => {
   const { harness } = fixture((data) => {
     const [row] = data.windows;
     return {
@@ -104,6 +104,7 @@ it("labels a partial current percentage while keeping the machine status unconfi
       hub: { ...data.hub!, error: null },
       windows: [{
         ...row, shared: true, split: "waiting", personalUsed: null, localEstimate: 3.5, partialLocal: true,
+        ...(apps && { apps: { bb: 2.5, desktop: 1 } }),
         members: [{
           member: data.hub!.member, cap: 50, tokens: row.tokens, used: null, lastSeen: data.now, models: [],
         }],

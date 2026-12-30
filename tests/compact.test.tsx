@@ -353,6 +353,7 @@ it("keeps separate current estimates visible while the confirmed split waits", (
     expect(html).toContain("Me ≈1.3%");
     expect(html).toContain("P1 (partial) ≈42%");
     expect(html).not.toContain("Plan by activity");
+    expect(text(render([{ ...row, ownPartialEstimate: true }], folded))).toContain("Me (partial) ≈1.3%");
   }
   expect(badge(data([row]))?.label).toContain("Mine ≈1.3%");
 });

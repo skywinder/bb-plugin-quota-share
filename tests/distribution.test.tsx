@@ -307,7 +307,7 @@ it("shows Hub model previews across local gaps without inventing an authoritativ
     members: [assumed.members[0], { ...assumed.members[1], lastSeen: now - 121000 }],
   };
   expect(distribution(props(local))).not.toHaveProperty("assumedAstra");
-  expect(render(local)).toContain("Me (local) ≈1.5%");
+  expect(render(local)).toContain("Me (partial) ≈1.5%");
   expect(render(local)).not.toContain("Astra assumed");
   expect(render({ ...assumed, stale: true })).not.toContain("Astra assumed");
   const expiredAnchor = { ...w, members: [w.members![0], { ...w.members![1], lastSeen: now - 121000 }] };
@@ -317,6 +317,29 @@ it("shows Hub model previews across local gaps without inventing an authoritativ
     expect(distribution(props({ ...w, ...older })).me).toBeNull();
     expect(render({ ...w, ...older })).not.toContain("≈7.4%");
   }
+});
+
+it("shows a partial subtotal ahead of saved usage and leaves the remainder unknown in either view", () => {
+  const past = { at: now - 300_000, total: 21, shares: [0, 15] };
+  const local = props({
+    split: "waiting", total: 42, personalUsed: null, partialLocal: true, localEstimate: 20,
+    members: [{ ...peer, used: null, lastSeen: now - 121_000 }, { ...me, used: null }],
+    savedSplit: past,
+  });
+  const current = panelUsage(local);
+  expect(current.saved).toBeUndefined();
+  expect(current.d).toMatchObject({ me: 20, ownPartialEstimate: true, others: null });
+  expect(render(local.w)).toContain("Me (partial) ≈20%");
+
+  const guest = props({
+    split: "waiting", total: 42, personalUsed: null, asOf: now, modelEstimate: true, apps: { bb: 1.25, desktop: 0 },
+    members: [{ ...peer, used: null, independent: 20, partialEstimate: true }, { ...me, used: null }],
+    savedSplit: past,
+  });
+  const result = panelUsage(guest);
+  expect(result.saved).toBeUndefined();
+  expect(result.d).toMatchObject({ me: 1.25, peers: [{ used: 20 }], others: null });
+  expect(render(guest.w)).toContain("guest (partial) ≈20%");
 });
 
 it("only compares valid recorded activity from multiple positive counters", () => {

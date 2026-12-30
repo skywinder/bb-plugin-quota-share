@@ -204,17 +204,21 @@ export function distribution({ w, now, hub }: Props) {
       });
       const rest = total - me - estimates.reduce((n, p) => n + (p.used ?? 0), 0);
       const missingPeer = estimates.some((p) => p.used == null && p.tokens > 0);
+      const partial = !!w.partialLocal || estimates.some((p) => p.used != null && p.partialEstimate);
       return {
         localTokens,
         me: me <= total ? me : null,
         peers: estimates,
-        others: rest < -1e-9 || missingPeer ? null : Math.max(0, rest),
+        others: rest < -1e-9 || missingPeer || partial ? null : Math.max(0, rest),
+        ...(partial && { separateEstimates: true, ownPartialEstimate: !!w.partialLocal }),
         note:
           rest < -1e-9
             ? "Estimates exceed the plan reading"
-            : missingPeer
-              ? "Waiting for matching usage reports"
-              : "Estimated from local model usage",
+            : partial
+              ? "Separate estimates · partial coverage"
+              : missingPeer
+                ? "Waiting for matching usage reports"
+                : "Estimated from local model usage",
       };
     }
     // The legend splits Hermes out of the member total. A fresh scan
@@ -227,6 +231,7 @@ export function distribution({ w, now, hub }: Props) {
     const estimates = peers.map((p) => ({ ...p, used: preview(p) }));
     if (me != null || estimates.some((p) => p.used != null)) {
       const mine = me ?? (localAvailable ? local : null);
+      const ownPartialEstimate = me != null ? !!own.partialEstimate : localAvailable && !!w.partialLocal;
       const sum = (mine ?? 0) + estimates.reduce((n, p) => n + (p.used ?? 0), 0);
       return {
         localTokens,
@@ -234,10 +239,11 @@ export function distribution({ w, now, hub }: Props) {
         peers: estimates,
         others: null,
         separateEstimates: true,
+        ownPartialEstimate,
         note:
           sum > total + 1e-9
             ? "Separate estimates exceed the plan reading"
-            : (w.partialLocal && mine === local) || w.members.some((m) => m.partialEstimate && preview(m) != null)
+            : ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate)
               ? "Separate estimates · partial coverage"
               : w.members.some((m) => m.projected && preview(m) != null)
                 ? "Estimated from matching models"
@@ -254,8 +260,8 @@ export function distribution({ w, now, hub }: Props) {
           local,
           false,
         ),
-        others: w.partialLocal && peers.some((p) => p.tokens > 0 && aligned(w, now, p)) ? null : total - local,
-        ...(w.partialLocal && { separateEstimates: true }),
+        others: w.partialLocal ? null : total - local,
+        ...(w.partialLocal && { separateEstimates: true, ownPartialEstimate: true }),
       };
     }
   }

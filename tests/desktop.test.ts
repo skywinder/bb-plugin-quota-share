@@ -1712,7 +1712,7 @@ it("only shares verified model subtotals for display with calibrated reporting e
   expect(w.localEstimate).toBeUndefined();
   const panel = panelReading(ledger, w, undefined, "owner");
   expect(panel).toMatchObject({ partialLocal: true, localEstimate: 1.5, blocked: false, personalUsed: null });
-  expect(distribution({ w: panel, now, hub: peer.connection() })).toMatchObject({ me: 1.5, others: 4.5 });
+  expect(distribution({ w: panel, now, hub: peer.connection() })).toMatchObject({ me: 1.5, others: null });
   expect(panel.models.find((r) => r.model === model)?.portion).toBeCloseTo(1.5);
   expect(panel.sessions.find((r) => r.threadId === "thread")?.portion).toBeCloseTo(1);
   expect(panel.sessions.find((r) => r.model === "unknown")?.portion).toBeUndefined();
@@ -1746,6 +1746,8 @@ it("keeps a verified local subtotal visible after an older peer sends a current 
     events(now - 1500, 80000, "composer", { model: "unrated", meter: 3 }),
   );
   await ledger.desktop.refresh();
+  await peer.sync();
+  const ownerReport = packets.at(-1) as { reports: [{ scale: string }] };
   hub.sync(friend, {
     records: [
       {
@@ -1764,7 +1766,7 @@ it("keeps a verified local subtotal visible after an older peer sends a current 
         window: "Weekly limit",
         end,
         tokens: 100,
-        scale: "a".repeat(16),
+        scale: ownerReport.reports[0].scale,
         meter: 6,
         at: now,
         partial: false,
@@ -1792,6 +1794,7 @@ it("keeps a verified local subtotal visible after an older peer sends a current 
       me: 1.5,
       peers: [{ used: 1.25 }],
       others: null,
+      ownPartialEstimate: true,
     },
   );
   expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
