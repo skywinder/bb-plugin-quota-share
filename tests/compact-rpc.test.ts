@@ -1138,7 +1138,8 @@ it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s
   await plugin(bb);
   const row = (await read()).windows.find((r) => r.id === w.id)!;
   const ratio = Math.min(1, 78 / (local + 1.5));
-  expect(row).toMatchObject({ partialHermes: 1.25, others: null, separateEstimates: true });
+  expect(row).toMatchObject({ partialHermes: 1.25, others: null, partial: true });
+  expect(row).not.toHaveProperty("separateEstimates");
   expect(row.me).toBeCloseTo(local * ratio);
   expect(row.peers![0].used).toBeCloseTo(1.5 * ratio);
   expect(!!row.normalized).toBe(local === 78);
@@ -1152,7 +1153,7 @@ it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s
       renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded }))),
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(legend).toContain("Hermes (partial) ≈1.25%");
+    expect(legend).toContain("Hermes (partial) ≈1.25% · separate estimate");
     const segments = [...html.matchAll(/<i class="aq-(me|p\d+|source-2)" title="[^"]+" style="width:([\d.]+)%/g)];
     expect(segments).toHaveLength(2);
     expect(Number(segments[0][2])).toBeCloseTo(row.me!);
