@@ -3,18 +3,21 @@ import { originOnly } from "../invite.js";
 import type { Dashboard, HermesCounters, HermesInstance, IssuedInvite, RemoteUsage } from "../types.js";
 import { panelUsage } from "../distribution.js";
 import { hermesPlanShare } from "./Distribution.js";
-import { guestHue } from "../types.js";
+import { guestHue, hubCurrent } from "../types.js";
 import { Glyph, priority, guestColor } from "./Compact.js";
 import { TokenMix } from "./TokenMix.js";
 import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
+import { agentStatus } from "./presence.js";
 
 const tokens = (m: HermesCounters) => m.input + m.cacheRead + m.cacheWrite + m.output;
 
 export function HermesUsage({
+  data,
   instances,
   separate = false,
   share,
 }: {
+  data: Dashboard;
   instances: HermesInstance[];
   separate?: boolean;
   share?: number;
@@ -32,13 +35,13 @@ export function HermesUsage({
               style={separate ? { background: guestColor(guestHue(instance.id)) } : undefined}
             />
             <strong>{instance.name}</strong> ·{" "}
-            {!separate && <strong>{portionPercent(share ?? null, true)} of plan</strong>}
-            {separate && <small>{instance.week.requests ? "Active this week" : "No usage in 7 days"}</small>}
-            {instance.revoked && <small> · Disconnected</small>}
+            {!separate && share != null && <strong>{portionPercent(share, true)} of plan · </strong>}
+            <small>{connectionLabel(instance, data, separate)}</small>
           </summary>
           <div className="flow close">
             <small>
-              {count(instance.month.requests)} measured requests in 30 days
+              {count(instance.month.requests)} measured{" "}
+              {instance.month.requests === 1 ? "request" : "requests"} in 30 days
               {instance.lastSeen != null && <> · Last seen {dateTime(instance.lastSeen)}</>}
             </small>
             <TokenMix row={instance.month} />
@@ -77,12 +80,17 @@ export function remoteNote(usage?: RemoteUsage) {
   return usage.awaitingCalibration ? "Waiting for local Codex calibration" : "Partial · unknown model";
 }
 
-function connectionLabel(instance: HermesInstance, now: number) {
+function connectionLabel(instance: HermesInstance, data: Dashboard, separate: boolean) {
   if (instance.revoked) return "Disconnected · usage retained";
-  if (instance.pendingUntil != null) return "Invite pending";
-  if (instance.lastSeen == null) return "Paired · waiting for agent";
-  if (now - instance.lastSeen > 120_000) return "Offline · Last seen " + dateTime(instance.lastSeen);
-  return instance.week.requests ? "Online" : "Online · No usage in 7 days";
+  if (instance.pendingUntil != null)
+    return instance.pendingUntil > data.now ? "Invite pending" : "Invite expired";
+  return agentStatus(
+    data.now,
+    !!data.hub && hubCurrent(data, data.hub),
+    instance.lastSeen,
+    instance.week.requests,
+    separate,
+  ).label;
 }
 
 type Pending = IssuedInvite & { name: string; lastSync: number | null };
@@ -260,10 +268,8 @@ export function HermesSettings({
                     : { background: guestColor(guestHue(instance.id)) }
                 }
               />
-              <strong>{instance.name}</strong> <small>{connectionLabel(instance, data.now)}</small>
-              {!instance.pendingUntil &&
-                hub.hermesQuota?.id !== instance.id &&
-                instance.week.requests > 0 && <small> · Active this week</small>}
+              <strong>{instance.name}</strong>{" "}
+              <small>{connectionLabel(instance, data, hub.hermesQuota?.id !== instance.id)}</small>
               {hub.hermesQuota?.id === instance.id && (
                 <strong className="aq-share">
                   {hub.hermesUnavailable
@@ -279,7 +285,7 @@ export function HermesSettings({
                           remoteNote(w.remoteUsage),
                         ]
                           .filter(Boolean)
-                          .join(" · ") || "Waiting"}
+                          .join(" · ") || (instance.revoked ? "Unavailable" : "Waiting for estimate")}
                 </strong>
               )}
             </span>

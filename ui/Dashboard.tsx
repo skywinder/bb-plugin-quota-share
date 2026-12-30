@@ -7,6 +7,7 @@ import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
+import { noReport } from "./presence.js";
 import type { Action, Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
 import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
 import {
@@ -253,7 +254,11 @@ function Details({
                 · quota {percent(m.cap)}
               </span>
               {m.lastSeen === null ? (
-                <small className="warn">No report this period</small>
+                <small className="warn">
+                  {w.end && w.end <= data.now
+                    ? "No report this period"
+                    : noReport(data, m.member, w.policy.pool)}
+                </small>
               ) : (
                 <span>
                   {m.independent != null && (
@@ -318,6 +323,7 @@ function Details({
           {!apps && <MacUsage w={w} />}
           {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
             <HermesUsage
+              data={data}
               instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)}
               share={hermesPlanShare({ d, w, hub: data.hub, now: data.now, saved: !!saved })}
             />
@@ -653,7 +659,11 @@ export function DashboardView({
           </div>
         )}
         {!settings && hub?.hermes && (
-          <HermesUsage separate instances={hub.hermes.filter((h) => h.id !== hub.hermesQuota?.id)} />
+          <HermesUsage
+            data={data}
+            separate
+            instances={hub.hermes.filter((h) => h.id !== hub.hermesQuota?.id)}
+          />
         )}
         {!settings && hub && remote.length > 0 && <RemoteUsage rows={remote} hub={hub} data={data} />}
         {data.unassigned > 0 && (

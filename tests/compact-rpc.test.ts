@@ -97,6 +97,53 @@ it("keeps remote model estimates through dashboard RPC and exposes only the matc
   expect((await read()).windows[0]).toMatchObject({ invitedCap: 15, cap: 50, shared: false });
 });
 
+it("projects presence only for a separate paired Hermes profile on the admin rail", async () => {
+  const { bb, ledger, read, now } = fixture();
+  const counts = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+  const agent = {
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "Lab",
+    revoked: false,
+    pendingUntil: null,
+    lastSeen: now,
+    week: counts,
+    month: counts,
+    models: [],
+    moreModels: false,
+  };
+  const linked = { ...agent, id: "22222222-2222-4222-8222-222222222222", name: "Linked" };
+  const connection = {
+    member: "owner",
+    device: "bb",
+    url: "https://example.org",
+    admin: true,
+    lastSync: now,
+    error: null,
+    hermesQuota: { id: linked.id, subscription: subKey(meta), pool: "codex" },
+    hermes: [
+      agent,
+      linked,
+      { ...agent, name: "Invite", id: "33333333-3333-4333-8333-333333333333", pendingUntil: now + 1000 },
+      { ...agent, name: "Gone", id: "44444444-4444-4444-8444-444444444444", revoked: true },
+    ],
+  };
+  ledger.set("connection", connection);
+  await plugin(bb);
+  const result = await read();
+  expect(result.guestsCurrent).toBe(true);
+  expect(result.guests).toEqual([
+    { name: "Lab", hue: expect.any(Number), lastSeen: now, requests: 0, tokens: 0 },
+  ]);
+  vi.setSystemTime(now + 120001);
+  expect((await read()).guestsCurrent).toBe(false);
+  vi.setSystemTime(now);
+  ledger.set("connection", { ...connection, reachable: false });
+  expect((await read()).guestsCurrent).toBe(false);
+  ledger.set("connection", { ...connection, admin: false });
+  expect(await read()).not.toHaveProperty("guests");
+  expect(await read()).not.toHaveProperty("guestsCurrent");
+});
+
 it("serves a cached, client-only projection with the same active periods as the dashboard", async () => {
   const { bb, harness, ledger, read, usageLimits, now } = fixture();
   await plugin(bb);

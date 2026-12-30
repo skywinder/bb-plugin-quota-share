@@ -45,9 +45,10 @@ plugin_zip = archive(
     "Quota-Share", plugin,
     """package.json package-lock.json PLUGIN_OVERVIEW.md ZOD-LICENSE.txt assets/icon.svg docs/preview.png
     docs/provider-usage-settings.png docs/provider-usage-footer.png
-    scripts/migrate_astra.py docs/GUIDE.md docs/MEASUREMENT.md
+    scripts/migrate_astra.py scripts/test_codex_audit.py docs/GUIDE.md docs/MEASUREMENT.md
     app.tsx desktop.ts rollout.ts weights.ts recovery.ts turns.ts personal.ts estimate.ts insights.ts cli.ts history.ts invite.ts distribution.ts preinstall.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
-    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ProviderUsage.ts ui/ThreadUsage.tsx ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/TokenMix.tsx ui/format.ts scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
+    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ProviderUsage.ts ui/ThreadUsage.tsx ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/TokenMix.tsx ui/format.ts ui/presence.ts
+    scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
     dist/package.json dist/server.js dist/server.js.map dist/server.meta.json
     dist/app.js dist/app.css dist/app.meta.json"""
 )
@@ -72,6 +73,7 @@ with TemporaryDirectory(dir=out) as tmp:
         meta = json.loads((base / f"dist/{side}.meta.json").read_text())
         assert meta["pluginId"] == "quota-share-peers" and meta["pluginVersion"] == version
         assert (base / f"dist/{side}.js").stat().st_size > 0
+    subprocess.run([sys.executable, "-B", "scripts/test_codex_audit.py"], check=True, cwd=base)
     subprocess.run(["node", "--test", "scripts/verify-local.mjs"], check=True, cwd=base)
     if hub_zip:
         subprocess.run(["node", "--test", "scripts/verify-build.mjs"], check=True, cwd=root,

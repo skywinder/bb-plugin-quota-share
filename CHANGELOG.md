@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Separate Hermes profiles now show whether the agent has checked in, is online with no requests in seven days, or has gone offline. A stale Hub connection keeps the last known check-in visible.
+- Friends and usage details distinguish device presence from missing reports. A confirmed 0% remains visible. The guide explains what can be attributed to people without a reporting device.
+- The plugin ZIP includes the Codex audit self-test. Both package builds run it from the extracted archive. The Hermes guide now describes the seven-day status and the 30-day request and model breakdown.
+
 ## 0.11.13 — 2026-12-30
 
 ### Usage in percentages

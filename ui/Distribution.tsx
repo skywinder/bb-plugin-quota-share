@@ -81,7 +81,8 @@ export function Distribution(props: Props) {
           {!saved &&
             (assumedAstra || d.peers.some((p) => p.used != null && p.assumedAstra)) &&
             "Unlabelled Codex tokens use the GPT-6.3 Astra rate for estimates. "}
-          Others includes unassigned usage, rounding and untracked work.
+          Others includes rounding, missing reports and work outside tracked apps. This remainder cannot
+          identify a person or tell you whether they are online.
         </Info>
       </span>
     </div>

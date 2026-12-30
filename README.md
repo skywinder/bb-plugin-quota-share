@@ -25,7 +25,11 @@ bb quota-share-peers status --json
 
 ## Track Hermes Agent usage
 
-Create a link under **Quota Share → Settings → Hermes** for each instance you want to track. Send the private link to the owner. A Hub with the plugin package lets the owner download the ZIP and copy setup instructions directly from the link. Otherwise send the ZIP separately. New profiles appear in their own color with seven-day usage visible only to the Hub administrator. After pairing, the Hub admin can select a shared Codex account under **Settings → Hermes**. Link only a remote agent using that same account, with calibrated reporting enabled. **Usage** shows BB, other Codex apps and Hermes inside your share. Open **Details** for model totals. Unlinked agents stay outside your percentage. Requires Quota Share and Hub 0.11 or later. See the [Hermes installation guide](hermes/astra-quota-share/README.md).
+Create a link under **Quota Share → Settings → Hermes** for each instance you want to track. Send the private link to the owner. A Hub with the plugin package lets the owner download the ZIP and copy setup instructions directly from the link. Otherwise send the ZIP separately.
+
+Only the Hub administrator can see individual profiles. **Usage** shows a separate profile’s connection status and whether it recorded activity in the last seven days. Expand it for the 30-day request count and the percentage breakdown by provider and model.
+
+After pairing, the Hub admin can select a shared Codex account under **Settings → Hermes**. Link only a remote agent using that same account, with calibrated reporting enabled. **Usage** shows BB, other Codex apps and Hermes inside your share. Open **Details** for the model breakdown. Unlinked agents stay outside your percentage. Requires Quota Share and Hub 0.11 or later. See the [Hermes installation guide](hermes/astra-quota-share/README.md).
 
 ## Read your usage
 

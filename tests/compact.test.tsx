@@ -94,11 +94,39 @@ it("shows apps within my quota and never stacks them on top of my total", () => 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 it("keeps guest agents outside my quota and omits them when folded", () => {
-  const snapshot = { ...data([codex]), guests: [{ name: "Lab", hue: 23, tokens: 12400, requests: 2 }] };
+  const snapshot = {
+    ...data([codex]),
+    guestsCurrent: true,
+    guests: [{ name: "Lab", hue: 23, tokens: 12400, requests: 2, lastSeen: now }],
+  };
   const html = renderToStaticMarkup(<Mini data={snapshot} open={() => {}} />);
   expect(text(html)).toContain("Hermes · 7d · Separate Lab Active");
   expect(html).toContain("hsl(23 78% 57%)");
   expect(renderToStaticMarkup(<Mini data={snapshot} open={() => {}} initialFold />)).not.toContain("Lab");
+});
+
+it("separates an idle Hermes heartbeat from a missing heartbeat, an outage and a stale Hub", () => {
+  const guest = (lastSeen: number | null, requests = 0, guestsCurrent = true, failed = false) =>
+    renderToStaticMarkup(
+      <Mini
+        data={{
+          ...data([]),
+          guestsCurrent,
+          guests: [{ name: "Lab", hue: 23, tokens: 0, requests, lastSeen }],
+        }}
+        open={() => {}}
+        failed={failed}
+      />,
+    );
+  expect(text(guest(now - 120000))).toContain("Lab No usage in 7 days");
+  expect(guest(now)).toContain('title="Lab · Online · No usage in 7 days"');
+  expect(text(guest(null))).toContain("Lab Waiting for agent");
+  expect(text(guest(now - 120001, 2))).toContain("Lab Offline");
+  expect(guest(now - 120001)).toContain("Offline · Last seen");
+  for (const stale of [guest(now, 2, false), guest(now, 2, true, true), guest(now + 5001)]) {
+    expect(stale).not.toMatch(/Lab · (Online|Offline)|Lab Active|No usage in 7 days/);
+    expect(stale).toMatch(/Last seen|Presence unavailable/);
+  }
 });
 
 it("compacts window names and groups only by subscription, never adding overlapping periods", () => {

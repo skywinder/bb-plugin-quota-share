@@ -19,6 +19,16 @@ const row: RemoteRow = {
 };
 const render = (value: RemoteRow) => renderToStaticMarkup(<RemoteUsage rows={[value]} hub={hub} data={data} />);
 
+it("keeps a reported zero distinct from an absent report on a read-only device", () => {
+  const zero = { ...row.members[1], used: 0, tokens: 0 };
+  const reported = render({ ...row, meter: 0, members: [zero] });
+  expect(reported).toContain("0% of plan");
+  expect(reported).not.toContain("No report");
+  const missing = render({ ...row, meter: 0, members: [{ ...zero, lastSeen: null, used: null }] });
+  expect(missing).toContain("No report this period");
+  expect(missing).not.toMatch(/0% of plan|Not paired|Offline/);
+});
+
 it("reports uncalibrated activity independently of the provider reading", () => {
   const ui = render(row);
   expect(ui).toContain("40% used");

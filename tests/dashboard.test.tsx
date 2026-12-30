@@ -549,6 +549,48 @@ it("shows remote usage, a visible endpoint and a sharing remedy even with no loc
   expect(plain(render({ hub: view, now: now + 125000, windows: [] }))).not.toContain("20,000 tokens");
 });
 
+it("keeps Friends and usage reports separate when another device has sent no usage", () => {
+  const silent = { ...friend, used: null, lastSeen: null, tokens: 0 };
+  const base = {
+    ...hub,
+    people: [{ member: "friend", name: "Sky", color: 0 }],
+    roster: [{ pool: "codex", members: [member, silent] }],
+  };
+  const friends = (view: NonNullable<Dashboard["hub"]>) =>
+    plain(render({ hub: view, windows: [] }, true).split('aria-label="Friends"')[1].split("</section>")[0]);
+  expect(friends(base)).toContain("Sky Presence unavailable · No usage received");
+  expect(friends(base)).not.toMatch(/Not paired|Offline|0%/);
+  const target = { member: "friend", device: "bb", paired: true, pendingUntil: null };
+  expect(friends({ ...base, inviteTargets: [target] })).toContain("Sky Paired · waiting for device");
+  expect(friends({ ...base, inviteTargets: [{ ...target, paired: false }] })).toContain("Not connected");
+
+  const online = { ...base, roster: [{ pool: "codex", members: [member, friend] }] };
+  expect(friends(online)).toContain("Sky Online · No usage received");
+  expect(friends(online)).not.toContain("Check Share");
+  expect(friends({ ...online, reachable: false })).toContain("Sky Last seen");
+  const idle = { ...friend, issue: "idle" as const };
+  expect(friends({ ...base, roster: [{ pool: "codex", members: [idle] }] })).toContain(
+    "Sky Online · Waiting for the first request.",
+  );
+  const details = plain(render({ hub: online, windows: [{ ...pooled, members: [member, silent] }] }));
+  expect(details).toContain("No report this period · Online");
+  const remote = (connected: NonNullable<Dashboard["hub"]>) =>
+    plain(
+      render({
+        hub: { ...connected, remote: [{ pool: "codex", end: now + 1000, window: "7d", members: [silent] }] },
+        windows: [],
+      }),
+    );
+  expect(remote(online)).toContain("No report this period · Online");
+  expect(remote(base)).not.toMatch(/No report this period · (Online|Offline)|0% of plan/);
+  const elsewhere = { ...base, roster: [...base.roster, { pool: "other", members: [friend] }] };
+  expect(friends(elsewhere)).toContain("Sky Online");
+  expect(remote(elsewhere)).not.toContain("No report this period · Online");
+  expect(remote({ ...base, roster: [{ ...base.roster[0], pendingFor: "friend" }] })).toContain(
+    "No report this period · Invite pending",
+  );
+});
+
 it("expires a remote model preview if either participant stops reporting", () => {
   const remote = (a = now, b = now) =>
     plain(
@@ -746,6 +788,30 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   expect(dashboard).toContain("100%");
   expect(dashboard).not.toMatch(/100 uncached input|5 reasoning within output/);
   expect(dashboard).not.toContain("No subscription data");
+  expect(dashboard).toContain("Home Hermes · Online · Active in last 7 days");
+  const idle = {
+    ...connected.hermes[0],
+    week: { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  };
+  for (const settings of [false, true]) {
+    const show = (lastSeen: number | null, reachable = true) =>
+      plain(
+        render({ hub: { ...connected, reachable, hermes: [{ ...idle, lastSeen }] }, windows: [] }, settings),
+      );
+    expect(show(now)).toContain("Online · No usage in 7 days");
+    expect(show(null)).toContain("Paired · waiting for agent");
+    expect(show(now - 120001)).toContain("Offline · Last seen");
+    expect(show(now, false)).not.toMatch(/Online · No usage|Offline · Last seen/);
+  }
+  const history = plain(render({ hub: { ...connected, hermes: [idle] }, windows: [] }));
+  expect(history).toContain("1 measured request in 30 days");
+  const invite = { ...idle, lastSeen: null, pendingUntil: now + 10000 };
+  const pending = { ...connected, hermes: [invite] };
+  expect(plain(render({ hub: pending }, true))).toContain("Home Hermes Invite pending");
+  expect(plain(render({ hub: pending }))).not.toContain("Home Hermes");
+  expect(plain(render({ hub: { ...connected, hermes: [{ ...idle, revoked: true }] } }))).toContain(
+    "Disconnected · usage retained",
+  );
   const linked = {
     ...connected,
     reportsEnabled: true,

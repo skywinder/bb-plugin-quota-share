@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   isVisible,
   guestHue,
+  hubCurrent,
   type CompactSnapshot,
   type Dashboard,
   type QuotaWindow,
@@ -227,8 +228,11 @@ const windowSummary = z.object({
 });
 const compact = z.strictObject({
   guests: z
-    .array(z.object({ name: z.string(), hue: amount, tokens: amount, requests: amount }).strict())
+    .array(
+      z.strictObject({ name: z.string(), hue: amount, tokens: amount, requests: amount, lastSeen: nullable }),
+    )
     .optional(),
+  guestsCurrent: z.boolean().optional(),
   hasHidden: z.boolean().optional(),
   now: amount,
   attention: z.boolean(),
@@ -582,15 +586,16 @@ export default async function plugin(bb: BbPluginApi) {
       hub?.admin &&
       hub.hermes
         ?.filter((h) => !h.revoked && h.pendingUntil === null && h.id !== hub.hermesQuota?.id)
-        .map(({ id, name, week }) => ({
+        .map(({ id, name, week, lastSeen }) => ({
           name,
+          lastSeen,
           hue: guestHue(id),
           requests: week.requests,
           tokens: week.input + week.output + week.cacheRead + week.cacheWrite,
         }));
     return {
       now,
-      ...(guests && guests.length > 0 && { guests }),
+      ...(hub && guests && guests.length > 0 && { guests, guestsCurrent: hubCurrent({ now, error }, hub) }),
       ...(visible.length < windows.length && { hasHidden: true }),
       attention: !!error || !!hub?.error,
       ...(hub?.error

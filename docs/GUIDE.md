@@ -158,7 +158,9 @@ Open **Quota Share** to see the HTTPS address, last successful sync and server s
 | Sync issue | Check the reason next to the address. A rejected key requires reconnection. Check the device allocation for a rejected pool. Avoid using the same device key on two installations. |
 | Unavailable or stale | Check the network, DNS, certificate and proxy. Use **Check Hub** again. Old readings show when the last sync succeeded. |
 
-In **Settings → Friends**, Online means the Hub saw a paired device in the last two minutes. Usage shows the time of the last received report for an open window. These times can differ. Hub 0.9 adds presence and upload counts. With an earlier Hub, reports still work but presence may be unavailable. During continuous use, an automatic estimate and the token count sent with it can trail live BB events until the next provider poll.
+In **Settings → Friends**, **Online** means the Hub saw a paired device in the last two minutes. **Usage** shows when the Hub received the latest report for an open period. A device can be online before it sends its first report. **No report this period** means the share is unknown. A confirmed **0%** means the device reported zero usage. During a Hub outage, check the last known time. Older Hubs may lack presence information.
+
+Someone using the subscription without a reporting device may contribute to **Others**, along with missing events and rounding. That remainder cannot tell you who was active or how much any one person used.
 
 ## See past activity
 
@@ -170,7 +172,9 @@ The optional BB history preview looks back up to eight days, bounded by the sele
 
 Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.13/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
 
-Each profile starts separately. To include one remote agent in your share, enable calibrated reporting for a shared Codex account, then choose it under **Settings → Hermes**. Check that the agent uses the same account and its activity is absent from your Mac log. A missing local calibration delays the combined percentage. Open **Usage → Details** for model totals. See [how the estimate works](MEASUREMENT.md#hermes-and-the-shared-codex-quota).
+Each profile starts separately. **Waiting for agent** means the Hub has yet to receive its first check-in. **Online · No usage in 7 days** means the agent has checked in recently and the Hub has recorded no requests in that period. Expand a profile in **Usage** for the measured request count and each model’s share of recorded activity over the last 30 days.
+
+To include one remote agent in your share, enable calibrated reporting for a shared Codex account, then choose it under **Settings → Hermes**. Check that the agent uses the same account and its activity is absent from your Mac log. A missing local calibration delays the combined percentage. Open **Usage → Details** for the model breakdown. See [how the estimate works](MEASUREMENT.md#hermes-and-the-shared-codex-quota).
 
 ## Updates in 0.10.2
 

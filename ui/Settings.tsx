@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { defaultPool, inviteLink, invitation, code } from "../invite.js";
 import {
+  fresh,
+  hubCurrent as current,
   waitingForUsage,
   type Dashboard,
   type Offer,
@@ -15,6 +17,7 @@ import type { Act } from "./Usage.js";
 import { ColorDot, Glyph, grouped, providerName } from "./Compact.js";
 import { person, recordedActivityShares } from "../distribution.js";
 import { dateTime, percent, portionPercent } from "./format.js";
+import { memberPresence, noReport } from "./presence.js";
 
 type Controls = { act: Act; busy: boolean; offer?: Offer };
 type Hub = NonNullable<Dashboard["hub"]>;
@@ -783,18 +786,13 @@ function PersonRow({
   const [mode, setMode] = useState<"" | "name" | "remove">("");
   const [name, setName] = useState(p.name);
   const targets = issueInvite ? (hub.inviteTargets ?? []).filter((t) => t.member === p.member) : [];
-  const plans = hub.roster?.filter((r) => r.members.some((m) => m.member === p.member)) ?? [];
+  const presence = memberPresence(data, hub, p.member);
   const reported = Math.max(
     0,
     ...[...data.windows, ...(hub.remote ?? [])]
       .filter((w) => w.end && w.end > data.now)
       .flatMap((w) => w.members.filter((m) => m.member === p.member).map((m) => m.lastSeen ?? 0)),
   );
-  const seen = Math.max(0, ...plans.map((r) => r.members.find((m) => m.member === p.member)?.lastSeen ?? 0));
-  const issue = plans
-    .flatMap((r) => r.members)
-    .find((m) => m.member === p.member && m.lastSeen === seen)?.issue;
-  const online = seen > 0 && fresh(data.now, seen) && current(data, hub);
   const self = p.member === hub.member;
   const label = self ? (
     <>
@@ -806,22 +804,16 @@ function PersonRow({
     <>
       <ColorDot color={p.color} />
       <strong>{p.name}</strong>{" "}
-      <small className={online ? "good" : ""}>
-        {online
-          ? "Online"
-          : seen
-            ? (current(data, hub) ? "Offline · Last seen " : "Last seen ") + dateTime(seen)
-            : !plans.length
-              ? "Presence unavailable"
-              : targets.length
-                ? ""
-                : "Not paired"}
-      </small>
-      <small>
-        {reported ? " · Usage " + dateTime(reported) : seen || !plans.length ? " · No usage received" : ""}
-      </small>
-      {online && (issue || !reported) && (
-        <small className="warn"> · {issue ? explanations[issue] : "Check Share on their device"}</small>
+      {!(presence.invitation && targets.length) && (
+        <small className={presence.online ? "good" : ""}>{presence.label ?? "Presence unavailable"}</small>
+      )}
+      {reported ? (
+        <small> · Usage {dateTime(reported)}</small>
+      ) : !presence.invitation && !presence.issue ? (
+        <small> · No usage received</small>
+      ) : null}
+      {presence.issue && (
+        <small className={presence.issue === "idle" ? "" : "warn"}> · {explanations[presence.issue]}</small>
       )}
     </>
   );
@@ -1395,10 +1387,6 @@ export function Settings({
   );
 }
 
-const fresh = (now: number, at: number | null) => !!at && at <= now + 5000 && now - at <= 120000;
-const current = (data: Dashboard, hub: Hub) =>
-  !data.error && !hub.error && hub.reachable !== false && fresh(data.now, hub.lastSync);
-
 export function HubStatus({
   data,
   hub,
@@ -1686,7 +1674,7 @@ export function RemoteUsage({
                     {mine ? (hub.selfName ?? "Me") : person(hub, m.member).name} · quota {percent(m.cap)}
                   </span>
                   {m.lastSeen === null ? (
-                    <small>No report</small>
+                    <small>{ended ? "No report this period" : noReport(data, m.member, w.pool)}</small>
                   ) : (
                     <span>
                       {measured !== null && (

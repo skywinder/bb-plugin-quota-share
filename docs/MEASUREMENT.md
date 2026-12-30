@@ -109,6 +109,8 @@ For each dated window the plugin requests only `openai-codex` counters from the 
 
 The member's combined percentage includes Hermes once. Only the administrator sees the app breakdown. BB session percentages and local token counts exclude remote work. The small bars show relative shares of your usage, while the numbers and the main bar use the entire plan. The last dated reading keeps its own breakdown until the linked agent changes. A one-member pool uses the calibrated breakdown only when the acknowledged counters agree. During a BB turn the last aligned app breakdown is for display only. If the Hub cannot confirm a new solo estimate, the dashboard keeps the dated snapshot. CLI and thread shares wait for a current estimate.
 
+The Hub receives a heartbeat about every 30 seconds. An agent that has never checked in or was last seen more than two minutes ago may have queued work. The next report after BB learns this status marks known subtotals as partial and leaves an unverified zero unknown. A disconnected agent keeps its final subtotal. Calibrated points, including Hermes usage, never establish a minimum for enforcing a BB pause.
+
 ## Check Codex counts independently
 
 On a Mac, run `python3 scripts/codex-audit.py` from the project root. This optional read-only check compares the current week's BB ledger and local Codex counters. It needs one matched profile, a matching BB session, plan and reset time, and a compatible `state_5.sqlite` index.
@@ -119,6 +121,6 @@ On a Mac, run `python3 scripts/codex-audit.py` from the project root. This optio
 - `before_install_tokens` covers the profile's earlier activity in the current week.
 - `excluded_or_partial` lists gaps and incomplete records.
 
-The audit runs only when requested. It sends nothing, changes no quotas and cannot determine the provider's exact personal charge. Run `python3 scripts/test_codex_audit.py` to check it against test data.
+The audit runs only when requested. It sends nothing, changes no quotas and cannot determine the provider's exact personal charge. From the project root or the extracted plugin directory, run `python3 scripts/test_codex_audit.py` to check the audit against temporary test databases. This test leaves your BB and Codex data untouched.
 
-The Hub receives a heartbeat about every 30 seconds. An agent that has never checked in or was last seen more than two minutes ago may have queued work. The next report after BB learns this status marks known subtotals as partial and leaves an unverified zero unknown. A disconnected agent keeps its final subtotal. Calibrated points, including Hermes usage, never establish a minimum for enforcing a BB pause.
+The 0.11.13 plugin ZIP omitted this test. For that release, run it from the [matching source archive](https://github.com/skywinder/bb-plugin-quota-share/archive/refs/tags/v0.11.13.zip).

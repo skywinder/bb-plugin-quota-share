@@ -249,6 +249,7 @@ export function Styles() {
 .aqs .aq-mini .aq-legend {font-size:10.5px; letter-spacing:-.01em}
 .aqs .aq-guests {border-top:1px solid var(--line); padding-top:4px; margin-top:4px}
 .aqs .aq-guests small {padding-left:3px}
+.aqs .aq-guests button small {flex-shrink:0; max-width:65%; white-space:normal; text-align:end}
 .aqs .aq-guests button {border:0; background:none; font-size:inherit}
 .aqs summary.aq-guest {color:var(--ink); font-weight:400; font-size:12px}
 .aqs .aq-share {margin-left:8px; font-weight:550}

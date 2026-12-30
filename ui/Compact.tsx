@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
 import { recordedActivityShares } from "../distribution.js";
 import { dateTime, percent, portionPercent, ratio } from "./format.js";
+import { agentStatus } from "./presence.js";
 
 type Row = CompactWindow | QuotaWindow;
 type Group = { id: string; name: string; rows: Row[]; hint?: string };
@@ -869,15 +870,32 @@ export function Mini({
       {!folded && !!data.guests?.length && (
         <div className="aq-guests">
           <small>Hermes · 7d · Separate</small>
-          {data.guests.map((g, i) => (
-            <button type="button" className="aq-brief" key={i} onClick={() => open()} title={g.name}>
-              <span className="clip">
-                <i className="qs-dot" style={{ background: guestColor(g.hue) }} />
-                {g.name}
-              </span>
-              <small>{g.requests ? "Active" : "Waiting"}</small>
-            </button>
-          ))}
+          {data.guests.map((g, i) => {
+            const status = agentStatus(
+              data.now,
+              !!data.guestsCurrent && !failed,
+              g.lastSeen,
+              g.requests,
+              true,
+            );
+            const label = g.name + " · " + status.label;
+            return (
+              <button
+                type="button"
+                className="aq-brief"
+                key={i}
+                onClick={() => open()}
+                title={label}
+                aria-label={label}
+              >
+                <span className="clip">
+                  <i className="qs-dot" style={{ background: guestColor(g.hue) }} />
+                  {g.name}
+                </span>
+                <small>{status.brief}</small>
+              </button>
+            );
+          })}
         </div>
       )}
       {!folded &&

@@ -338,6 +338,12 @@ export type Dashboard = {
   now: number;
   error: string | null;
 };
+
+// A cached heartbeat cannot establish presence while this BB is out of sync.
+export const fresh = (now: number, at: number | null) => !!at && at <= now + 5000 && now - at <= 120000;
+export const hubCurrent = (data: Pick<Dashboard, "now" | "error">, hub: NonNullable<Dashboard["hub"]>) =>
+  !data.error && !hub.error && hub.reachable !== false && fresh(data.now, hub.lastSync);
+
 // Match the subscription's configured pool even while a period awaits its first Hub sync.
 export function isVisible(w: Pick<QuotaWindow, "policy" | "subscription">, display?: Dashboard["display"]) {
   return !(display?.sharedOnly && !w.policy.pool) && !display?.hidden.includes(w.subscription);
@@ -398,7 +404,8 @@ export type CompactWindow = Pick<
   others: number | null;
 };
 export type CompactSnapshot = {
-  guests?: { name: string; hue: number; tokens: number; requests: number }[];
+  guests?: { name: string; hue: number; tokens: number; requests: number; lastSeen: number | null }[];
+  guestsCurrent?: boolean;
   hasHidden?: boolean;
   now: number;
   attention: boolean;
