@@ -2,7 +2,6 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createHash } from "node:crypto";
 import { tokenCounts } from "./collector.js";
 import type { Ledger } from "./ledger.js";
-import { linkTurn } from "./turns.js";
 
 type Row = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["events"]["list"]>>[number];
 const types = [
@@ -158,7 +157,7 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
           c.reasoning,
         ).changes;
         if (!changed) continue;
-        linkTurn(db, { id, threadId, turnId });
+        ledger.historyRevision++;
         // BB compacts completed turns down to one retained token snapshot.
         // Only the accepted non-overlapping range can be filled in. Require
         // an exact cumulative match including cache and reasoning, and no gap.
@@ -218,7 +217,7 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
             const fill = db.prepare("UPDATE aq_events SET model=? WHERE id=? AND model='unknown'");
             for (const e of values) {
               if (e.model !== "unknown" || seq(e.id) <= match.accepted || rows.has(seq(e.id))) continue;
-              if (fill.run(match.model, e.id).changes) linkTurn(db, { id: e.id, threadId, turnId });
+              fill.run(match.model, e.id);
             }
           }
         }

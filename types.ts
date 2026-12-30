@@ -39,6 +39,7 @@ export type CollectorSink = {
   prepare?: (signal: AbortSignal) => Promise<void>;
   reconciled?: (complete: boolean) => void | Promise<void>;
   usage: (event: UsageEvent) => void;
+  flush?: () => void;
   limits: (event: Limits) => void;
   finished: (threadId: string, turnId?: string) => void;
 };
@@ -224,8 +225,6 @@ export type QuotaWindow = {
   // Display only, never reported or used for enforcement.
   localEstimate?: number;
   partialLocal?: boolean;
-  personalForecast?: QuotaWindow["forecast"];
-  forecast?: { perHour: number; projected: number; exhaustion: number | null };
   warning?: boolean;
   tokens: number;
   blocked: boolean;
@@ -244,15 +243,6 @@ export type Pause = {
   reason: string;
   state: "queued" | "stopping" | "stopped" | "pending" | "unconfirmed";
   count: number;
-};
-export type EarlierUsage = {
-  start: number;
-  end: number;
-  tokens: number;
-  events: number;
-  threads: number;
-  truncated: boolean;
-  models: Stat[];
 };
 export type InviteTarget = {
   member: string;
@@ -297,10 +287,12 @@ export type HermesInstance = {
   moreModels: boolean;
 };
 export type Dashboard = {
+  revision?: number;
   emails?: Record<string, string>;
   keyStored?: boolean;
   display?: { sharedOnly: boolean; hidden: string[] };
   since?: number;
+  historyRevision?: string;
   windows: QuotaWindow[];
   paused: Pause[];
   unassigned: number;
@@ -384,17 +376,14 @@ export type CompactWindow = Pick<
   | "approximateStart"
   | "incomplete"
   | "total"
-  | "used"
   | "personalUsed"
   | "localEstimate"
   | "partialLocal"
   | "modelEstimate"
   | "split"
   | "cap"
-  | "allowance"
   | "invitedCap"
   | "source"
-  | "tokens"
   | "blocked"
   | "warning"
   | "shared"
@@ -403,16 +392,11 @@ export type CompactWindow = Pick<
   partial: boolean;
   budgetWeighted: boolean;
   estimated: boolean;
-  separateEstimates?: boolean;
   normalized?: boolean;
-  ownPartialEstimate?: boolean;
-  assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
-  memberTokens?: number;
   tokenReportState?: "delayed" | "invalid";
-  hermesTokens?: number;
   hermesEstimate?: number;
   savedAt?: number;
   previous?: { at: number; me?: number; hermes?: number };
@@ -421,18 +405,17 @@ export type CompactWindow = Pick<
   me: number | null;
   peers?: (Pick<Person, "name" | "color"> & {
     used: number | null;
-    tokens?: number;
+    reported?: boolean;
     cap?: number;
     newActivity?: boolean;
-    partialEstimate?: boolean;
     previousUsed?: number;
-    assumedAstra?: boolean;
   })[];
   // Unattributed usage after the displayed shares, including local estimates.
   others: number | null;
 };
 export type CompactSnapshot = {
-  guests?: { name: string; hue: number; tokens: number; requests: number; lastSeen: number | null }[];
+  revision?: number;
+  guests?: { name: string; hue: number; requests: number; lastSeen: number | null }[];
   guestsCurrent?: boolean;
   hasHidden?: boolean;
   now: number;
@@ -472,7 +455,7 @@ export type Action =
   | { type: "disconnect"; forgetLocally?: boolean }
   | { type: "refresh" | "checkHub" }
   | { type: "continue"; threadId: string }
-  | { type: "calibrate"; id: string; mode: "start" | "finish" | "cancel" };
+  | { type: "calibrate"; id: string; mode: "cancel" };
 
 // Idle Antigravity exposes "five hours from this poll" repeatedly. Treating
 // each response as a real reset creates hundreds of empty windows on a Hub.

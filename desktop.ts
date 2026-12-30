@@ -385,7 +385,9 @@ function resolveDelegations(ledger: Ledger, sub: string, windows: Snapshot[]) {
   const update = ledger.db.prepare(`UPDATE aq_events SET model=? WHERE id=? AND sub=? AND model='unknown'
     AND id NOT IN (SELECT id FROM aq_fixed_children)`);
   ledger.db.transaction(() => {
-    for (const [step, row] of matches) if (row.model === "unknown") update.run(step.model, row.id, sub);
+    for (const [step, row] of matches) {
+      if (row.model === "unknown" && update.run(step.model, row.id, sub).changes) ledger.historyRevision++;
+    }
   })();
 }
 

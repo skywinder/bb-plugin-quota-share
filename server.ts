@@ -33,7 +33,6 @@ import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
 import { activityReportState, panelUsage, planComponents, previousEstimates, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
-import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
 
 const percent = z
@@ -146,7 +145,7 @@ const action = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("calibrate"),
     id: z.string().min(1),
-    mode: z.enum(["start", "finish", "cancel"]),
+    mode: z.literal("cancel"),
   }),
   z.strictObject({ type: z.literal("disconnect"), forgetLocally: z.boolean().optional() }),
   z.strictObject({ type: z.literal("refresh") }),
@@ -228,10 +227,12 @@ const windowSummary = z.object({
   shared: z.boolean(),
   split: split.optional(),
 });
+const compactSummary = windowSummary.omit({ used: true, allowance: true, tokens: true });
 const compact = z.strictObject({
+  revision: amount,
   guests: z
     .array(
-      z.strictObject({ name: z.string(), hue: amount, tokens: amount, requests: amount, lastSeen: nullable }),
+      z.strictObject({ name: z.string(), hue: amount, requests: amount, lastSeen: nullable }),
     )
     .optional(),
   guestsCurrent: z.boolean().optional(),
@@ -241,22 +242,17 @@ const compact = z.strictObject({
   hubIssue: z.enum(["offline", "sync", "view"]).optional(),
   paused: amount.int(),
   windows: z.array(
-    windowSummary
+    compactSummary
       .extend({
         action: z.enum(["wait", "reject", "notify"]),
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
-        separateEstimates: z.boolean().optional(),
         normalized: z.boolean().optional(),
-        ownPartialEstimate: z.boolean().optional(),
-        assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
-        memberTokens: amount.optional(),
         tokenReportState: z.enum(["delayed", "invalid"]).optional(),
         savedAt: amount.optional(),
         previous: z.strictObject({ at: amount, me: amount.optional(), hermes: amount.optional() }).optional(),
-        hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
@@ -266,12 +262,10 @@ const compact = z.strictObject({
               .pick({ name: true, color: true })
               .extend({
                 used: nullable,
-                tokens: amount.optional(),
+                reported: z.boolean().optional(),
                 cap: amount.optional(),
                 newActivity: z.boolean().optional(),
-                partialEstimate: z.boolean().optional(),
                 previousUsed: amount.optional(),
-                assumedAstra: z.boolean().optional(),
               })
               .strict(),
           )
@@ -282,10 +276,12 @@ const compact = z.strictObject({
   ),
 });
 const dashboard = z.object({
+  revision: amount,
   emails: z.record(subscriptionId, emailLabel).optional(),
   keyStored: z.boolean().optional(),
   display: displaySchema.optional(),
   since: amount.optional(),
+  historyRevision: z.string().optional(),
   windows: z.array(
     windowSummary.extend({
       gapCount: amount.int().optional(),
@@ -342,8 +338,6 @@ const dashboard = z.object({
           reliable: z.boolean(),
         })
         .optional(),
-      personalForecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
-      forecast: z.object({ perHour: amount, projected: amount, exhaustion: nullable }).optional(),
       models: z.array(stat),
       sessions: z.array(session),
       calibrating: z.boolean(),
@@ -405,24 +399,6 @@ export const rpcContract = defineRpcContract({
   },
   revokeHermes: { input: z.strictObject({ id: hermesId }), output: z.null() },
   compact: { input: z.null(), output: compact },
-  preview: {
-    input: z.strictObject({
-      subscription: z.string().regex(/^[a-f0-9]{32}$/),
-      windowId: z
-        .string()
-        .regex(/^[a-f0-9]{32}$/)
-        .optional(),
-    }),
-    output: z.object({
-      start: amount,
-      end: amount,
-      tokens: amount,
-      events: amount,
-      threads: amount,
-      truncated: z.boolean(),
-      models: z.array(stat),
-    }),
-  },
   history: {
     input: z.strictObject({
       subscription: z.string().regex(/^[a-f0-9]{32}$/),
@@ -439,28 +415,7 @@ export const rpcContract = defineRpcContract({
       days: z.array(z.object({ start: amount, tokens: amount })),
     }),
   },
-  thread: {
-    input: z.strictObject({ threadId, summaryOnly: z.boolean().optional() }),
-    output: z.object({
-      tokens: amount,
-      models: z.array(stat),
-      turns: z
-        .array(
-          z.object({
-            at: amount,
-            tokens: amount,
-            models: z.array(stat.pick({ model: true, tokens: true })),
-          }),
-        )
-        .max(200)
-        .optional(),
-      turnCount: amount.optional(),
-      unlinkedTokens: amount.optional(),
-      paused: paused.nullable(),
-      periods: z.array(z.object({ label: z.string(), portion: amount, budget: z.boolean() })),
-    }),
-  },
-  action: { input: action, output: dashboard },
+  action: { input: action, output: z.null() },
 });
 
 // 0.11.13 could cache a zero for a linked agent that never reported.
@@ -549,11 +504,14 @@ export default async function plugin(bb: BbPluginApi) {
   let disposed = false,
     busy = false,
     notice: ReturnType<typeof setTimeout> | undefined;
+  let revision = Date.now();
   const notify = () => {
-    if (disposed || notice) return;
+    if (disposed) return;
+    revision++;
+    if (notice) return;
     notice = setTimeout(() => {
       notice = undefined;
-      if (!disposed) bb.realtime.publish("quota-changed", { at: Date.now() });
+      if (!disposed) bb.realtime.publish("quota-changed", { revision });
     }, 180);
   };
   const guard = new Guard(bb, ledger, notify);
@@ -566,7 +524,6 @@ export default async function plugin(bb: BbPluginApi) {
         w,
         learn,
         prior.find((p) => p.id === w.id),
-        since,
       ),
     );
   let windows = evaluate();
@@ -617,8 +574,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const isStale = (w: QuotaWindow, now: number) =>
     w.stale || !w.asOf || now - w.asOf > STALE_MS || (w.end !== null && now >= w.end);
-  const hubView = (): Dashboard["hub"] => {
-    const c = peer.connection();
+  const hubView = (c = peer.connection()): Dashboard["hub"] => {
     if (!c) return null;
     const {
       names,
@@ -636,13 +592,12 @@ export default async function plugin(bb: BbPluginApi) {
       ...hub,
       ...(suggestions?.length && { canMatch: true }),
       selfName: peer.selfName(c),
-      people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member))),
+      people: peer.people(windows.flatMap((w) => w.members.map((m) => m.member)), c),
     };
   };
   // View-only invitations never change the enforced local policy.
-  const invitedQuota = (w: QuotaWindow) => {
+  const invitedQuota = (w: QuotaWindow, c: ReturnType<Peer["connection"]>) => {
     if (w.policy.pool || w.source === "budget") return {};
-    const c = peer.connection();
     const cap = c?.invitedCaps?.[w.subscription];
     return cap != null && !c?.error && c?.lastSync && Date.now() - c.lastSync < STALE_MS
       ? { invitedCap: cap }
@@ -650,10 +605,11 @@ export default async function plugin(bb: BbPluginApi) {
   };
   // The rail is always mounted. Read only cached totals and project an
   // explicit allowlist, without copying sessions, user policy or identities.
-  const compactSnapshot = (): CompactSnapshot => {
+  const compactSnapshot = (): CompactSnapshot & { revision: number } => {
     const now = Date.now();
     const visible = displayed.filter((w) => isVisible(w, display));
-    const hub = hubView();
+    const connection = peer.connection();
+    const hub = hubView(connection);
     const guests =
       hub?.admin &&
       hub.hermes
@@ -663,10 +619,10 @@ export default async function plugin(bb: BbPluginApi) {
           lastSeen,
           hue: guestHue(id),
           requests: week.requests,
-          tokens: week.input + week.output + week.cacheRead + week.cacheWrite,
         }));
     return {
       now,
+      revision,
       ...(hub && guests && guests.length > 0 && { guests, guestsCurrent: hubCurrent({ now, error }, hub) }),
       ...(visible.length < windows.length && { hasHidden: true }),
       attention: !!error || !!hub?.error,
@@ -693,12 +649,10 @@ export default async function plugin(bb: BbPluginApi) {
               name: p.name,
               color: p.color,
               used: p.used,
-              tokens: p.tokens,
+              ...(p.tokens != null && { reported: true }),
               cap: p.cap,
               ...(previousUsed != null && { previousUsed }),
               ...("newActivity" in p && p.newActivity && { newActivity: true }),
-              ...(!saved && p.used != null && p.partialEstimate && { partialEstimate: true }),
-              ...(!saved && p.used != null && p.assumedAstra && { assumedAstra: true }),
             };
           }),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ member, name, color, used, cap }) => {
@@ -707,15 +661,10 @@ export default async function plugin(bb: BbPluginApi) {
           }),
         ];
         return {
-          ...windowSummary.parse(w),
-          ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
+          ...compactSummary.parse(w),
           ...(reportState && { tokenReportState: reportState }),
-          ...(!saved && "separateEstimates" in d && d.separateEstimates && { separateEstimates: true }),
           ...(d.scale < 1 && { normalized: true }),
-          ...(!saved && "ownPartialEstimate" in d && d.ownPartialEstimate === true && { ownPartialEstimate: true }),
-          ...("assumedAstra" in d && d.assumedAstra === true && { assumedAstra: true }),
-          ...invitedQuota(w),
-          ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
+          ...invitedQuota(w, connection),
           ...(hermes != null && { hermesEstimate: hermes }),
           ...(apps &&
             me != null && {
@@ -755,44 +704,51 @@ export default async function plugin(bb: BbPluginApi) {
       }),
     };
   };
-  const snapshot = (view = displayed, hub = hubView()): Dashboard => ({
-    display,
-    ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
-    since,
-    windows: view.map(
-      ({
-        group,
-        contributions,
-        minimum,
-        personalMinimum,
-        reported,
-        reportRate,
-        reportApps,
-        reportAppsAt,
-        meterCosts,
-        verifiedCosts,
-        localPortions,
-        waitingAlone,
-        ...w
-      }) => ({
-        ...checkedHermes(w, hub, reportAppsAt),
-        ...invitedQuota(w),
-        label: displayLabel(w.label),
-        stale: isStale(w, Date.now()),
-      }),
-    ),
-    paused: guard.paused,
-    unassigned: ledger.unassigned(),
-    hub,
-    now: Date.now(),
-    error,
-  });
+  const snapshot = (view = displayed): Dashboard & { revision: number } => {
+    const connection = peer.connection();
+    const hub = hubView(connection);
+    return {
+      revision,
+      display,
+      ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
+      since,
+      // History uses local calendar midnights on the server.
+      historyRevision: new Date().toDateString() + "/" + ledger.historyRevision,
+      windows: view.map(
+        ({
+          group,
+          contributions,
+          minimum,
+          personalMinimum,
+          reported,
+          reportRate,
+          reportApps,
+          reportAppsAt,
+          meterCosts,
+          verifiedCosts,
+          localPortions,
+          waitingAlone,
+          ...w
+        }) => ({
+          ...checkedHermes(w, hub, reportAppsAt),
+          ...invitedQuota(w, connection),
+          label: displayLabel(w.label),
+          stale: isStale(w, Date.now()),
+        }),
+      ),
+      paused: guard.paused,
+      unassigned: ledger.unassigned(),
+      hub,
+      now: Date.now(),
+      error,
+    };
+  };
   // Display choices stay local. They never restage Hub records or change dispatch.
   function saveDisplay(next: NonNullable<Dashboard["display"]>) {
     ledger.set("display", next);
     display = next;
     notify();
-    return snapshot();
+    return null;
   }
   registerCli(
     bb,
@@ -802,6 +758,11 @@ export default async function plugin(bb: BbPluginApi) {
   );
   const recompute = (stage = false, learn = false) => {
     if (disposed) return;
+    const now = Date.now();
+    if (now >= ledger.nextEventAt) {
+      ledger.findNextEvent(now);
+      ledger.historyRevision++;
+    }
     const previous = windows.filter((w) => w.blocked);
     windows = evaluate(learn, windows);
     displayed = panelWindows(displayed);
@@ -825,6 +786,18 @@ export default async function plugin(bb: BbPluginApi) {
     }
     notify();
   };
+  // A page is consumed synchronously, with no dispatch between rows. Share a
+  // calculation only for local automatic usage. Existing rates, active budgets
+  // and shared accounts still need per-event stop checks or durable uploads.
+  const hasRates = !!ledger.db.prepare("SELECT 1 FROM aq_state WHERE k GLOB 'rate:*' LIMIT 1").get();
+  let pendingAt: number | undefined;
+  let limitsChanged = false;
+  function flush() {
+    if (!limitsChanged && pendingAt === undefined) return;
+    recompute(pendingAt !== undefined);
+    limitsChanged = false;
+    pendingAt = undefined;
+  }
   let initialSync = true;
   const collector = startCollector(
     bb,
@@ -855,14 +828,23 @@ export default async function plugin(bb: BbPluginApi) {
       limits(data) {
         if (!disposed) {
           ledger.limits(data);
-          recompute();
+          limitsChanged = true;
         }
       },
       usage(e) {
-        if (disposed || !ledger.ingest(e)) return;
-        recompute(true);
+        if (disposed) return;
+        // A post-poll delta must not mask a hold reached at the last reading.
+        const first = pendingAt;
+        if (first !== undefined && windows.some((w) => w.asOf && first <= w.asOf && w.asOf < e.at))
+          flush();
+        if (!ledger.ingest(e)) return;
+        pendingAt = Math.min(pendingAt ?? e.at, e.at);
+        const key = subKey(e);
+        if (hasRates || windows.some((w) => w.subscription === key && (w.policy.pool || w.budget || w.mac)))
+          flush();
         void guard.onUsage(e).catch(() => bb.log.debug("Quota Share: stop unconfirmed"));
       },
+      flush,
       finished(threadId, turnId) {
         if (!disposed) guard.finished(threadId, turnId);
       },
@@ -946,39 +928,10 @@ export default async function plugin(bb: BbPluginApi) {
         if (view.hub?.keyStatus === "accepted" && !key?.verified) view.hub.keyStatus = "unverified";
         return { ...view, ...(key && { keyStored: key.stored }) };
       },
-      preview: ({ subscription, windowId }, ctx) => {
-        clientOnly(ctx);
-        if (!ledger.find(subscription)) throw Error("Subscription not found");
-        return previewBeforeInstall(bb, ledger, subscription, Date.now(), windowId);
-      },
       history: ({ subscription, period }, ctx) => {
         clientOnly(ctx);
         if (!ledger.find(subscription)) throw Error("Subscription not found");
         return history(ledger, subscription, period);
-      },
-      thread: ({ threadId, summaryOnly }, ctx) => {
-        clientOnly(ctx);
-        return {
-          ...ledger.thread(threadId, summaryOnly),
-          periods: displayed.flatMap((w) => {
-            if (
-              isStale(w, Date.now()) ||
-              w.incomplete ||
-              (w.source === "unknown" && !w.modelEstimate && !w.localEstimate)
-            )
-              return [];
-            const sessions = w.sessions.filter((row) => !row.origin && row.threadId === threadId);
-            if (!sessions.length || sessions.some((row) => row.portion === undefined)) return [];
-            return [
-              {
-                label: w.provider + " · " + displayLabel(w.label),
-                portion: sessions.reduce((n, s) => n + s.portion!, 0),
-                budget: w.source === "budget",
-              },
-            ];
-          }),
-          paused: guard.paused.find((p) => p.threadId === threadId) ?? null,
-        };
       },
       action: async (input, ctx) => {
         clientOnly(ctx);
@@ -1093,7 +1046,7 @@ export default async function plugin(bb: BbPluginApi) {
                 throw Error("Someone else already has this name.");
               peer.rename(person, input.name);
               notify();
-              return snapshot();
+              return null;
             }
             case "addPerson":
               await peer.addPerson(input.name, input.cap, [...new Set(input.pools)]);
@@ -1113,26 +1066,27 @@ export default async function plugin(bb: BbPluginApi) {
               await refresh();
               await peer.checkHub();
               recompute();
-              return snapshot();
+              return null;
             case "refresh":
               await refresh();
+              ledger.historyRevision++;
               break;
             case "continue":
               await guard.resume(input.threadId);
-              return snapshot();
+              return null;
             case "calibrate":
-              if (input.mode !== "cancel") {
-                await refresh();
-                if (error) throw Error(error);
-                await peer.sync();
-              }
-              ledger.calibrate(input.id, input.mode);
+              ledger.cancelCalibration(input.id);
               break;
           }
-          recompute(true);
-          await peer.sync();
-          recompute();
-          return snapshot();
+          // Reconciliation already evaluated these windows, including Guard.
+          const refreshed = input.type === "refresh" && !error;
+          if (!refreshed) recompute(true);
+          if (peer.connection()) {
+            if (refreshed) peer.stage(windows);
+            await peer.sync();
+            recompute();
+          }
+          return null;
         } finally {
           busy = false;
         }
@@ -1141,12 +1095,26 @@ export default async function plugin(bb: BbPluginApi) {
     { experimental_discoverable: false },
   );
   // Reconciliation is independent of dispatch. URL and bearer token never enter thread state.
+  async function heartbeat() {
+    if (busy || disposed) return;
+    if (peer.connection()) {
+      await peer.sync();
+      recompute();
+      return;
+    }
+    // With no Hub, only clock transitions need new totals. A provisional
+    // automatic hold may already be marked stale before its meter expires.
+    const now = Date.now();
+    const needsUpdate = windows.some((w) => {
+      if (w.end === null) return w.tokens > 0; // Undated windows have a sliding start.
+      if (now >= w.end) return true;
+      return w.asOf && now - w.asOf > STALE_MS && (!w.stale || (w.blocked && w.source === "automatic"));
+    });
+    if (needsUpdate || now >= ledger.nextEventAt) recompute();
+    else if (guard.paused.length) guard.refresh(windows);
+  }
   const beat = setInterval(() => {
-    if (!busy && !disposed)
-      void peer
-        .sync()
-        .then(() => recompute())
-        .catch(() => bb.log.debug("Quota Share: check deferred"));
+    void heartbeat().catch(() => bb.log.debug("Quota Share: check deferred"));
   }, 30_000);
   bb.onDispose(() => {
     disposed = true;

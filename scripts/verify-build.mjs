@@ -107,7 +107,10 @@ test("built BB plugin • three isolated hosts, two subscriptions, HTTPS and SQL
     });
     harnesses.push(harness);
     await plugin(bb);
-    const action = (type, params = {}) => harness.callRpc("action", { type, ...params });
+    const action = async (type, params = {}) => {
+      assert.equal(await harness.callRpc("action", { type, ...params }), null);
+      return harness.callRpc("dashboard");
+    };
     const createdAt = Date.now();
     for (const [i, p] of providers.entries()) {
       const id = "private-thread-" + device + p;

@@ -1,5 +1,10 @@
+// @vitest-environment happy-dom
+
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { History } from "../history.js";
 import { hermesLink } from "../ui/Hermes.js";
 import { DashboardView } from "../ui/Dashboard.js";
 import { customRules, inviteMessage, poolsFor, quotaAfter, shareable, simplePolicy } from "../ui/Settings.js";
@@ -95,6 +100,57 @@ const pooled: QuotaWindow = {
 };
 const plan = { pool: "codex", caps: { owner: 50, friend: 15 } };
 
+it("reads history on range and ledger changes, ignoring clock ticks and superseded reads", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  let failLate!: () => void;
+  const slow = new Promise<History>((_, reject) => { failLate = () => reject(Error("Old read")); });
+  const empty = {
+    start: now, end: now, since: now, incomplete: false, tokens: 0, days: [], models: [], sessions: [],
+  };
+  const read = vi.fn(async (_subscription: string, _period: string): Promise<History> => empty)
+    .mockReturnValueOnce(slow);
+  const show = (now: number, historyRevision: number) => act(async () => root.render(
+    <DashboardView
+      detailId="a"
+      data={{ now, historyRevision: String(historyRevision), error: null, hub: null, paused: [], unassigned: 0, windows: [sample] }}
+      loadHistory={(subscription, period) => read(subscription, period)}
+      act={async () => {}}
+      openThread={() => {}}
+      openSettings={() => {}}
+    />,
+  ));
+  const click = (label: string) => act(async () =>
+    Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
+  );
+  try {
+    await show(now, 1);
+    expect(read).not.toHaveBeenCalled();
+    await click("History");
+    expect(read).toHaveBeenCalledWith("bb", "7d");
+    await show(now + 30000, 1);
+    expect(read).toHaveBeenCalledTimes(1);
+    await show(now + 60000, 2);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => failLate());
+    expect(container.textContent).toContain("No activity this period");
+    expect(container.textContent).not.toContain("Preview earlier steps");
+    read.mockRejectedValueOnce(Error("Offline"));
+    await click("30 days");
+    expect(read).toHaveBeenLastCalledWith("bb", "30d");
+    expect(container.textContent).toContain("History unavailable");
+    await show(now + 90000, 3);
+    expect(container.textContent).toContain("No activity this period");
+    await click("Current period");
+    await show(now + 120000, 4);
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("usage", () => {
   it("distinguishes an unknown member total from a measured zero in Last reports", () => {
     const reports = plain(
@@ -164,7 +220,8 @@ describe("usage", () => {
       { perHour: 4, projected: 120, exhaustion: now + 600000 },
       { perHour: 1, projected: 80, exhaustion: null },
     ]) {
-      const page = render({ hub, windows: [{ ...pooled, forecast }] });
+      const legacy = { ...pooled, forecast };
+      const page = render({ hub, windows: [legacy] });
       expect(plain(page)).toContain("Me ≈24% of 50% friend ≈12% of 15%");
       expect(page).not.toMatch(/At this pace|plan runs out|by reset/i);
       expect(page).toMatch(/<details[^>]*><summary>Last reports<small> · Resets/);

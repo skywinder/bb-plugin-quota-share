@@ -324,9 +324,9 @@ describe("Peer, Ledger and Hub over an isolated transport", () => {
       shared: false,
       tokens: 30,
       members: [],
+      sessions: [{ threadId: "private-thread-local", tokens: 30 }],
       policy: { pool: "" },
     });
-    expect(laptop.ledger.thread("private-thread-local").tokens).toBe(30);
     await laptop.peer.sync();
     expect(laptop.packets.length).toBe(2);
   });

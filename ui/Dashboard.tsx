@@ -1,15 +1,15 @@
 import { version as pluginVersion } from "../package.json";
 import { isVisible } from "../types.js";
 import { Info } from "./Info.js";
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { HistoryPanel } from "./History.js";
 import type { History } from "../history.js";
 type Period = "7d" | "30d";
 type ReadHistory = (subscription: string, period: Period) => Promise<History>;
 import { HermesSettings, HermesUsage, remoteNote } from "./Hermes.js";
 import { noReport } from "./presence.js";
-import type { Action, Dashboard, QuotaWindow, EarlierUsage, InviteTarget, IssuedInvite } from "../types.js";
-import { count, dateTime, percent, portionPercent, ratio } from "./format.js";
+import type { Action, Dashboard, QuotaWindow, InviteTarget, IssuedInvite } from "../types.js";
+import { count, dateTime, percent, portionPercent } from "./format.js";
 import {
   AppList,
   Glyph,
@@ -22,7 +22,6 @@ import {
   grouped,
   priority,
   periodName,
-  providerName,
   SavedMark,
 } from "./Compact.js";
 import { Distribution, hermesPlanShare } from "./Distribution.js";
@@ -38,7 +37,6 @@ type Props = {
   revokeHermes?: (id: string) => Promise<void>;
   issueInvite?: (target: InviteTarget) => Promise<IssuedInvite>;
   loadHistory?: ReadHistory;
-  preview?: (subscription: string, windowId: string) => Promise<EarlierUsage>;
   settings?: boolean;
   openSettings: () => void;
   detailId?: string;
@@ -47,92 +45,27 @@ type Props = {
   openThread: (id: string) => void;
 };
 
-function Earlier({ w, read }: { w: QuotaWindow; read: NonNullable<Props["preview"]> }) {
-  const [result, setResult] = useState<EarlierUsage>();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="flow box close">
-      <div className="line">
-        <div className="row">
-          <strong>
-            Before install · {providerName(w.provider)} · {w.label}
-          </strong>
-          <Info label="Earlier BB activity">
-            This check covers up to eight days of saved BB steps. Earlier account details are unverified.{" "}
-            {w.mac
-              ? "The Mac total already includes confirmed steps."
-              : "This preview has no effect on quotas or auto-stop."}
-          </Info>
-        </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setFailed(false);
-            try {
-              setResult(await read(w.subscription, w.id));
-            } catch {
-              setFailed(true);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? "Reading…" : "Preview earlier steps"}
-        </button>
-      </div>
-
-      {failed ? (
-        <small className="warn">Couldn’t read BB events</small>
-      ) : (
-        result && (
-          <>
-            <div className="line">
-              <small>
-                {result.start < result.end
-                  ? dateTime(result.start) + " — " + dateTime(result.end)
-                  : "No earlier activity in this period"}
-              </small>
-            </div>
-            <small>
-              Threads · {result.threads} · Steps · {result.events}
-              {result.truncated ? " · Partial history" : ""}
-            </small>
-            {result.models.map((m) => (
-              <div className="line" key={m.model}>
-                <span>{m.model}</span>
-                <strong>
-                  {percent(ratio(m.tokens, result.tokens))} <small>of earlier activity</small>
-                </strong>
-              </div>
-            ))}
-          </>
-        )
-      )}
-    </div>
-  );
-}
-
 function HistoryView({
   subscription,
   period,
   load,
   openThread,
-  now,
+  revision,
 }: {
   subscription: string;
   period: Period;
   load: ReadHistory;
   openThread: Props["openThread"];
-  now: number;
+  revision?: string;
 }) {
   const [data, setData] = useState<History>();
   const [failed, setFailed] = useState(false);
+  // A dashboard poll may replace the RPC client without changing local history.
+  const read = useRef(load);
+  read.current = load;
   useEffect(() => {
     let current = true;
-    load(subscription, period).then(
+    read.current(subscription, period).then(
       (value) => {
         if (current) {
           setData(value);
@@ -146,11 +79,11 @@ function HistoryView({
     return () => {
       current = false;
     };
-  }, [subscription, period, load, now]);
+  }, [subscription, period, revision]);
   if (failed)
     return (
       <div role="alert" className="notice">
-        History unavailable. Try again later.
+        History unavailable. Select Refresh to try again.
       </div>
     );
   return data ? (
@@ -199,9 +132,8 @@ function Details({
   w,
   data,
   loadHistory,
-  preview,
   openThread,
-}: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "preview" | "openThread">) {
+}: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "openThread">) {
   const [period, setPeriod] = useState<Period>();
   const reports = w.shared && data.hub ? w.members : [];
   // Match the current bar. A saved split belongs to an earlier set of rows.
@@ -313,17 +245,14 @@ function Details({
         </div>
       )}
       {period && loadHistory ? (
-        <>
-          <HistoryView
-            key={w.subscription + period}
-            subscription={w.subscription}
-            period={period}
-            openThread={openThread}
-            load={loadHistory}
-            now={data.now}
-          />
-          {preview && <Earlier key={w.id} w={w} read={preview} />}
-        </>
+        <HistoryView
+          key={w.subscription + period}
+          subscription={w.subscription}
+          period={period}
+          openThread={openThread}
+          load={loadHistory}
+          revision={data.historyRevision}
+        />
       ) : (
         <>
           {!apps && <MacUsage w={w} scale={d.scale} />}
@@ -503,7 +432,6 @@ export function DashboardView({
   issueInvite,
   inviteHermes,
   revokeHermes,
-  preview,
   placement,
   offer,
   settings = false,
@@ -621,13 +549,7 @@ export function DashboardView({
                 }}
               >
                 {(w) => (
-                  <Details
-                    w={w}
-                    data={data}
-                    loadHistory={loadHistory}
-                    preview={preview}
-                    openThread={openThread}
-                  />
+                  <Details w={w} data={data} loadHistory={loadHistory} openThread={openThread} />
                 )}
               </SubscriptionRow>
             ))}

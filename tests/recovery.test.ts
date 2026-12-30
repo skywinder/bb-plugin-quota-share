@@ -93,12 +93,12 @@ function setup(fault = "") {
 }
 it("repairs a retained accepted turn once without changing recorded consumption", async () => {
   const { ledger, run } = setup();
+  const before = ledger.historyRevision;
   await run();
   await run();
-  expect(ledger.thread("t")).toMatchObject({
+  expect(ledger.historyRevision).toBe(before + 1);
+  expect(ledger.windows()[0]).toMatchObject({
     tokens: 100,
-    turnCount: 1,
-    unlinkedTokens: 0,
     models: [{ model: "gpt-6.3-astra", tokens: 100 }],
   });
   expect(JSON.parse(ledger.db.prepare("SELECT state FROM qs_scan").pluck().get() as string).model).toBe(
@@ -110,9 +110,8 @@ it.each(["late", "fallback", "turn", "id", "session", "count", "gap", "hub"])(
   async (fault) => {
     const { ledger, run } = setup(fault);
     await run();
-    expect(ledger.thread("t")).toMatchObject({
+    expect(ledger.windows()[0]).toMatchObject({
       tokens: 100,
-      turnCount: 0,
       models: [{ model: "unknown" }],
     });
   },
@@ -123,7 +122,12 @@ it.each([
   ["compact-overlap", 100],
 ] as const)("repairs compacted steps only on exact cumulative proof: %s", async (condition, missing) => {
   const { ledger, run } = setup(condition);
+  const before = ledger.historyRevision;
   await run();
   await run();
-  expect(ledger.thread("t")).toMatchObject({ tokens: 200, turnCount: 1, unlinkedTokens: missing });
+  expect(ledger.historyRevision).toBe(before + 1);
+  const [w] = ledger.windows();
+  expect(w.tokens).toBe(200);
+  expect(w.models.find((row) => row.model === "unknown")?.tokens ?? 0).toBe(missing);
+  expect(w.models.find((row) => row.model === "gpt-6.3-astra")?.tokens).toBe(200 - missing);
 });

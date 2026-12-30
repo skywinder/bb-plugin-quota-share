@@ -173,14 +173,13 @@ it("splits a provider-capped automatic estimate across model and session weights
   expect(w.models.reduce((total, model) => total + model.portion!, 0)).toBeCloseTo(3);
 });
 
-it("measures weighted units and invalidates a manual rate when the model scale changes", () => {
+it("uses saved weighted units and invalidates the manual rate when the model scale changes", () => {
   const policy = { ...weighted, budget: null };
   const { ledger: l, observe } = setup(policy);
-  const { id } = l.windows(now)[0];
-  l.calibrate(id, "start", now);
+  // Stored by 0.11.17 for the weekly Astra window with weighted units.
+  l.set("rate:607b1a071c22d51d8ac222a2341df896", { tokens: 0.5, pp: 1, at: now });
   l.ingest(event("cache", astra, { at: now + 1, input: 0, cacheRead: 1e6 }));
   observe(46, now + 2);
-  l.calibrate(id, "finish", now + 3);
   l.ingest(event("fresh", astra, { at: now + 4 }));
   expect(l.windows(now + 5)[0]).toMatchObject({ used: 21, source: "calibrated" });
   l.configure(key, { ...policy, modelWeights: { [astra]: special } });

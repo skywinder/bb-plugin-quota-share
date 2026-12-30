@@ -1,5 +1,7 @@
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { distribution } from "./distribution.js";
+import { forecast } from "./insights.js";
+import { personalForecast } from "./personal.js";
 import { history } from "./history.js";
 import type { Ledger } from "./ledger.js";
 import type { Dashboard, Stat } from "./types.js";
@@ -68,7 +70,10 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               action: w.policy.action ?? "wait",
               split: w.split,
               weighted: w.weighted,
-              personalForecast: w.stale ? undefined : w.personalForecast,
+              ...(options.json && {
+                forecast: forecast(w),
+                personalForecast: personalForecast(w, w.mac?.checkedAt ? w.start : data.since),
+              }),
               estimate: w.estimate && {
                 unitsPerPoint: w.estimate.unitsPerPoint,
                 method: w.estimate.method,
@@ -76,14 +81,6 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 points: w.estimate.points,
                 reliable: w.estimate.reliable,
               },
-              forecast:
-                w.forecast && !w.stale
-                  ? {
-                      perHour: w.forecast.perHour,
-                      projected: w.forecast.projected,
-                      exhaustion: w.forecast.exhaustion,
-                    }
-                  : undefined,
               incomplete: !!w.incomplete,
               stale: w.stale,
               warning: !!w.warning,

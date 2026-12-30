@@ -198,6 +198,15 @@ export function startCollector(
     const host = hostId ?? "local";
     const result = await bb.sdk.system.usageLimits({ hostId, refresh, signal });
     if (signal.aborted) return;
+    try {
+      applyLimits(host, result);
+    } finally {
+      // All providers in one reply are processed before dispatch can resume.
+      sink.flush?.();
+    }
+  }
+
+  function applyLimits(host: string, result: Awaited<ReturnType<typeof bb.sdk.system.usageLimits>>) {
     for (const [provider, value] of Object.entries(result)) {
       const at = Date.now();
       const old = binding.get(provider, host) as Binding | undefined;
@@ -268,6 +277,17 @@ export function startCollector(
   // Only store the numeric running total, provider/model identifiers and
   // sequence. Never persist client/turn/requested bodies or provider errors.
   function consume(thread: Thread, host: string, root: Cursor, rows: Row[]) {
+    try {
+      processPage(thread, host, root, rows);
+    } finally {
+      // Publish committed deltas even if a later row fails. Never advance the
+      // cursor until quota checks and staging have seen this page.
+      sink.flush?.();
+    }
+    save.run(thread.id, JSON.stringify(root));
+  }
+
+  function processPage(thread: Thread, host: string, root: Cursor, rows: Row[]) {
     let cur = root;
     const provider = thread.providerId;
     const current = binding.get(provider, host) as Binding | undefined;
@@ -547,9 +567,6 @@ export function startCollector(
       }
       root.seq = row.seq;
     }
-    // Sink commits before checkpoint. A crash here only replays the same
-    // deterministic event ids, which the ledger ignores.
-    save.run(thread.id, JSON.stringify(root));
   }
 
   async function scan(thread: Thread) {

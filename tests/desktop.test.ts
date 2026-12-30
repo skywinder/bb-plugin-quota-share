@@ -189,8 +189,10 @@ it("charges the union once, including BB history and Codex turns in a resumed BB
   expect(first.mac!.bbUsed! + first.mac!.desktopUsed!).toBeCloseTo(first.used!);
   expect(first.models[0].tokens).toBe(first.tokens);
   expect(first.sessions.reduce((s, r) => s + r.tokens, 0)).toBe(first.tokens);
-  expect(ledger.thread("thread").tokens).toBe(10e6);
-  expect(history(ledger, key, "7d", now).tokens).toBe(10e6);
+  expect(history(ledger, key, "7d", now)).toMatchObject({
+    tokens: 10e6,
+    sessions: [{ threadId: "thread", tokens: 10e6 }],
+  });
   const stored = JSON.stringify(ledger.list("desktop:"));
   for (const value of ["sensitive text", account, "bb-sess", root, "turn-"])
     expect(stored).not.toContain(value);
@@ -1902,7 +1904,9 @@ it("resolves a delegated model only on exact counts and verified child lineage",
     native
       .prepare("UPDATE threads SET source=? WHERE id=?")
       .run(JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: parent } } }), "child-" + i);
+  const before = ledger.historyRevision;
   await ledger.desktop.refresh();
+  expect(ledger.historyRevision).toBe(before + 1);
   expect(db.prepare("SELECT model FROM aq_events WHERE id like 'child-%' order by id").pluck().all()).toEqual(
     [model, "unknown"],
   );

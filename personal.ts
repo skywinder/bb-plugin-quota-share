@@ -5,7 +5,7 @@ const hour = 3_600_000;
 // Average over the observed part of the window, including idle time. The
 // aggregate ledger cannot establish an exact rolling hour. Never project from
 // another device's activity or a plan prior. All units are whole-window points.
-export function personalForecast(w: QuotaWindow, since?: number): QuotaWindow["forecast"] {
+export function personalForecast(w: QuotaWindow, since?: number) {
   const { end, asOf } = w;
   if (
     !since ||

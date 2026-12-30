@@ -138,7 +138,7 @@ it("projects presence only for a separate paired Hermes profile on the admin rai
   const result = await read();
   expect(result.guestsCurrent).toBe(true);
   expect(result.guests).toEqual([
-    { name: "Lab", hue: expect.any(Number), lastSeen: now, requests: 0, tokens: 0 },
+    { name: "Lab", hue: expect.any(Number), lastSeen: now, requests: 0 },
   ]);
   vi.setSystemTime(now + 120001);
   expect((await read()).guestsCurrent).toBe(false);
@@ -173,12 +173,9 @@ it("serves a cached, client-only projection with the same active periods as the 
     approximateStart: false,
     incomplete: false,
     total: 78,
-    used: row.used,
     personalUsed: row.personalUsed,
     cap: 50,
-    allowance: 50,
     source: "automatic",
-    tokens: 100000,
     blocked: false,
     warning: false,
     shared: false,
@@ -233,9 +230,10 @@ it("exposes only a pause count and a connection warning, and retains the device 
     blocked: true,
     budgetWeighted: true,
     estimated: false,
-    allowance: 25,
-    used: 25,
+    personalUsed: 25,
   });
+  const full = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(full.windows[0]).toMatchObject({ allowance: 25, used: 25 });
   expect(JSON.stringify(result)).not.toContain("private-");
 });
 
@@ -285,7 +283,8 @@ it("filters whole subscriptions without changing Hub sharing, history or offline
   expect(JSON.stringify(waiting)).not.toMatch(/private-|policy|hidden|sharedOnly/);
   const hide = { type: "visibility", subscription, visible: false };
   await harness.callRpc("action", hide);
-  const full = (await harness.callRpc("action", hide)) as Dashboard;
+  expect(await harness.callRpc("action", hide)).toBeNull();
+  const full = (await harness.callRpc("dashboard")) as Dashboard;
   expect(full.display).toEqual({ sharedOnly: true, hidden: [subscription] });
   expect(full.windows).toEqual(previous.windows);
   expect(await read()).toMatchObject({ hasHidden: true, windows: [] });
@@ -473,8 +472,10 @@ it("shows named member shares without IDs and drops saved manual calibration on 
     ],
   });
   await plugin(bb);
-  const rename = (name: string, member = "private-friend") =>
-    harness.callRpc("action", { type: "rename", member, name }) as Promise<Dashboard>;
+  const rename = async (name: string, member = "private-friend") => {
+    expect(await harness.callRpc("action", { type: "rename", member, name })).toBeNull();
+    return (await harness.callRpc("dashboard")) as Dashboard;
+  };
   const renamed = await rename(" Аня ");
   expect(renamed.hub?.people).toEqual([{ member: "private-friend", name: "Аня", color: 0 }]);
   expect((await rename("Alex", "owner")).hub?.selfName).toBe("Alex");
@@ -508,12 +509,14 @@ it("does not change Hub-wide reporting consent when sharing another subscription
   ledger.configure(subKey(guest), { ...DEFAULT_POLICY, pool: "other" });
   await plugin(bb);
   vi.spyOn(Peer.prototype, "sync").mockResolvedValue(undefined as never);
-  const save = async () =>
-    harness.callRpc("action", {
+  const save = async () => {
+    await harness.callRpc("action", {
       type: "save",
       subscription: subKey(meta),
       policy: { ...DEFAULT_POLICY, pool: "team" },
-    }) as Promise<Dashboard>;
+    });
+    return (await harness.callRpc("dashboard")) as Dashboard;
+  };
   expect((await save()).hub?.reportsEnabled).toBeUndefined();
   for (const enabled of [true, false]) {
     await harness.callRpc("action", { type: "reports", enabled });
@@ -617,7 +620,8 @@ it.each([false, true])(
       });
     await plugin(bb);
     const row = (await read()).windows[0];
-    expect(row.peers?.[0].tokens).toBe(900000);
+    expect(row.peers?.[0].reported).toBe(true);
+    expect(row.peers?.[0]).not.toHaveProperty("tokens");
     expect(row.asOf).toBe(polled ? later : now);
     expect(row.tokenReportState).toBe(polled ? undefined : "invalid");
   },
@@ -681,9 +685,9 @@ it.each([false, true])(
     await plugin(bb);
     const dash = (await harness.callRpc("dashboard")) as Dashboard;
     expect(dash.windows[0]).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+    expect(dash.windows[0].tokens).toBe(newWork ? 900 : 0);
     expect((await read()).windows[0]).toMatchObject({
       total: 0,
-      tokens: newWork ? 900 : 0,
       me: newWork ? null : 0,
       peers: [{ used: 0 }, { used: null }],
     });
@@ -763,11 +767,12 @@ it.each([
     }
     expect(ledger.get(slot)).toEqual(cache);
     if (linked) {
-      const detached = (await harness.callRpc("action", {
+      await harness.callRpc("action", {
         type: "hermesQuota",
         id: "22222222-2222-4222-8222-222222222222",
         subscription: null,
-      })) as Dashboard;
+      });
+      const detached = (await harness.callRpc("dashboard")) as Dashboard;
       expect(detached.hub?.hermesQuota).toBeUndefined();
       expect(detached.windows[0].remoteUsage).toBeUndefined();
       expect(detached.windows[0]).toMatchObject({
@@ -781,7 +786,7 @@ it.each([
   },
 );
 
-it("keeps the member total across devices separate from the local token count on the rail", async () => {
+it("keeps delayed report status on the rail without exposing member or device counters", async () => {
   const { bb, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", device: 50 });
   const w = ledger.windows(now)[0];
@@ -811,12 +816,11 @@ it("keeps the member total across devices separate from the local token count on
   await plugin(bb);
   const [week, short] = (await read()).windows;
   expect(week).toMatchObject({
-    tokens: 100000,
-    memberTokens: 200000,
+    peers: [{ reported: true }],
     tokenReportState: "delayed",
     blocked: false,
   });
-  expect(short).not.toHaveProperty("memberTokens");
+  expect(JSON.stringify([week, short])).not.toMatch(/"(tokens|memberTokens|hermesTokens)":/);
   expect(JSON.stringify(week)).not.toContain("private-");
 });
 

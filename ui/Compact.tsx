@@ -110,12 +110,12 @@ export function readingStatus(w: Row, now: number, missing: boolean, lastChecked
   if (w.total == null) return "No provider reading";
   if (w.incomplete) return "Gaps in local usage" + checked;
   if (w.split === "waiting") {
-    const hasCounts =
+    const hasReports =
       "peers" in w
-        ? w.peers?.some((p) => p.tokens != null)
+        ? w.peers?.some((p) => p.reported)
         : "members" in w && w.members.some((m) => m.lastSeen != null);
-    if (hasCounts && "me" in w) return;
-    return (hasCounts ? "Plan breakdown pending" : "No matching usage reports") + checked;
+    if (hasReports && "me" in w) return;
+    return (hasReports ? "Plan breakdown pending" : "No matching usage reports") + checked;
   }
   return "Usage split unavailable" + checked;
 }
@@ -411,29 +411,28 @@ function planLegend(w: CompactWindow, now: number) {
   };
   // A missing meter prevents attribution, but not an in-period dated
   // label for a seat whose previous percentage is still usable.
-  if (previous && (w.total == null || old(w, now))) {
+  const datedOnly = previous && (w.total == null || old(w, now));
+  const peers = (w.peers ?? []).flatMap((p) =>
+    item(
+      p.color,
+      p.name,
+      datedOnly || p.newActivity ? null : p.used,
+      p.newActivity ? undefined : p.previousUsed,
+      p.newActivity ? "New activity" : p.reported ? undefined : waiting(p.cap),
+    ),
+  );
+  if (datedOnly) {
     return [
       ...item("aq-me", self, null, previous.me),
       ...item("aq-source-2", "Hermes", null, previous.hermes),
-      ...(w.peers ?? []).flatMap((p) => item(
-        p.color, p.name, null, p.newActivity ? undefined : p.previousUsed,
-        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : undefined,
-      )),
+      ...peers,
     ];
   }
   const plan = w.source !== "budget" && w.total != null;
   return [
     ...(plan ? item("aq-me", self, local, previous?.me) : []),
     ...item("aq-source-2", "Hermes", hermes, previous?.hermes),
-    ...(w.peers ?? []).flatMap((p) =>
-      item(
-        p.color,
-        p.name,
-        p.newActivity ? null : p.used,
-        p.newActivity ? undefined : p.previousUsed,
-        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : undefined,
-      ),
-    ),
+    ...peers,
     ...(plan && w.others != null ? item("aq-rest", "Others", w.others) : []),
   ];
 }
@@ -490,7 +489,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                 ? planLegend(w, now)
                 : "me" in w && w.shared && !expired(w, now)
                   ? (w.peers ?? [])
-                      .filter((p) => p.tokens == null && p.used == null && !p.newActivity)
+                      .filter((p) => !p.reported && p.used == null && !p.newActivity)
                       .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap), savedAt: undefined }))
                   : [];
               // A normalized bar already accounts for the entire meter.
