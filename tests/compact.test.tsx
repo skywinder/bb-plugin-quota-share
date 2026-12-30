@@ -350,8 +350,10 @@ it.each([true, false])("keeps one normalized price in the badge, legend and bar 
     expect(html).toContain('class="aq-me" title="Me ≈72%" style="width:72%"');
     expect(html).toContain('class="aq-p1" title="P1 ≈8%" style="width:8%"');
     expect(html).toContain('title="Saved · ');
-    expect(text(html)).toContain("Me ≈72% Hermes ≈0.6% P1 ≈8%");
-    expect(html).toMatch(/aria-label="[^"]*Hermes ≈0.6% · Saved · [^"]*P1 ≈8%/);
+    expect(text(html)).toContain("Me ≈72% Hermes P1 ≈8%");
+    expect(text(html)).not.toContain("≈0.6%");
+    expect(html).toMatch(/title="Saved · [^"]* · ≈0.6%"/);
+    expect(html).toMatch(/aria-label="[^"]*Hermes · Saved · [^"]*≈0.6%[^"]*P1 ≈8%/);
     expect(html).not.toMatch(/Last reading|Separate estimate|Plan by activity|aq-unavailable|aq-stamp|Recorded activity/);
     expect(badge(data([row]))).toMatchObject({ text: "≈72%", label: "Codex 7d · Mine ≈72% · Plan 80%" });
   }

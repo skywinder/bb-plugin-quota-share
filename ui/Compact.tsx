@@ -127,9 +127,10 @@ function syncLabel(w: Row, now: number) {
   return readingStatus(w, now, w.shared && "me" in w && w.me == null);
 }
 export const savedTitle = (at: number) => "Saved · " + dateTime(at);
-export function SavedMark({ at }: { at: number }) {
+export function SavedMark({ at, value }: { at: number; value?: string }) {
+  const label = value ? savedTitle(at) + " · " + value : savedTitle(at);
   return (
-    <span className="aq-saved" role="img" title={savedTitle(at)} aria-label={savedTitle(at)}>
+    <span className="aq-saved" role="img" title={label} aria-label={label}>
       <Glyph icon="clock" />
     </span>
   );
@@ -492,9 +493,12 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       .filter((p) => p.tokens == null && p.used == null && !p.newActivity)
                       .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap), savedAt: undefined }))
                   : [];
+              // A normalized bar already accounts for the entire meter.
+              // Keep older values on hover so the visible amounts still add up.
+              const normalized = "normalized" in w && w.normalized;
               const columns = folded && legend.length === 3 && legend.every((p) => p.value.endsWith("%") && !p.value.includes(" "));
               const shares = legend.map((p) =>
-                p.name + " " + p.value + (p.savedAt ? " · " + savedTitle(p.savedAt) : ""),
+                p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
               );
               return (
                 <button
@@ -551,8 +555,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                           <ColorDot color={color} />
                           <span className="clip">{name}</span>
                           <strong>
-                            {value}
-                            {savedAt && <SavedMark at={savedAt} />}
+                            {(!savedAt || !normalized) && value}
+                            {savedAt && <SavedMark at={savedAt} value={normalized ? value : undefined} />}
                           </strong>
                         </span>
                       ))}

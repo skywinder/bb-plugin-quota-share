@@ -45,8 +45,14 @@ export function Distribution(props: Props) {
   const figure = (name: string, kind: string | number, value: string, cap?: number, assumed?: boolean, dated?: boolean) => (
     <span key={kind + name}>
       <ColorDot color={kind} />
-      {name} <strong>{value}</strong>
-      {dated && history && <SavedMark at={history.at} />}
+      {name} {dated && history && d.scale < 1 ? (
+        <SavedMark at={history.at} value={value} />
+      ) : (
+        <>
+          <strong>{value}</strong>
+          {dated && history && <SavedMark at={history.at} />}
+        </>
+      )}
       {cap !== undefined && (value.endsWith("%") ? " of " : " · cap ") + percent(cap)}
       {assumed && <small> · Astra assumed</small>}
     </span>

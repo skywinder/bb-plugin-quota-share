@@ -1050,6 +1050,19 @@ it("keeps calibrated percentages when the independent estimates conflict, counti
   expect(old.split("Last reports")[0]).not.toContain("≈25%");
 });
 
+it("keeps an older agent price off a fully assigned meter and available on hover", () => {
+  const w: QuotaWindow = {
+    ...pooled, split: "waiting", total: 40, personalUsed: null, used: null,
+    remoteUsage: { tokens: 100, unpriced: false, awaitingCalibration: true },
+    members: [{ ...member, used: null, independent: 36 }, { ...friend, used: null, independent: 12 }],
+    savedSplit: { at: now - 5000, total: 20, shares: [12, 8], apps: { bb: 11, desktop: 0, hermes: 1 } },
+  };
+  const page = render({ hub, windows: [w] });
+  expect(plain(page)).toContain("Me ≈30% Hermes friend ≈10%");
+  expect(plain(page)).not.toContain("≈1%");
+  expect(page).toMatch(/title="Saved · [^"]+ · ≈1%"/);
+});
+
 it("applies one display scale to sessions, apps, peer amounts and the meter", () => {
   const row = { ...session, portion: 36 };
   const w: QuotaWindow = {
