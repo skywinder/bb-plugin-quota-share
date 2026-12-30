@@ -1,4 +1,4 @@
-import { fresh, waitingForUsage, reasons, splits, type UploadIssue } from "./types.js";
+import { hermesContact, waitingForUsage, reasons, splits, type UploadIssue } from "./types.js";
 import { originOnly } from "./invite.js";
 import { resolve4 } from "node:dns";
 import { request } from "node:https";
@@ -1183,6 +1183,9 @@ export class Peer {
             const silent =
               !agent.revoked && (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
             partial ||= silent;
+            // A first check-in arriving with the later /sync receipt cannot
+            // confirm a period that was already read.
+            const checkedIn = hermesContact(agent, w.start, Date.now());
             try {
               const rows = hermesPeriod.parse(
                 await this.request(
@@ -1212,7 +1215,7 @@ export class Peer {
                   // An empty period can still have queued work on a silent
                   // agent. Keep local points and any known Hermes subtotal.
                   const estimate = (cost * points) / w.weighted;
-                  if (estimate > 0 || (!silent && !agent.revoked)) {
+                  if (estimate > 0 || checkedIn) {
                     apps.hermes = estimate;
                     points += estimate;
                   }
@@ -1390,7 +1393,7 @@ export class Peer {
           // the receipt, including in the sync immediately after Disconnect.
           if (apps?.hermes === 0) {
             const agent = result.hermes?.find((h) => h.id === c.hermesQuota?.id);
-            if (!agent || agent.revoked || !fresh(Date.now(), agent.lastSeen)) delete apps.hermes;
+            if (!hermesContact(agent, w.start, Date.now())) delete apps.hermes;
           }
           // Hubs omit split for a single seat. Accept a calibrated local
           // breakdown only if the acknowledged member total agrees with it.
@@ -1420,6 +1423,7 @@ export class Peer {
               remoteUsage: {
                 ...remoteUsage,
                 ...(apps?.hermes != null && !rejected.has(key) && { estimate: apps.hermes }),
+                ...(apps?.hermes === 0 && !rejected.has(key) && { zeroConfirmed: true }),
               },
             }),
             ...(apps && matched.split && !rejected.has(key) && { apps, appsAt: w.asOf! }),

@@ -58,7 +58,7 @@ The rollback helper requires both copies to be disabled. For a matching Hub conn
 | Tick | Your quota. |
 | Number on the right | How much of the plan the provider says is gone. |
 
-An ≈ marks an estimate. The footer shows participant percentages without repeating their quota. Open the full view for assigned quotas and report details.
+An ≈ marks an estimate. If a participant has no report, the footer shows **Waiting** and their assigned cap when available, even when folded. **Waiting · cap 15%** means the participant can use 15% of the plan. Their usage is still unknown. Open the full view for all quotas and report details.
 
 The footer uses the full subscription as its denominator. When the current breakdown is incomplete or conflicting, **Plan by activity** estimates each participant’s percentage from the size of their colored segment. At 12% total usage, someone with a quarter of the recorded activity sees ≈3% in the footer. The detailed dashboard lists their 25% under **Recorded activity** and keeps independent plan estimates separate. Model, output and cache costs can vary, so the proportional estimate never controls quota enforcement. Delayed reports or an older provider reading can leave the current breakdown unavailable.
 
@@ -158,7 +158,7 @@ Open **Quota Share** to see the HTTPS address, last successful sync and server s
 | Sync issue | Check the reason next to the address. A rejected key requires reconnection. Check the device allocation for a rejected pool. Avoid using the same device key on two installations. |
 | Unavailable or stale | Check the network, DNS, certificate and proxy. Use **Check Hub** again. Old readings show when the last sync succeeded. |
 
-In **Settings → Friends**, **Online** means the Hub saw a paired device in the last two minutes. **Usage** shows when the Hub received the latest report for an open period. A device can be online before it sends its first report. **No report this period** means the share is unknown. A confirmed **0%** means the device reported zero usage. During a Hub outage, check the last known time. Older Hubs may lack presence information.
+In **Settings → Friends**, **Online** means the Hub saw a paired device in the last two minutes. **Usage** shows when the Hub received the latest report for an open period. A device can be online before it sends its first report. **No report this period** means the share is unknown. A confirmed **0%** means the device reported zero usage. **Awaiting pairing** means the plan link is incomplete. The invitation code may already have expired. During a Hub outage, check the last known time. Older Hubs may lack presence information.
 
 Someone using the subscription without a reporting device may contribute to **Others**, along with missing events and rounding. That remainder cannot tell you who was active or how much any one person used.
 

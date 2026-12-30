@@ -52,7 +52,8 @@ export function memberPresence(
     return { ...status, issue: status.online ? latest.issue : undefined };
   }
   if (current) {
-    if (plans.some((r) => r.pendingFor === member)) return { label: "Invite pending", invitation: true };
+    // A pending plan link can outlive the invitation code.
+    if (plans.some((r) => r.pendingFor === member)) return { label: "Awaiting pairing", invitation: true };
     // Invite permissions describe devices across plans. Only use them on
     // the person-level row, never as evidence for a particular period.
     if (pool) return {};

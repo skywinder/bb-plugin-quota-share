@@ -587,7 +587,7 @@ it("keeps Friends and usage reports separate when another device has sent no usa
   expect(friends(elsewhere)).toContain("Sky Online");
   expect(remote(elsewhere)).not.toContain("No report this period · Online");
   expect(remote({ ...base, roster: [{ ...base.roster[0], pendingFor: "friend" }] })).toContain(
-    "No report this period · Invite pending",
+    "No report this period · Awaiting pairing",
   );
 });
 

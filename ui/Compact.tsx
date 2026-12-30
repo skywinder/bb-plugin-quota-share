@@ -503,19 +503,20 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
+  const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
   if (activity) {
     // Zero counters have no segment. Only an explicit zero is a price.
-    const status = (name: string, color: string | number, used: number | null, waiting = false) => ({
+    const status = (name: string, color: string | number, used: number | null, fallback = "Pending") => ({
       name,
       color,
-      value: used === 0 ? "0%" : waiting ? "Waiting" : "Pending",
+      value: used === 0 ? "0%" : fallback,
     });
     return [
       ...((w.memberTokens ?? w.tokens) === 0 ? [status(w.selfName ?? "Me", "aq-me", local)] : []),
       ...activity.map(({ name, color, planPoints }) => ({ name, color, value: percent(planPoints, true) })),
       ...(w.hermesTokens === 0 ? [status("Hermes", "aq-source-2", hermes)] : []),
       ...(w.peers ?? []).flatMap((p) =>
-        p.tokens ? [] : [status(p.name, p.color, p.used, p.tokens == null && p.used == null)],
+        p.tokens ? [] : [status(p.name, p.color, p.used, p.tokens == null ? waiting(p.cap) : "Pending")],
       ),
     ];
   }
@@ -546,14 +547,12 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
       ? item("aq-source-2", "Hermes", hermes)
       : []),
     ...(w.peers ?? []).flatMap((p) =>
-      !folded || p.used != null || hermes != null || w.modelEstimate || p.newActivity
-        ? item(
-            p.color,
-            p.name + (p.assumedAstra ? " · Astra assumed" : ""),
-            p.newActivity ? null : p.used,
-            p.newActivity ? "New activity" : p.tokens == null ? "Waiting" : "Pending",
-          )
-        : [],
+      item(
+        p.color,
+        p.name + (p.assumedAstra ? " · Astra assumed" : ""),
+        p.newActivity ? null : p.used,
+        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : "Pending",
+      ),
     ),
     ...(plan && w.others != null ? item("aq-rest", "Others", w.others) : []),
   ];

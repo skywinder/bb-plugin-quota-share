@@ -309,7 +309,8 @@ it("names every person with their own color in the sidebar", () => {
     'class="qs-dot aq-p5"></i><span class="clip">Последний</span><strong>Waiting</strong>',
   );
   const folded = mini(true);
-  expect(folded).not.toContain("Последний");
+  expect(text(folded)).toContain("Последний Waiting");
+  expect(folded).toMatch(/aria-label="[^"]*Последний Waiting/);
   expect(text(folded)).toContain("P0 ≈1% P1 ≈2% P2 ≈3% P3 ≈4% P4 ≈5% P5 ≈6%");
 });
 
@@ -485,10 +486,12 @@ it("keeps the shared legend visible with no report and separates my local share 
     others: 4.39,
     peers: [{ name: "Sam", used: null, cap: 15, color: 0 }],
   };
-  const html = render([row]);
-  expect(text(html)).toContain("Me (local) ≈1.6% Sam Waiting Others ≈4.4%");
-  expect(html).toContain('class="aq-rest" style="width:4.39%"');
-  expect(text(render([row], true))).toContain("Me (local) ≈1.6% Others ≈4.4%");
+  for (const folded of [false, true]) {
+    const html = render([row], folded);
+    expect(text(html)).toContain("Me (local) ≈1.6% Sam Waiting · cap 15% Others ≈4.4%");
+    expect(html).toMatch(/aria-label="[^"]*Sam Waiting · cap 15%/);
+    expect(html).toContain('class="aq-rest" style="width:4.39%"');
+  }
   expect(text(render([{ ...row, stale: true }]))).not.toContain("≈1.6%");
 });
 

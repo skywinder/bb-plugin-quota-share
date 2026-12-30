@@ -79,6 +79,8 @@ export type SavedSplit = {
 };
 export type RemoteUsage = {
   estimate?: number;
+  // Local evidence from the period request, independent of later syncs.
+  zeroConfirmed?: true;
   tokens: number;
   unpriced: boolean;
   awaitingCalibration: boolean;
@@ -349,6 +351,11 @@ export type Dashboard = {
 
 // A cached heartbeat cannot establish presence while this BB is out of sync.
 export const fresh = (now: number, at: number | null) => !!at && at <= now + 5000 && now - at <= 120000;
+// A contact from the previous window or after the sample cannot confirm it.
+export function hermesContact(agent: HermesInstance | undefined, start: number, at: number) {
+  const seen = agent?.lastSeen;
+  return !agent?.revoked && seen != null && seen >= start && seen <= at && fresh(at, seen);
+}
 export const hubCurrent = (data: Pick<Dashboard, "now" | "error">, hub: NonNullable<Dashboard["hub"]>) =>
   !data.error && !hub.error && hub.reachable !== false && fresh(data.now, hub.lastSync);
 

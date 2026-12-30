@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   isVisible,
   guestHue,
-  fresh,
+  hermesContact,
   hubCurrent,
   type CompactSnapshot,
   type Dashboard,
@@ -458,7 +458,7 @@ export const rpcContract = defineRpcContract({
 
 // 0.11.13 could cache a zero for a linked agent that never reported.
 // Project a copy for the UI and CLI, leaving the ledger and Guard untouched.
-function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"]): T {
+function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsAt?: number): T {
   const binding = hub?.hermesQuota;
   const saved = w.savedSplit;
   if (
@@ -469,10 +469,13 @@ function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"]): T {
   )
     return w;
   const agent = hub.hermes?.find((h) => h.id === binding.id);
-  const seen = agent?.lastSeen ?? null;
   const view = { ...w };
-  // Compare with the cached receipt, not the time the user reopens BB.
-  const confirmed = !agent?.revoked && hub.lastSync != null && fresh(hub.lastSync, seen);
+  // Compare with the actual cached sample. A newer /sync or provider poll
+  // can move forward even when /hermes/period fails.
+  const confirmed =
+    agent &&
+    !agent.revoked &&
+    (w.remoteUsage?.zeroConfirmed || (appsAt && hermesContact(agent, w.start, appsAt)));
   if (!confirmed) {
     if (w.apps?.hermes === 0) {
       view.apps = { ...w.apps };
@@ -483,12 +486,7 @@ function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"]): T {
       delete view.remoteUsage.estimate;
     }
   }
-  if (
-    saved?.apps?.hermes === 0 &&
-    !saved.hermesZeroConfirmed &&
-    !fresh(saved.at, seen) &&
-    !(confirmed && saved.at === w.asOf)
-  ) {
+  if (saved?.apps?.hermes === 0 && !saved.hermesZeroConfirmed && !hermesContact(agent, w.start, saved.at)) {
     const { hermes, ...apps } = saved.apps;
     view.savedSplit = { ...saved, apps };
   }
@@ -646,7 +644,7 @@ export default async function plugin(bb: BbPluginApi) {
           : {}),
       paused: guard.paused.length,
       windows: visible.map((row) => {
-        const w = checkedHermes(row, hub);
+        const w = checkedHermes(row, hub, row.reportAppsAt);
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
         const reportState = !saved && activityReportState({ w, now, hub });
@@ -721,13 +719,14 @@ export default async function plugin(bb: BbPluginApi) {
         reported,
         reportRate,
         reportApps,
+        reportAppsAt,
         meterCosts,
         verifiedCosts,
         localPortions,
         waitingAlone,
         ...w
       }) => ({
-        ...checkedHermes(w, hub),
+        ...checkedHermes(w, hub, reportAppsAt),
         ...invitedQuota(w),
         label: displayLabel(w.label),
         stale: isStale(w, Date.now()),

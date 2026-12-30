@@ -669,17 +669,17 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
   expect(render().text).toBe("Me ≈30% of 85% friend ≈15% of 15% Others ≈25%");
 });
 
-async function sharedBands(agent = false, solo = false, idle = false) {
+async function sharedBands(agent = false, solo = false, idle = false, reset = end) {
   const { ledger, file, poll, path, record, root, native } = setup(idle);
   if (!idle) {
     // The same 10M BB tokens appear in the native log and the ledger.
     const head = readFileSync(path, "utf8").split("\n")[0];
-    writeFileSync(path, head + "\n" + events(installed + 100, 10e6, null, { meter: 1, end: end + 8000 }));
-    file("desktop", events(now - 2000, 200000, "composer", { meter: 5, end: end + 8000 }));
-    file("review", events(now - 4000, 2e6, "composer", { meter: 4, model: "codex-auto-review" }));
-    file("open", events(now - 1000, 2e6, "composer", { meter: 6 }));
+    writeFileSync(path, head + "\n" + events(installed + 100, 10e6, null, { meter: 1, end: reset + 8000 }));
+    file("desktop", events(now - 2000, 200000, "composer", { meter: 5, end: reset + 8000 }));
+    file("review", events(now - 4000, 2e6, "composer", { meter: 4, model: "codex-auto-review", end: reset }));
+    file("open", events(now - 1000, 2e6, "composer", { meter: 6, end: reset }));
   }
-  poll(now, end, 6);
+  poll(now, reset, 6);
   const hub = new Hub(join(root, "bands"), Date.now, agent ? { HUB_ADMIN: "owner/mac" } : {});
   cleanup.unshift(() => hub.close());
   hub.plan(
@@ -776,8 +776,8 @@ it("keeps a partial local reading during a lagging scan without replacing a live
   expect(packets.at(-1)).toMatchObject({ reports: [{ points: 2.5, meter: 7, partial: true }] });
 });
 
-async function withHermes(solo = false, idle = false) {
-  const fixture = await sharedBands(true, solo, idle);
+async function withHermes(solo = false, idle = false, reset = end) {
+  const fixture = await sharedBands(true, solo, idle, reset);
   const { ledger, peer, hub, owner, read } = fixture;
   const token = "H".repeat(43);
   const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Sky" }).code, token });
@@ -1229,6 +1229,40 @@ it.each(["never", "expired", "online", "revoked"])(
       await peer.revokeHermes(id);
       expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
     }
+  },
+);
+
+it.each([false, true])(
+  "waits for a check-in in this window before pricing an empty Hermes period (heartbeat during sync: %s)",
+  async (duringSync) => {
+    const start = installed - 30000;
+    const { ledger, peer, hub, owner, read } = await withHermes(true, false, start + week);
+    const token = "Z".repeat(43);
+    const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Empty" }).code, token });
+    hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(start - 10000, id);
+    await peer.sync();
+    peer.bindHermes(id, key);
+    const period = hub.hermes.period.bind(hub.hermes);
+    const request = vi.spyOn(hub.hermes, "period").mockImplementationOnce((...args: unknown[]) => {
+      const rows = period(...args);
+      if (duringSync) hub.hermes.upload(token, { events: [] });
+      return rows;
+    });
+    await peer.sync();
+    expect(request).toHaveBeenCalledWith(owner, { id, start, at: now });
+    request.mockRestore();
+    const pending = read(Date.now());
+    expect(pending.remoteUsage?.tokens).toBe(0);
+    expect(pending.remoteUsage?.estimate).toBeUndefined();
+    expect(pending.apps?.hermes).toBeUndefined();
+    expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.hermesZeroConfirmed).toBeUndefined();
+    if (!duringSync) {
+      hub.hermes.upload(token, { events: [] });
+      await peer.sync();
+    }
+    await peer.sync();
+    expect(read(Date.now()).remoteUsage?.estimate).toBe(0);
+    expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.hermesZeroConfirmed).toBe(true);
   },
 );
 

@@ -47,6 +47,7 @@ export type LocalWindow = QuotaWindow & {
   reported?: number | null;
   reportRate?: number;
   reportApps?: SharedWindow["apps"];
+  reportAppsAt?: number;
   waitingAlone?: boolean;
   // Never exposed through the dashboard or sent to the Hub.
   meterCosts?: Map<number, number>;
@@ -574,6 +575,7 @@ export class Ledger {
           calibrating: !!this.get("sample:" + id),
           shared: !!sw,
           ...(sw?.remoteUsage && policy.shareCalibrated && { remoteUsage: sw.remoteUsage }),
+          ...(sw?.appsAt && { reportAppsAt: sw.appsAt }),
           ...(sw?.split && {
             split: sw.split,
             reportRate: sw.rate,
