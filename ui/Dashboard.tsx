@@ -15,6 +15,7 @@ import {
   Glyph,
   IconButton,
   barParts,
+  HermesPreview,
   separateHermes,
   UsageBar,
   remaining,
@@ -489,7 +490,9 @@ function SubscriptionRow({
         </button>
       </div>
       {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
-      {open && remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
+      {d.partialHermes != null
+        ? <HermesPreview value={d.partialHermes} />
+        : open && remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
       {open && children(w)}
     </section>
   );

@@ -18,7 +18,7 @@ function components(props: Props) {
 }
 
 export function hermesPlanShare(props: Props) {
-  return components(props).hermes ?? undefined;
+  return components(props).hermes ?? props.d.partialHermes;
 }
 
 export function Distribution(props: Props) {
@@ -70,7 +70,7 @@ export function Distribution(props: Props) {
         local == null && history?.me != null,
       )}
       {budget && <span>of my token budget</span>}
-      {(hermes != null || (!saved && w.remoteUsage)) && figure("Hermes", "aq-source-2", share(hermes, history?.hermes), undefined, false, hermes == null && history?.hermes != null)}
+      {(hermes != null || (!saved && w.remoteUsage && d.partialHermes == null)) && figure("Hermes", "aq-source-2", share(hermes, history?.hermes), undefined, false, hermes == null && history?.hermes != null)}
       {d.peers.map((p) =>
         figure(
           p.name + (d.scale === 1 && !saved && p.used != null && p.partialEstimate ? " (partial)" : ""),

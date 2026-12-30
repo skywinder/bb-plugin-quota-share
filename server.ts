@@ -258,6 +258,7 @@ const compact = z.strictObject({
         previous: z.strictObject({ at: amount, me: amount.optional(), hermes: amount.optional() }).optional(),
         hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
+        partialHermes: amount.max(100).optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
         peers: z
@@ -292,6 +293,13 @@ const dashboard = z.object({
       remoteUsage: z
         .object({
           estimate: amount.optional(),
+          preview: z.object({
+            start: amount,
+            at: amount,
+            total: amount.max(100),
+            local: amount.max(100),
+            hermes: amount.max(100),
+          }).optional(),
           tokens: amount,
           unpriced: z.boolean(),
           awaitingCalibration: z.boolean(),
@@ -683,9 +691,10 @@ export default async function plugin(bb: BbPluginApi) {
         const reportState = !saved && activityReportState({ w, now, hub });
         const { apps, hermesEstimate: hermes } = d;
         const historical = !saved ? previousEstimates({ w, now, hub }) : undefined;
+        const partialHermes = d.partialHermes;
         const parts = planComponents(me, apps, hermes);
         const previousMe = parts.local == null ? historical?.me : undefined;
-        const previousHermes = parts.hermes == null ? historical?.hermes : undefined;
+        const previousHermes = parts.hermes == null && partialHermes == null ? historical?.hermes : undefined;
         const people = [
           ...peers.map((p) => {
             const previousUsed = p.used == null ? historical?.peer(p.member) : undefined;
@@ -717,6 +726,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
           ...(hermes != null && { hermesEstimate: hermes }),
+          ...(partialHermes != null && { partialHermes }),
           ...(apps &&
             me != null && {
               apps: {

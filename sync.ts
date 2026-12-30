@@ -4,7 +4,7 @@ import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
 import { localShare, sharedPlanRate } from "./estimate.js";
-import { modelReference, withInsights } from "./insights.js";
+import { modelReference, partialHermesReading, withInsights } from "./insights.js";
 import { weightedUnits, weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, matches, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
@@ -1313,10 +1313,14 @@ export class Peer {
               // an idle Mac the Hub checks used directly, so withhold the
               // zero sentinel unless the provider also confirms zero.
               const idle = !tokens && !w.tokens && w.total === 0 && checkedIn && !partial;
+              const preview = !apps && tokens && !unpriced && checkedIn
+                ? partialHermesReading(w, sub.planLabel ?? "", cost)
+                : undefined;
               remote.set(key, {
                 tokens,
                 unpriced,
                 awaitingCalibration: !apps,
+                ...(preview && { preview }),
                 ...(idle && { memberZeroConfirmed: true }),
               });
               partial ||= unpriced || (!tokens && !idle);
@@ -1515,6 +1519,10 @@ export class Peer {
           const { meter, preview, ...matched } = sw;
           const apps = breakdown.get(key);
           const remoteUsage = remote.get(key);
+          if (remoteUsage?.preview &&
+              (!result.admin || !reportsSent || !result.receipt?.accepted || rejected.has(key) ||
+                !result.hermes?.some((h) => h.id === c.hermesQuota?.id && hermesContact(h, w.start, Date.now()))))
+            delete remoteUsage.preview;
           if (
             remoteUsage?.memberZeroConfirmed &&
             (!reportsSent || !result.receipt?.accepted || rejected.has(key) || sw.meter !== 0)

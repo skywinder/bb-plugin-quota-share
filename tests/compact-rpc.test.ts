@@ -1102,6 +1102,61 @@ it.each([false, true])("normalizes the same bar on both panels across provider p
   }
 });
 
+it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s", async (local) => {
+  const { bb, ledger, read, now, harness } = fixture();
+  const subscription = subKey(meta);
+  const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
+  ledger.configure(subscription, policy);
+  ledger.configure(subscription, { ...policy, shareCalibrated: true });
+  const [w] = ledger.windows(now);
+  const counts = { requests: 1, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+  const agent = {
+    id: "22222222-2222-4222-8222-222222222222", name: "Lab", pendingUntil: null, revoked: false,
+    lastSeen: now, week: counts, month: counts, models: [], moreModels: false,
+  };
+  ledger.set("connection", {
+    member: "owner", device: "mac", url: "https://example.org", lastSync: now, reportsEnabled: true,
+    admin: true, error: null, hermesQuota: { id: agent.id, subscription, pool: "team" }, hermes: [agent],
+  });
+  const seat = { cap: 50, tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 50, deviceShare: 100, allowance: 50, version: 1, split: "waiting",
+    members: [{ ...seat, member: "owner", independent: local, partialEstimate: true }, { ...seat, member: "guest", independent: 1.5 }],
+    remoteUsage: {
+      tokens: 100, unpriced: false, awaitingCalibration: true,
+      preview: { start: w.start, at: now, total: w.total, local, hermes: 1.25 },
+    },
+    savedSplit: { at: now - 50000, total: 40, shares: [7, 6], apps: { bb: 5, desktop: 0, hermes: 2 } },
+  });
+  vi.spyOn(insights, "panelReading").mockImplementation((_ledger, current) => ({
+    ...current, mac: { ...current.mac!, checkedAt: now, status: "partial" }, partialLocal: true, localEstimate: local,
+  }));
+  await plugin(bb);
+  const row = (await read()).windows.find((r) => r.id === w.id)!;
+  const ratio = Math.min(1, 78 / (local + 1.5));
+  expect(row).toMatchObject({ partialHermes: 1.25, others: null, separateEstimates: true });
+  expect(row.me).toBeCloseTo(local * ratio);
+  expect(row.peers![0].used).toBeCloseTo(1.5 * ratio);
+  expect(!!row.normalized).toBe(local === 78);
+  expect(row.previous?.hermes).toBeUndefined();
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  for (const html of [
+    renderToStaticMarkup(createElement(DashboardView, {
+      data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+    })),
+    ...[true, false].map((folded) =>
+      renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded }))),
+  ]) {
+    const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(legend).toContain("Hermes (partial) ≈1.25%");
+    const segments = [...html.matchAll(/<i class="aq-(me|p\d+|source-2)" title="[^"]+" style="width:([\d.]+)%/g)];
+    expect(segments).toHaveLength(2);
+    expect(Number(segments[0][2])).toBeCloseTo(row.me!);
+    expect(Number(segments[1][2])).toBeCloseTo(row.peers![0].used!);
+    expect(legend).not.toMatch(/Hermes ≈2%|of plan by activity/);
+  }
+});
+
 it.each([10, 12])("resolves Hermes history after refreshing the member price to %s", async (independent) => {
   const { bb, ledger, read, now, harness } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });

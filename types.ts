@@ -83,6 +83,8 @@ export type SavedSplit = {
 };
 export type RemoteUsage = {
   estimate?: number;
+  // Independent display estimate, never included in a member report.
+  preview?: { start: number; at: number; total: number; local: number; hermes: number };
   // Local evidence from the period request, independent of later syncs.
   zeroConfirmed?: true;
   // The provider confirmed an idle member, even though the agent's
@@ -414,6 +416,7 @@ export type CompactWindow = Pick<
   tokenReportState?: "delayed" | "invalid";
   hermesTokens?: number;
   hermesEstimate?: number;
+  partialHermes?: number;
   savedAt?: number;
   previous?: { at: number; me?: number; hermes?: number };
   latestTotal?: number;

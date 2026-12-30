@@ -388,6 +388,14 @@ export function UsageBar({
 
 const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
 
+export function HermesPreview({ value }: { value: number }) {
+  return (
+    <span className="aq-stamp" title="Estimated from verified local intervals. Excluded from the bar and quota controls.">
+      Hermes (partial) <strong>{portionPercent(value, true)}</strong> · separate estimate
+    </span>
+  );
+}
+
 function planLegend(w: CompactWindow, now: number) {
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
   const { previous } = w;
@@ -497,9 +505,11 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               // Keep older values on hover so the visible amounts still add up.
               const normalized = "normalized" in w && w.normalized;
               const columns = folded && legend.length === 3 && legend.every((p) => p.value.endsWith("%") && !p.value.includes(" "));
+              const preview = shared && !stale && !savedAt ? w.partialHermes : undefined;
               const shares = legend.map((p) =>
                 p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
               );
+              if (preview != null) shares.push("Hermes (partial) " + portionPercent(preview, true) + " · separate estimate");
               return (
                 <button
                   type="button"
@@ -565,6 +575,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       )}
                     </span>
                   )}
+                  {preview != null && <HermesPreview value={preview} />}
                   {status && <span className="aq-stamp">{status}</span>}
                 </button>
               );

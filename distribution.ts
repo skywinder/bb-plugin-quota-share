@@ -1,4 +1,5 @@
 import type { AppShares, Dashboard, Member, Person, QuotaWindow } from "./types.js";
+import { hermesContact, hubCurrent } from "./types.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
 
@@ -156,12 +157,39 @@ export function clippedEstimate(w: QuotaWindow) {
   );
 }
 
+// The independent estimate is valid only alongside the partial Mac subtotal
+// from the very same provider poll. An activity update alone cannot renew it.
+function partialHermesEstimate({ w, now, hub }: Props, me: number | null) {
+  const usage = w.remoteUsage;
+  const preview = usage?.preview;
+  const binding = hub?.hermesQuota;
+  if (!preview || !usage.awaitingCalibration || usage.unpriced || !usage.tokens || usage.estimate != null) return;
+  if (
+    !hub?.admin || !hub.reportsEnabled || hub.hermesUnavailable || !hubCurrent({ now, error: null }, hub) ||
+    binding?.subscription !== w.subscription || binding.pool !== w.policy.pool ||
+    !hermesContact(hub.hermes?.find((h) => h.id === binding.id && h.pendingUntil == null), w.start, now) ||
+    !aligned(w, now, w.members.find((m) => m.member === hub.member))
+  )
+    return;
+  if (
+    w.provider === "codex" && w.shared && w.split === "waiting" && !w.apps && w.partialLocal &&
+    w.deviceShare === 100 && w.policy.shareCalibrated && w.policy.shareDesktop && currentMeter(w, now) &&
+    w.start === preview.start && w.asOf === preview.at && w.total === preview.total &&
+    w.mac?.checkedAt === preview.at && w.localEstimate === preview.local &&
+    me != null && Math.abs(me - preview.local) < 1e-8 && preview.hermes > 0 && preview.hermes <= preview.total
+  )
+    return preview.hermes;
+}
+
 // Values here are percentage points of the whole subscription, never shares
 // of tokens, a personal allocation, or a combination of two reset windows.
 export function distribution(props: Props) {
   const d = estimates(props);
   const { w } = props;
   const agent = hermesEstimate(props);
+  // Match the original subtotal before scaling. A local preview never
+  // changes the shared bar or the relative prices seen by other clients.
+  const partialHermes = partialHermesEstimate(props, d.me);
   // A linked agent is already included in the member price. If that
   // price is missing, its independent estimate can stand alone.
   const scale = w.shared && currentMeter(w, props.now)
@@ -170,6 +198,7 @@ export function distribution(props: Props) {
   return {
     ...d,
     scale,
+    ...(partialHermes != null && { partialHermes }),
     me: d.me == null ? null : d.me * scale,
     peers: d.peers.map((p) => ({ ...p, used: p.used == null ? null : p.used * scale })),
     apps: scaledApps(w.apps, scale),

@@ -126,7 +126,7 @@ function displayPortions(w: LocalWindow) {
   return { ...w, sessions, models };
 }
 
-function partialReading(w: LocalWindow, plan: string, verifiedTokens?: Map<string, number>) {
+function completedBands(w: LocalWindow, plan: string) {
   if (!w.verifiedCosts) return;
   const totals = new Map<number, number>();
   for (const [band, rows] of w.verifiedCosts.bands)
@@ -135,7 +135,45 @@ function partialReading(w: LocalWindow, plan: string, verifiedTokens?: Map<strin
       [...rows.values()].reduce((sum, n) => sum + n, 0),
     );
   const estimate = bandShare(w, plan, totals, w.verifiedCosts);
-  if (!estimate) return;
+  if (estimate) return { totals, estimate, gaps: w.verifiedCosts.incomplete };
+}
+
+// Price a separate preview with the same weighted units as a complete
+// Hermes reading. Use only completed intervals with verified local work.
+// The open band and intervals with known gaps cannot supply the rate.
+export function partialHermesReading(w: LocalWindow, plan: string, cost: number) {
+  if (
+    !w.asOf ||
+    !w.total ||
+    w.mac?.checkedAt !== w.asOf ||
+    w.deviceShare !== 100 ||
+    w.calibrating ||
+    w.inactive ||
+    w.stale ||
+    w.approximateStart ||
+    !(cost > 0)
+  )
+    return;
+  const bands = completedBands(w, plan);
+  if (!bands) return;
+  let points = 0,
+    units = 0;
+  for (const [band, value] of bands.estimate.points) {
+    if (bands.gaps.has(band)) continue;
+    points += value;
+    units += bands.totals.get(band)!;
+  }
+  if (!units) return;
+  const hermes = (cost * points) / units;
+  if (hermes > 0 && hermes <= w.total)
+    return { start: w.start, at: w.asOf, total: w.total, local: bands.estimate.used, hermes };
+}
+
+function partialReading(w: LocalWindow, plan: string, verifiedTokens?: Map<string, number>) {
+  if (!w.verifiedCosts) return;
+  const bands = completedBands(w, plan);
+  if (!bands) return;
+  const { totals, estimate } = bands;
   if (verifiedTokens) {
     const models = new Map(w.sessions.map((s) => [sessionKey(s), s.model]));
     for (const [band, points] of estimate.points) {

@@ -282,7 +282,9 @@ export function HermesSettings({
                             : portionPercent(share, true) +
                               " of plan" +
                               (last ? " · " + dateTime(last.at) : ""),
-                          remoteNote(w.remoteUsage),
+                          panel?.d.partialHermes != null
+                            ? "Partial estimate from verified local intervals · separate from the bar"
+                            : remoteNote(w.remoteUsage),
                         ]
                           .filter(Boolean)
                           .join(" · ") || (instance.revoked ? "Unavailable" : "Waiting for estimate")}

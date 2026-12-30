@@ -1,5 +1,5 @@
 import { Distribution, hermesPlanShare } from "../ui/Distribution.js";
-import { distribution, hermesEstimate } from "../distribution.js";
+import { distribution, hermesEstimate, panelUsage } from "../distribution.js";
 import { planComponents } from "../ui/Compact.js";
 import { simplePolicy } from "../ui/Settings.js";
 import { createElement } from "react";
@@ -23,7 +23,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { DEFAULT_POLICY, Ledger, subKey } from "../ledger.js";
 import { Guard } from "../guard.js";
-import { modelPanel, panelReading, withInsights } from "../insights.js";
+import { modelPanel, panelReading, partialHermesReading, withInsights } from "../insights.js";
 import { history } from "../history.js";
 import { Peer } from "../sync.js";
 import type { SharedRecord, SharedWindow } from "../types.js";
@@ -879,7 +879,89 @@ it("retains interval counters without claiming a zero when only Hermes worked", 
   peer.bindHermes(id, key);
   await peer.sync();
   expect(read(now).remoteUsage).toMatchObject({ tokens: 1000104, awaitingCalibration: true });
+  expect(read(now).remoteUsage?.preview).toBeUndefined();
   expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
+});
+
+it("prices Hermes independently from completed Mac intervals without modifying the submitted amounts", async () => {
+  const { ledger, peer, id, read, file, packets, hub, token, native } = await withHermes();
+  peer.bindHermes(id, key);
+  // BB wrote a row in the parent session. The native step belongs to a
+  // delegated run. Neither the session nor its price may be guessed.
+  ledger.ingest({
+    ...meta, id: "missing-model", threadId: "thread", session: hash("bb-sess"),
+    at: now - 1100, model: "unknown", tokens: 80000, input: 80000, output: 0,
+    cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  file("unmatched", events(now - 1100, 80000, null, { meter: 3 }), "bb");
+  native.exec("ALTER TABLE threads ADD COLUMN source TEXT");
+  native.prepare("UPDATE threads SET source=? WHERE id='unmatched'")
+    .run(JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: "bb-sess" } } }));
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const panel = () => panelReading(ledger, read(now), undefined, "owner");
+  const w = panel();
+  expect(w).toMatchObject({
+    split: "waiting", partialLocal: true, localEstimate: 1.5, used: null, personalUsed: null, blocked: false,
+    remoteUsage: { awaitingCalibration: true, preview: { at: now, total: 6, local: 1.5 } },
+  });
+  // Same weighted cost as the full calculation. Exclude the open interval,
+  // the unknown model and the unmatched step from the denominator.
+  const preview = w.remoteUsage!.preview!;
+  expect(w.sessions.find((s) => s.model === "unknown")?.portion).toBeUndefined();
+  expect(w.mac?.skipped).toBeGreaterThan(0);
+  expect(preview.hermes).toBeCloseTo(1.5 * (10 + 0.005 + 0.000002) / 102, 8);
+  expect(w.remoteUsage?.estimate).toBeUndefined();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
+  expect(JSON.stringify(packets)).not.toMatch(/"preview"|"partialHermes"|"remoteUsage"/);
+  const current = { w, now: Date.now(), hub: peer.connection() };
+  const d = panelUsage(current).d;
+  expect(d).toMatchObject({ me: 1.5, partialHermes: preview.hermes, others: null });
+  expect(hermesPlanShare({ ...current, d })).toBe(preview.hermes);
+  expect(hermesEstimate(current)).toBeUndefined();
+  for (const update of [
+    { start: w.start + 1 }, { total: 7 }, { asOf: now - 1 }, { stale: true }, { localEstimate: 1.6 }, { partialLocal: false },
+    { deviceShare: 50 }, { apps: { bb: 1, desktop: 0.5 } }, { remoteUsage: { ...w.remoteUsage!, unpriced: true } },
+  ]) expect(panelUsage({ ...current, w: { ...w, ...update } }).d).not.toHaveProperty("partialHermes");
+  for (const update of [
+    { admin: false }, { hermesQuota: undefined }, { error: "offline" }, { hermesUnavailable: true },
+    { reportsEnabled: false }, { reachable: false }, { hermes: [] }, { lastSync: now - 121000 },
+  ])
+    expect(panelUsage({ ...current, hub: { ...current.hub!, ...update } }).d).not.toHaveProperty("partialHermes");
+  expect(panelUsage({ ...current, now: now + 121000 }).d).not.toHaveProperty("partialHermes");
+  hub.hermes.upload(token, { events: [{
+    id: "4".repeat(64), provider: "openai-codex", model, kind: "main", at: now - 50,
+    input: 1000000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  }] });
+  await peer.sync();
+  expect(panel().remoteUsage!.preview!.hermes).toBeGreaterThan(preview.hermes);
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+  hub.hermes.upload(token, { events: [{
+    id: "5".repeat(64), provider: "openai-codex", model: "unpriced", kind: "main", at: now - 10,
+    input: 20000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  }] });
+  await peer.sync();
+  expect(panel().remoteUsage).toMatchObject({ unpriced: true, awaitingCalibration: true });
+  expect(panel().remoteUsage?.preview).toBeUndefined();
+  peer.bindHermes(id, null);
+  expect(panel().remoteUsage).toBeUndefined();
+});
+
+it("excludes incomplete and open bands from the Hermes sample and never guesses a zero", async () => {
+  const { peer, read, id } = await withHermes();
+  peer.bindHermes(id, key);
+  await peer.sync();
+  const w = read(now);
+  expect(w.remoteUsage?.estimate).toBeGreaterThan(0);
+  expect(w.remoteUsage?.preview).toBeUndefined();
+  const sample = (...bands: number[]) => ({
+    ...w, verifiedCosts: { ...w.verifiedCosts!, incomplete: new Set(bands) },
+  });
+  expect(partialHermesReading(sample(1), "Pro", 1)?.hermes).toBeCloseTo(0.25);
+  expect(partialHermesReading(sample(1, 5), "Pro", 1)).toBeUndefined();
+  expect(partialHermesReading(sample(), "Pro", 0)).toBeUndefined();
+  expect(partialHermesReading(sample(), "Pro", 1e6)).toBeUndefined();
+  expect(partialHermesReading({ ...w, verifiedCosts: undefined }, "Pro", 1)).toBeUndefined();
 });
 
 it("keeps priced amounts and identifies an unpriced Hermes model", async () => {
