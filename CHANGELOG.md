@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.15 — 2026-12-30
+
+- Shared Codex windows show current independent percentages even when one participant's report is missing a calibrated estimate. Verified Mac subtotals stay visible and are marked as partial. The footer keeps these percentages visible while the confirmed split is pending.
+- Separate estimates use the full plan as their denominator. When they exceed the provider reading, the dashboard flags the conflict and leaves the remainder unknown. These estimates do not control pauses or quota transfers.
+- The human-readable `status` command shows usage in percentages and labels partial estimates. JSON status keeps its existing fields.
+
+### Upgrade
+
+Update an existing Git installation with `bb plugin update quota-share-peers --range '^0.11.15'`. Keep the existing plugin ID and data. The update preserves history, settings and pairing. BB 0.52.0 or later is supported. Hermes stays at 1.0.1.
+
+Update the Hub to 0.11.15 to share separate estimates across devices. Rebuild it with the existing Compose project, settings and data volume. No new invitation or data migration is required. Older clients can continue to sync during the rollout. For the updated display, upgrade both clients and let them sync again.
+
+[Compare 0.11.14 with 0.11.15](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.14...v0.11.15)
+
 ## 0.11.14 — 2026-12-30
 
 ### Hermes and shared usage

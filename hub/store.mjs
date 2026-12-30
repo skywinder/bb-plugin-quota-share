@@ -800,15 +800,11 @@ export class Hub {
 
   // Only decorate the response. Keep usage(), grants and persisted counters
   // independent of a model's average cost on somebody else's device.
-  modelPreview(key, members, readings) {
+  modelPreview(key, members, readings, meter) {
     const pub = this.db.prepare("SELECT member,device FROM publications WHERE pool=? AND provider='codex'").get(key[0])
     if (!pub || / · (T\d+|W\d+-[a-f0-9]{16})$/.test(key[1])) return
     const anchor = readings.find(r => sameDevice(r,pub))
     if (!anchor) return
-    const plan = this.config(key[0])
-    const current = r => Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 &&
-      this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0').get(r.member,r.device)
-    if (!current(anchor)) return
     const sample = anchor.points == null && this.db.prepare(
       'SELECT costs FROM model_reference WHERE pool=? AND label=? AND reset=? AND seen=?'
     ).get(...key,anchor.seen)
@@ -819,17 +815,23 @@ export class Hub {
     for (const row of this.rows(key, pub.member)) {
       if (row.device !== pub.device || row.seen !== anchor.seen) return
       const subset = costs && costs.get(row.model)
+      if (subset) costs.delete(row.model)
       const used = costs ? subset?.points ?? 0 : row.used
       const tokens = subset ? subset.tokens : row.tokens
       if (used == null || tokens > row.tokens) return
       sum += used
       if (tokens && used > 0 && row.model !== 'unknown') rates.set(row.model,used / tokens)
     }
-    if (!(sum > 0 && sum <= anchor.meter) || (!costs && Math.abs(sum - anchor.points) > 1e-8)) return
+    const ceiling = Math.min(anchor.meter, meter)
+    if (!(sum > 0 && sum <= ceiling + 1e-9) || costs?.size ||
+      (!costs && Math.abs(sum - anchor.points) > 1e-8)) return
+    const publisher = members.find(m => m.member === pub.member)
+    publisher.independent = Math.min(sum, ceiling)
+    if (costs || anchor.partial) publisher.partialEstimate = true
     for (const m of members) {
       if (m.member === pub.member || m.independent != null || !m.tokens) continue
       const r = readings.find(r => r.member === m.member)
-      if (!r || r.points != null || !current(r) || Math.abs(r.meter - anchor.meter) > 1) continue
+      if (!r || r.points != null || Math.abs(r.meter - anchor.meter) > 1) continue
       const rows = this.rows(key, m.member)
       // Use Astra only for unlabelled Codex usage in this display preview.
       // Keep counters unchanged, and never substitute for a named model.
@@ -838,11 +840,10 @@ export class Hub {
       if (rows.some(x => x.device !== r.device || x.seen !== r.seen ||
         (x.tokens && !price(x)))) continue
       const points = rows.reduce((n,x) => n + (price(x) ?? 0) * x.tokens, 0)
-      if (points > 0 && points <= Math.min(r.meter,anchor.meter)) {
+      if (points > 0 && points <= Math.min(r.meter,ceiling)) {
         m.independent = points
         m.projected = true
         if (rows.some(x => x.tokens > 0 && assumed(x))) m.assumedAstra = true
-        members.find(x => x.member === pub.member).independent = sum
       }
     }
   }
@@ -861,12 +862,30 @@ export class Hub {
       const usage = this.usage(key, now)
       // An unmatched viewer may still see the provider meter. Never add
       // individual estimates to this reading or use it to grant quota.
-      const readings = this.db.prepare(`SELECT member,device,meter,points,partial,seen,tokens FROM estimates
+      const readings = this.db.prepare(`SELECT member,device,meter,points,partial,at,seen,tokens FROM estimates
         WHERE pool=? AND label=? AND reset=? AND meter IS NOT NULL AND seen>=? AND at BETWEEN ? AND ?`)
         .all(...key,now-FRESH,now-180000,now+RESET_JITTER)
         .filter(r=>usage.members.some(m=>m.member===r.member && r.seen===m.lastSeen && r.tokens===m.tokens))
       const latest = readings.sort((a,b)=>b.seen-a.seen)[0]
-      if (usage.split === 'waiting') this.modelPreview(key,usage.members,readings)
+      if (readings.length > 1 && usage.split === 'waiting') {
+        const plan = this.config(pool)
+        const paired = this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0')
+        const comparable = readings.filter(r =>
+          Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device) &&
+          Math.abs(r.at - latest.at) <= FRESH && Math.abs(r.meter - latest.meter) <= 1)
+        if (comparable.length > 1) {
+          // A current report can stand on its own when another member has
+          // only counters. Leave `used` and the grant calculation untouched.
+          for (const m of usage.members) {
+            const r = comparable.find(r => r.member === m.member)
+            if (!r || r.points == null || r.points > Math.min(r.meter,latest.meter) ||
+              (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
+            m.independent = r.points
+            if (r.partial) m.partialEstimate = true
+          }
+          this.modelPreview(key,usage.members,comparable,latest.meter)
+        }
+      }
       const preview = latest && usage.split === 'waiting' && readings.length === 1 &&
         !latest.partial && latest.points > 0 && latest.points < latest.meter &&
         usage.members.every(m=>m.member===latest.member || !m.lastSeen || m.lastSeen<now-FRESH)

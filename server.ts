@@ -186,6 +186,7 @@ const member = z.object({
   tokens: amount,
   used: nullable,
   independent: amount.optional(),
+  partialEstimate: z.boolean().optional(),
   projected: z.boolean().optional(),
   assumedAstra: z.boolean().optional(),
   previousShare: amount.optional(),
@@ -246,6 +247,7 @@ const compact = z.strictObject({
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
+        separateEstimates: z.boolean().optional(),
         assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
         memberTokens: amount.optional(),
@@ -264,6 +266,7 @@ const compact = z.strictObject({
                 tokens: amount.optional(),
                 cap: amount.optional(),
                 newActivity: z.boolean().optional(),
+                partialEstimate: z.boolean().optional(),
                 assumedAstra: z.boolean().optional(),
               })
               .strict(),
@@ -684,6 +687,7 @@ export default async function plugin(bb: BbPluginApi) {
             tokens: p.tokens,
             cap: p.cap,
             ...("newActivity" in p && p.newActivity && { newActivity: true }),
+            ...(!saved && p.used != null && p.partialEstimate && { partialEstimate: true }),
             ...(!saved && p.used != null && p.assumedAstra && { assumedAstra: true }),
           })),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ name, color, used, cap }) => ({
@@ -697,6 +701,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...windowSummary.parse(w),
           ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
           ...(reportState && { tokenReportState: reportState }),
+          ...(!saved && "separateEstimates" in d && d.separateEstimates && { separateEstimates: true }),
           ...("assumedAstra" in d && d.assumedAstra === true && { assumedAstra: true }),
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
@@ -720,7 +725,7 @@ export default async function plugin(bb: BbPluginApi) {
           action: w.policy.action ?? "wait",
           partial:
             !!w.partialLocal ||
-            w.members.some((m) => m.projected) ||
+            w.members.some((m) => m.projected || m.partialEstimate) ||
             !!w.incomplete ||
             (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",

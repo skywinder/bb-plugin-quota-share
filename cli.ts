@@ -1,4 +1,5 @@
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { distribution } from "./distribution.js";
 import { history } from "./history.js";
 import type { Ledger } from "./ledger.js";
 import type { Dashboard, Stat } from "./types.js";
@@ -97,6 +98,8 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
             const lines = windows.map((w, i) => {
               const row = data.windows[i];
               const apps = !row.stale && !data.hub?.error ? row.apps : undefined;
+              const pending = row.split === "waiting" ? distribution({ w: row, now: data.now, hub: data.hub }) : undefined;
+              const estimate = pending?.me ?? w.localEstimate;
               return [
                 w.provider,
                 w.plan,
@@ -104,12 +107,14 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 "plan " + percent(row.latestTotal ?? w.total),
                 apps
                   ? "this device " + portionPercent(apps.bb + apps.desktop, true)
-                  : (w.localEstimate != null
-                      ? "local estimate "
+                  : (estimate != null
+                      ? row.partialLocal || row.members.some((m) => m.member === data.hub?.member && m.partialEstimate)
+                        ? "partial estimate "
+                        : "personal estimate "
                       : w.source === "budget"
                         ? "my budget "
                         : "my usage ") +
-                    percent(w.localEstimate ?? w.personalUsed, w.source !== "budget") +
+                    percent(estimate ?? w.personalUsed, w.source !== "budget") +
                     " of " +
                     percent(w.cap),
                 apps?.hermes != null && "Hermes " + portionPercent(apps.hermes, true),
@@ -123,14 +128,6 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                   : w.estimate?.method === "observed"
                     ? "observed rate"
                     : null,
-                count(w.tokens) + " tokens",
-                w.mac &&
-                  "BB " +
-                    count(w.mac.bbTokens) +
-                    " · Codex outside BB " +
-                    (w.mac.checkedAt ? count(w.mac.desktopTokens) : "—") +
-                    " · " +
-                    w.mac.status,
                 resetIn(w.end, data.now),
                 w.incomplete && "partial",
                 w.stale && "stale",

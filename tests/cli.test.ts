@@ -8,7 +8,7 @@ const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const fn of dispose.splice(0)) await fn();
 });
-function fixture() {
+function fixture(panel?: (data: Dashboard) => Dashboard) {
   const { bb, harness } = createFakePluginHost({ pluginId: "quota-share-peers" });
   dispose.push(() => harness.lifecycle.dispose());
   const ledger = new Ledger(bb.storage.database());
@@ -55,7 +55,7 @@ function fixture() {
       error: "secret",
     },
   });
-  registerCli(bb, ledger, snapshot);
+  registerCli(bb, ledger, snapshot, panel ? () => panel(snapshot()) : snapshot);
   return { harness, ledger };
 }
 
@@ -94,6 +94,27 @@ it("prints only local quota fields and never mutates history", async () => {
     expect(run.stdout).not.toMatch(/private|@|secret|[\da-f]{20,}|\/Users/);
   }
   expect(ledger.db.serialize()).toEqual(before);
+});
+
+it("labels a partial current percentage while keeping the machine status unconfirmed", async () => {
+  const { harness } = fixture((data) => {
+    const [row] = data.windows;
+    return {
+      ...data,
+      hub: { ...data.hub!, error: null },
+      windows: [{
+        ...row, shared: true, split: "waiting", personalUsed: null, localEstimate: 3.5, partialLocal: true,
+        members: [{
+          member: data.hub!.member, cap: 50, tokens: row.tokens, used: null, lastSeen: data.now, models: [],
+        }],
+      }],
+    };
+  });
+  const status = await harness.runCli(["status"]);
+  expect(status.stdout).toContain("partial estimate ≈3.5% of 50%");
+  expect(status.stdout).not.toContain(" tokens");
+  const structured = await harness.runCli(["status", "--json"]);
+  expect(JSON.parse(structured.stdout).windows[0].personalUsed).toBeNull();
 });
 
 it("defaults to seven days, sums across sessions once, and restricts the history range", async () => {

@@ -336,6 +336,7 @@ type BarReading = Pick<
   | "hermesTokens"
   | "hermesEstimate"
   | "tokenReportState"
+  | "separateEstimates"
 >;
 export function barBreakdown(
   w: Row,
@@ -355,6 +356,7 @@ export function barBreakdown(
   if (
     !w.shared ||
     reading.tokenReportState != null ||
+    reading.separateEstimates ||
     savedAt != null ||
     w.source === "budget" ||
     w.split === "incompatible" ||
@@ -551,7 +553,7 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
     ...(w.peers ?? []).flatMap((p) =>
       item(
         p.color,
-        p.name + (p.assumedAstra ? " · Astra assumed" : ""),
+        p.name + (p.assumedAstra ? " · Astra assumed" : p.partialEstimate ? " (partial)" : ""),
         p.newActivity ? null : p.used,
         p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : "Pending",
       ),

@@ -262,7 +262,10 @@ function Details({
               ) : (
                 <span>
                   {m.independent != null && (
-                    <small>Separate estimate {percent(m.independent, true)} · </small>
+                    <small>
+                      {m.partialEstimate ? "Partial estimate " : "Separate estimate "}
+                      {percent(m.independent, true)} ·
+                    </small>
                   )}
                   {m.previousShare != null && (
                     <small>Previous share {percent(m.previousShare, true)} · </small>

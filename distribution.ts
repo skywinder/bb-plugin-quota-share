@@ -233,12 +233,15 @@ export function distribution({ w, now, hub }: Props) {
         me: mine,
         peers: estimates,
         others: null,
+        separateEstimates: true,
         note:
           sum > total + 1e-9
             ? "Separate estimates exceed the plan reading"
-            : w.members.some((m) => m.projected && preview(m) != null)
-              ? "Estimated from matching models"
-              : "Separate estimates",
+            : (w.partialLocal && mine === local) || w.members.some((m) => m.partialEstimate && preview(m) != null)
+              ? "Separate estimates · partial coverage"
+              : w.members.some((m) => m.projected && preview(m) != null)
+                ? "Estimated from matching models"
+                : "Separate estimates",
         ...(me != null && own.projected && { assumedAstra: !!own.assumedAstra }),
       };
     }
@@ -251,7 +254,8 @@ export function distribution({ w, now, hub }: Props) {
           local,
           false,
         ),
-        others: total - local,
+        others: w.partialLocal && peers.some((p) => p.tokens > 0 && aligned(w, now, p)) ? null : total - local,
+        ...(w.partialLocal && { separateEstimates: true }),
       };
     }
   }

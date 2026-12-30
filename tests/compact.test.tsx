@@ -343,6 +343,20 @@ it("uses the same activity estimate in the badge and footer when reports conflic
   expect(badge(data([{ ...disputed, tokenReportState: "delayed" }]))?.text).toBe("≈36%");
 });
 
+it("keeps separate current estimates visible while the confirmed split waits", () => {
+  const row = {
+    ...disputed, total: 42, me: 1.25, separateEstimates: true,
+    peers: [{ ...disputed.peers![0], used: 42, partialEstimate: true }],
+  };
+  for (const folded of [true, false]) {
+    const html = text(render([row], folded));
+    expect(html).toContain("Me ≈1.3%");
+    expect(html).toContain("P1 (partial) ≈42%");
+    expect(html).not.toContain("Plan by activity");
+  }
+  expect(badge(data([row]))?.label).toContain("Mine ≈1.3%");
+});
+
 it("shows one plan-based legend when member prices conflict or are missing", () => {
   for (const folded of [true, false]) {
     for (const [me, used] of [

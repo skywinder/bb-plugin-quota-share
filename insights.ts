@@ -169,7 +169,11 @@ export function modelReference(w: LocalWindow, plan: string) {
 export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow, member?: string) {
   if (
     member &&
-    w.waitingAlone &&
+    (w.waitingAlone ||
+      (w.shared &&
+        w.policy.shareCalibrated &&
+        w.policy.shareDesktop &&
+        w.members.some((m) => m.member !== member && m.lastSeen != null))) &&
     w.split === "waiting" &&
     w.mac?.checkedAt &&
     w.localEstimate == null &&

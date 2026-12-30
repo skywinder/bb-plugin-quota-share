@@ -901,6 +901,40 @@ test('publisher can report verified model subtotals while both complete estimate
   assert.equal(read().members[0].projected,undefined)
 })
 
+test('mixed-version reports keep separate current estimates when the publisher cannot calibrate', t => {
+  const {hub, desktop, mac, advance} = setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:80,devices:{desktop:100}},friend:{cap:20,devices:{mac:100}}})
+  const report = {...week, tokens:200, scale:'a'.repeat(16), meter:42, at:start, partial:false}
+  // The old client sends a complete estimate with no model reference.
+  const guest = {records:[record(1.25,200)], reports:[{...report, points:1.25}]}
+  const owner = {
+    records:[record(null,800)],
+    reports:[{...report, points:null, tokens:800, partial:true,
+      reference:[{model:'m1',tokens:400,points:20}]}],
+    catalog:[{pool:'codex',provider:'codex'}],
+  }
+  hub.sync(desktop,owner)
+  const read = () => find(hub.sync(mac,guest))
+  const row = read()
+  assert.equal(row.meter,42)
+  assert.equal(row.split,'waiting')
+  assert.deepEqual(row.members.map(({used,independent,partialEstimate}) =>
+    [used,independent,partialEstimate]),[[null,1.25,undefined],[null,20,true]])
+  assert.deepEqual(find(hub.sync(desktop,owner)).members, row.members)
+  assert.deepEqual(hub.usage(['codex','7d',week.end],start).members.map(m=>m.used),[null,null])
+  assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
+
+  const missing = {...owner, reports:[{...report,points:null,tokens:800,partial:true}]}
+  const next = find(hub.sync(desktop,missing))
+  assert.deepEqual(next.members.map(m=>m.independent),[1.25,undefined])
+  missing.reports[0].meter = 45
+  assert.deepEqual(find(hub.sync(desktop,missing)).members.map(m=>m.independent),[undefined,undefined])
+  missing.reports[0].meter = 42
+  advance(120001)
+  missing.reports[0].at += 120001
+  assert.deepEqual(find(hub.sync(desktop,missing)).members.map(m=>m.independent),[undefined,undefined])
+})
+
 for (const label of ['unknown','auto','default','gpt-6.3-astra']) test('reverse-link Astra preview preserves label and marks assumptions: '+label, t => {
   const {hub,desktop,mac} = setup(t,{HUB_ADMIN:'me/desktop'})
   const {pool,code} = hub.offer(mac,{pool:null,member:'me'})

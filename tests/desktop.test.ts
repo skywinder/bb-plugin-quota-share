@@ -1737,6 +1737,74 @@ it("only shares verified model subtotals for display with calibrated reporting e
   });
 });
 
+it("keeps a verified local subtotal visible after an older peer sends a current percentage", async () => {
+  const { ledger, file, read, peer, packets, hub, friend } =
+    await sharedBands(true);
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  file(
+    "unrated",
+    events(now - 1500, 80000, "composer", { model: "unrated", meter: 3 }),
+  );
+  await ledger.desktop.refresh();
+  hub.sync(friend, {
+    records: [
+      {
+        pool: "codex",
+        window: "Weekly limit",
+        end,
+        model,
+        seq: 1,
+        tokens: 100,
+        used: 1.25,
+      },
+    ],
+    reports: [
+      {
+        pool: "codex",
+        window: "Weekly limit",
+        end,
+        tokens: 100,
+        scale: "a".repeat(16),
+        meter: 6,
+        at: now,
+        partial: false,
+        points: 1.25,
+      },
+    ],
+  });
+  await peer.sync();
+  const w = read(now);
+  expect(w.waitingAlone).toBeUndefined();
+  expect(w).toMatchObject({
+    split: "waiting",
+    personalUsed: null,
+    blocked: false,
+  });
+  const panel = panelReading(ledger, w, undefined, "owner");
+  expect(panel).toMatchObject({
+    partialLocal: true,
+    localEstimate: 1.5,
+    personalUsed: null,
+    blocked: false,
+  });
+  expect(distribution({ w: panel, now: Date.now(), hub: peer.connection() })).toMatchObject(
+    {
+      me: 1.5,
+      peers: [{ used: 1.25 }],
+      others: null,
+    },
+  );
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+  expect(
+    panelReading(
+      ledger,
+      { ...w, policy: { ...w.policy, shareCalibrated: false } },
+      panel,
+      "owner",
+    ).localEstimate,
+  ).toBeUndefined();
+});
+
 it.each(["other model", "missing native ID"])(
   "does not credit a deduplicated BB row with %s",
   async (kind) => {

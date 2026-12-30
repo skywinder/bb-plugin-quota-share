@@ -56,6 +56,7 @@ export const splits = ["waiting", "incompatible", "partial", "weighted"] as cons
 export type Split = (typeof splits)[number];
 export type Member = {
   independent?: number;
+  partialEstimate?: boolean;
   projected?: boolean;
   assumedAstra?: boolean;
   previousShare?: number;
@@ -402,6 +403,7 @@ export type CompactWindow = Pick<
   partial: boolean;
   budgetWeighted: boolean;
   estimated: boolean;
+  separateEstimates?: boolean;
   assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
@@ -419,6 +421,7 @@ export type CompactWindow = Pick<
     tokens?: number;
     cap?: number;
     newActivity?: boolean;
+    partialEstimate?: boolean;
     assumedAstra?: boolean;
   })[];
   // Unattributed usage after the displayed shares, including local estimates.
