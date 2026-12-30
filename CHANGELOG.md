@@ -5,6 +5,7 @@
 ### Hermes and shared usage
 
 - A separate Hermes profile now distinguishes an agent waiting for its first check-in, an online agent with no recorded requests in seven days, and an offline agent. If BB loses contact with the Hub, you can still see the last known check-in.
+- When a linked Hermes agent has yet to check in or has gone offline, an empty report leaves its share pending. Confirmed zero usage and previously measured activity remain visible.
 - **Friends** and **Last reports** distinguish a device’s connection from its usage. Someone can be online with no report for the current period. A confirmed **0%** stays visible. The **Others** explanation clarifies why the remaining usage cannot identify a person.
 - The plugin ZIP includes the Codex audit self-test. Both package builds run it after extraction. The Hermes guide describes the seven-day activity indicator and the 30-day request count and model breakdown.
 

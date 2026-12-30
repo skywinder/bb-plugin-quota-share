@@ -1207,9 +1207,14 @@ export class Peer {
                 // Only price the known subset. An unknown model isn't a
                 // measured zero and also cannot invalidate BB's own share.
                 if (!unpriced || cost > 0) {
-                  apps.hermes = (cost * points) / w.weighted;
                   apps.hermesTokens = tokens;
-                  points += apps.hermes;
+                  // An empty period can still have queued work on a silent
+                  // agent. Keep local points and any known Hermes subtotal.
+                  const estimate = (cost * points) / w.weighted;
+                  if (!silent || estimate > 0) {
+                    apps.hermes = estimate;
+                    points += estimate;
+                  }
                 }
               } else if (tokens > 0 || silent) {
                 unmeasuredRemote = true;

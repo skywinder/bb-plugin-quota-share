@@ -542,7 +542,7 @@ function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]
           local,
         )
       : []),
-    ...(hermes != null || (!folded && (w.hermesTokens ?? 0) > 0 && !w.savedAt)
+    ...(hermes != null || (!folded && w.hermesTokens != null && !w.savedAt)
       ? item("aq-source-2", "Hermes", hermes)
       : []),
     ...(w.peers ?? []).flatMap((p) =>

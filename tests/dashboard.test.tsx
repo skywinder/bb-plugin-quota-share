@@ -846,6 +846,18 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   expect(plain(render({ hub: paired, windows: [window] }, true))).toContain("Paired · waiting for agent");
   const offline = { ...linked, hermes: [{ ...linked.hermes[0], lastSeen: now - 121000 }] };
   expect(plain(render({ hub: offline, windows: [window] }, true))).toContain("Offline · Last seen");
+  const empty = {
+    ...window,
+    apps: { bb: 20, desktop: 4 },
+    remoteUsage: { tokens: 0, unpriced: false, awaitingCalibration: false },
+  };
+  for (const hub of [paired, offline]) {
+    const data = { hub, windows: [empty] };
+    expect(plain(render(data, true))).toContain("Waiting for estimate");
+    expect(plain(render(data))).toContain("Hermes Pending");
+  }
+  const zero = { ...empty, apps: { ...empty.apps, hermes: 0 } };
+  expect(plain(render({ hub: linked, windows: [zero] }, true))).toContain("0% of plan");
   const revoked = { ...linked, hermes: [{ ...linked.hermes[0], revoked: true }] };
   expect(plain(render({ hub: revoked, windows: [window] }, true))).toContain("Remove from quota");
   const noRate = { ...window, remoteUsage: { tokens: 100, awaitingCalibration: true, unpriced: false } };

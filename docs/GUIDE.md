@@ -172,7 +172,9 @@ The optional BB history preview looks back up to eight days, bounded by the sele
 
 Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
 
-Each profile starts separately. **Waiting for agent** means the Hub has yet to receive its first check-in. **Online · No usage in 7 days** means the agent has checked in recently and the Hub has recorded no requests in that period. Expand a profile in **Usage** for the measured request count and each model’s share of recorded activity over the last 30 days.
+Each profile starts separately. **Waiting for agent** means the Hub has yet to receive its first check-in. **Online · No usage in 7 days** means the agent has checked in recently and the Hub has recorded no requests in that period.
+
+Expand a profile in **Usage** for its measured request count over 30 days. The table lists up to 12 provider and model pairs with the most activity. Each percentage uses all token activity recorded for that profile over those 30 days. If some pairs fall outside the list, the visible shares can add up to less than 100%.
 
 To include one remote agent in your share, enable calibrated reporting for a shared Codex account, then choose it under **Settings → Hermes**. Check that the agent uses the same account and its activity is absent from your Mac log. A missing local calibration delays the combined percentage. Open **Usage → Details** for the model breakdown. See [how the estimate works](MEASUREMENT.md#hermes-and-the-shared-codex-quota).
 

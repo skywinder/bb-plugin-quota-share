@@ -1,4 +1,4 @@
-import { Distribution } from "../ui/Distribution.js";
+import { Distribution, hermesPlanShare } from "../ui/Distribution.js";
 import { distribution, hermesEstimate } from "../distribution.js";
 import { planComponents } from "../ui/Compact.js";
 import { createElement } from "react";
@@ -1191,6 +1191,46 @@ it("does not arm a BB hold from a large calibrated Hermes share, even across unl
   expect(withInsights(ledger, ledger.windows(now + 1, "owner")[0], false, combined).blocked).toBe(false);
   await peer.sync();
   expect(read(now + 1).blocked).toBe(false);
+});
+
+it.each(["never", "expired", "online", "revoked"])(
+  "only displays a zero for an empty Hermes period when confirmed (%s)",
+  async (state) => {
+    const { peer, hub, owner, read, packets } = await withHermes(true);
+    const token = "Z".repeat(43);
+    const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Empty" }).code, token });
+    if (state === "online") hub.hermes.upload(token, { events: [] });
+    if (state === "expired")
+      hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 130000, id);
+    await peer.sync();
+    peer.bindHermes(id, key);
+    if (state === "revoked") await peer.revokeHermes(id);
+    await peer.sync();
+    const confirmed = state === "online" || state === "revoked";
+    const w = read(Date.now());
+    const props = { w, now: Date.now(), hub: peer.connection() };
+    const view = { ...props, d: distribution(props) };
+    expect(packets.at(-1)).toMatchObject({ reports: [{ points: 1.5, partial: !confirmed }] });
+    expect(w.blocked).toBe(false);
+    expect(w.remoteUsage?.tokens).toBe(0);
+    expect(w.remoteUsage?.estimate).toBe(confirmed ? 0 : undefined);
+    expect(hermesPlanShare(view)).toBe(confirmed ? 0 : undefined);
+    const text = renderToStaticMarkup(createElement(Distribution, view))
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ");
+    expect(text).toContain(confirmed ? "Hermes 0%" : "Hermes Pending");
+  },
+);
+
+it("keeps the measured Hermes subtotal when a heartbeat expires", async () => {
+  const { peer, hub, id, packets, read } = await withHermes(true);
+  peer.bindHermes(id, key);
+  hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 130000, id);
+  await peer.sync();
+  await peer.sync();
+  const w = read(Date.now());
+  expect(w.remoteUsage?.estimate).toBeCloseTo(0.123);
+  expect(packets.at(-1)).toMatchObject({ reports: [{ points: expect.closeTo(1.623), partial: true }] });
 });
 
 it.each([true, false])("protects admission with a silent agent (idle Mac: %s)", async (idle) => {

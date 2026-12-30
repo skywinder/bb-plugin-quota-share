@@ -93,6 +93,13 @@ it("shows apps within my quota and never stacks them on top of my total", () => 
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
+it("distinguishes an empty Hermes counter from a confirmed zero in the expanded summary", () => {
+  const w = { ...codex, shared: true, total: 20, me: 12, others: 8, hermesTokens: 0 };
+  expect(text(render([w]))).toContain("Hermes Pending");
+  expect(text(render([{ ...w, hermesEstimate: 0 }]))).toContain("Hermes 0%");
+  expect(text(render([{ ...w, savedAt: now - 1000 }]))).not.toContain("Hermes Pending");
+});
+
 it("keeps guest agents outside my quota and omits them when folded", () => {
   const snapshot = {
     ...data([codex]),
@@ -400,7 +407,7 @@ it("uses activity for incomplete prices and keeps a complete split within meter 
     const rounded = render([{ ...row, me: 12, peers: [{ ...row.peers[0], used: 8.3 }] }], folded);
     expect(rounded).not.toContain("Plan by activity");
     expect(rounded).toContain('class="aq-p1" title="P1 ≈8.3%"');
-    expect(text(rounded)).toContain("Me ≈12% P1 ≈8.3%");
+    expect(text(rounded)).toContain(folded ? "Me ≈12% P1 ≈8.3%" : "Me ≈12% Hermes Pending P1 ≈8.3%");
   }
 });
 

@@ -4,7 +4,7 @@ This plugin sends token usage from one Hermes profile to an Astra Quota Share Hu
 
 ## Update an existing profile
 
-This package is version 1.0.1 of the Hermes plugin for Quota Share 0.11.1. Update the Hub first. Back up the plugin and its data. Replace only the files under `plugins/astra-quota-share/` and leave `plugin-data/astra-quota-share/` untouched. Restart the gateway when idle and check `connect.py status` in the same profile. No new invitation is needed.
+The Hermes plugin has its own version, 1.0.1. The ZIP filename follows the Quota Share release version. Update the Hub first. Back up the plugin and its data. Replace only the files under `plugins/astra-quota-share/` and leave `plugin-data/astra-quota-share/` untouched. Restart the gateway when idle and check `connect.py status` in the same profile. No new invitation is needed.
 
 ## Install and connect
 
@@ -28,4 +28,5 @@ If you lost the response after pairing, retry `connect` with the same link and p
 - Successful model attempts with token counters reported through Hermes Agent's [API request hooks](https://hermesagent.com/docs/user-guide/features/hooks). Requires `post_api_request`. Auxiliary work is included when Hermes provides `post_auxiliary_call` with token counts. Provider paths that omit usage, including some streamed auxiliary calls, are outside coverage.
 - The Hub receives the timestamp, provider, model, request category, hashed event identifier and token buckets. Provider and model labels containing an email address or URL are replaced with `unknown`. The plugin sends no conversations, user or session names, tool data, paths or provider credentials. The Hub labels the source using its name from the invite.
 - Capture starts after pairing and enabling the plugin. Pending events are kept in SQLite through restarts and Hub outages. The Hub deduplicates retransmissions and retains history when an agent disconnects.
-- In **Usage**, the Hub administrator can see whether a separate profile has reported activity in the last 7 days. Expand the profile to see the number of measured requests over 30 days and each provider and model’s percentage of recorded token activity during that time. **Online** refers to a recent heartbeat. An agent can be online without making a request.
+- In **Usage**, the Hub administrator can see whether a separate profile has reported activity in the last 7 days. **Online** means the agent checked in recently, even if it made no requests.
+- Expand a profile to see its measured request count over 30 days and up to 12 provider and model pairs with the most activity. Each percentage uses the profile’s total recorded token activity over those 30 days, including pairs outside the list.
