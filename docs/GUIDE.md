@@ -182,7 +182,7 @@ To include one remote agent in your share, enable calibrated reporting for a sha
 
 ## Updating a shared installation
 
-Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows `quota-share-peers@0.11.17` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
+Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows the expected version of `quota-share-peers` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 

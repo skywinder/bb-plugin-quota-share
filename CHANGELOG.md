@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.18 — Branch build
+
+- Quota Share groups local automatic usage updates from the same page. In a test with three quota windows, 30 updates took 3 full recalculations instead of 34. Fixed budgets and saved rates still trigger a check for each event.
+- The dashboard skips duplicate refreshes and reuses open history while the data is unchanged. The next 30-second check picks up events from a host whose clock is slightly ahead.
+- The plugin no longer writes a second record per turn or offers a preview of activity before installation. The 7-day and 30-day history views and BB Provider Usage remain available.
+- Saved manual rates still apply. You can cancel an unfinished measurement in Settings. Starting and finishing new manual measurements are no longer supported.
+
+### Upgrade
+
+Build this branch with `npm ci` and `npm run release:local`. Extract `release/Quota-Share-0.11.18.zip` to a permanent folder and run `bb plugin install "$PWD"` inside `bb-plugin-quota-share-peers`. Keep the existing installation to preserve history, settings and pairing. Reopen the panel after updating. No Hub or Hermes upgrade is required.
+
+[Compare 0.11.17 with the 0.11.18 branch](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.17...release/0.11.18)
+
 ## 0.11.17 — 2026-12-31
 
 - The compact widget and dashboard show one colored breakdown of plan usage. A small clock marks a saved value. Hover for its timestamp.
