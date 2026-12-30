@@ -404,7 +404,7 @@ export type CompactWindow = Pick<
   budgetWeighted: boolean;
   estimated: boolean;
   separateEstimates?: boolean;
-  estimateConflict?: boolean;
+  normalized?: boolean;
   ownPartialEstimate?: boolean;
   assumedAstra?: boolean;
   // Shares in points of the plan, checked against the current reading.

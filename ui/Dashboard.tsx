@@ -14,7 +14,7 @@ import {
   AppList,
   Glyph,
   IconButton,
-  barBreakdown,
+  barParts,
   separateHermes,
   UsageBar,
   remaining,
@@ -23,10 +23,10 @@ import {
   priority,
   periodName,
   providerName,
-  ActivityLegend,
+  SavedMark,
 } from "./Compact.js";
 import { Distribution, hermesPlanShare } from "./Distribution.js";
-import { activityReportState, hermesEstimate, panelUsage, person } from "../distribution.js";
+import { activityReportState, panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -160,7 +160,7 @@ function HistoryView({
   );
 }
 
-function MacUsage({ w }: { w: QuotaWindow }) {
+function MacUsage({ w, scale }: { w: QuotaWindow; scale: number }) {
   const mac = w.mac;
   if (!mac) return null;
   const approximate = w.source !== "budget";
@@ -169,7 +169,7 @@ function MacUsage({ w }: { w: QuotaWindow }) {
     <tr>
       <th scope="row">{label}</th>
       <td>
-        <strong>{portionPercent(value, approximate)}</strong>
+        <strong>{portionPercent(value == null ? null : value * scale, approximate)}</strong>
       </td>
     </tr>
   );
@@ -208,7 +208,7 @@ function Details({
   const budget = w.source === "budget";
   const { d, saved } = panelUsage({ w, now: data.now, hub: data.hub });
   const personalUsed = budget ? w.personalUsed : saved ? null : d.me;
-  const apps = saved ? saved.apps : w.apps;
+  const { apps } = d;
   const linked = separateHermes(d.me, apps);
   return (
     <div className="qs-detail flow">
@@ -263,8 +263,8 @@ function Details({
                 <span>
                   {m.independent != null && (
                     <small>
-                      {m.partialEstimate ? "Partial estimate " : "Separate estimate "}
-                      {percent(m.independent, true)} ·
+                      {m.partialEstimate ? "Partial estimate " : "Estimate "}
+                      {percent(m.independent * d.scale, true)} ·
                     </small>
                   )}
                   {m.previousShare != null && (
@@ -275,7 +275,7 @@ function Details({
                   )}
                   {m.used !== null && (
                     <strong>
-                      {percent(m.used, w.source !== "budget")}
+                      {percent(m.used * d.scale, w.source !== "budget")}
                       {w.source === "budget" ? " of budget" : ""} ·{" "}
                     </strong>
                   )}
@@ -326,7 +326,7 @@ function Details({
         </>
       ) : (
         <>
-          {!apps && <MacUsage w={w} />}
+          {!apps && <MacUsage w={w} scale={d.scale} />}
           {data.hub?.hermes && data.hub.hermesQuota?.subscription === w.subscription && (
             <HermesUsage
               data={data}
@@ -340,6 +340,7 @@ function Details({
               provider={w.provider}
               policy={w.policy}
               personalUsed={personalUsed}
+              scale={d.scale}
               budget={budget}
               sessions={w.sessions}
               models={w.models}
@@ -385,7 +386,7 @@ function SubscriptionRow({
   const title = hint ? name + " · " + hint : name;
   const stale = (!!w.asOf && (w.stale || now - w.asOf > 180000)) || (w.end !== null && w.end <= now);
   const { d, saved } = panelUsage({ w, now, hub });
-  const apps = saved ? saved.apps : w.apps;
+  const { apps } = d;
   const total = saved?.total ?? (stale ? null : w.total);
   const latestTotal =
     !stale && saved && w.total != null && w.total > saved.total
@@ -395,32 +396,16 @@ function SubscriptionRow({
         : undefined;
   const current = latestTotal ?? total;
   const reportState = activityReportState({ w, now, hub });
-  const bar = barBreakdown(w, now, {
-    me: d.me,
-    selfName: hub?.selfName,
-    peers: d.peers,
-    apps,
-    savedAt: saved?.at,
-    memberTokens: d.localTokens,
-    tokenReportState: reportState,
-    estimateConflict: !saved && "estimateConflict" in d && d.estimateConflict,
-    hermesTokens: w.remoteUsage?.tokens,
-    hermesEstimate: saved ? undefined : hermesEstimate({ w, now, hub }),
-  });
-  const note = (w.modelEstimate && d.others == null) || d.note.includes("exceed") ? d.note : undefined;
+  const parts = w.source === "budget" ? [] : barParts(d);
   const delayed = reportState === "delayed" && !stale;
-  const status = delayed
-    ? [note, "Reports delayed"].filter(Boolean).join(" · ")
-    : note ?? readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
-  const reading =
-    (saved || status) &&
-    [
-      saved && "Last reading · " + dateTime(saved.at),
-      latestTotal != null && "Plan now " + percent(latestTotal),
-      hub?.error ? "Sync unavailable" : status,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const note = w.modelEstimate && d.others == null ? d.note : undefined;
+  const reading = hub?.error && w.shared
+    ? "Sync unavailable"
+    : saved || d.scale < 1
+      ? undefined
+      : delayed
+        ? [note, "Reports delayed"].filter(Boolean).join(" · ")
+        : note ?? readingStatus(w, now, !!w.policy.pool && d.me == null, checked);
   const blocked = windows.find((x) => x.blocked && (!x.end || x.end > now));
   const tone =
     blocked || (current ?? 0) >= 100 ? "danger" : w.warning || (current ?? 0) >= 85 ? "warn" : "good";
@@ -464,10 +449,11 @@ function SubscriptionRow({
             </b>
           )}
           {stale && !saved && <b className="warn">Stale</b>}
+          {saved && <SavedMark at={saved.at} />}
           {reading && (
             <span className="qs-reading" role="status">
               <small>{reading}</small>
-              {!saved && <Info label="Reading status">{reading}</Info>}
+              <Info label="Reading status">{reading}</Info>
             </span>
           )}
         </div>
@@ -483,18 +469,12 @@ function SubscriptionRow({
         total={total}
         latestTotal={latestTotal}
         selfName={hub?.selfName}
-        {...bar}
-        attributed={!bar.activity && d.others !== null}
+        parts={parts}
+        attributed={d.others !== null}
         cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
-      {bar.activity && (
-        <>
-          <ActivityLegend activity={bar.activity} />
-          <small>Plan estimates</small>
-        </>
-      )}
       <div className="line">
         <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} />
         <button
@@ -509,7 +489,7 @@ function SubscriptionRow({
         </button>
       </div>
       {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
-      {remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
+      {open && remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
       {open && children(w)}
     </section>
   );

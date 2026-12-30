@@ -9,6 +9,7 @@ import * as insights from "../insights.js";
 import type { CompactSnapshot, Dashboard } from "../types.js";
 import { UsageGrid } from "../ui/Compact.js";
 import { DashboardView } from "../ui/Dashboard.js";
+import { dateTime } from "../ui/format.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -554,7 +555,7 @@ it("includes missing seats and the same provisional balance in the rail and dash
   expect(JSON.stringify(dash)).not.toContain("meterCosts");
 });
 
-it("marks a newer local turn ineligible for the footer and badge activity split", async () => {
+it("marks a local turn newer than the provider poll in the compact snapshot", async () => {
   const { bb, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
   vi.setSystemTime(now + 100);
@@ -578,7 +579,7 @@ it("marks a newer local turn ineligible for the footer and badge activity split"
 });
 
 it.each([false, true])(
-  "projects peer activity only after a covering provider poll (polled = %s)",
+  "reports whether the provider poll covers peer activity (polled = %s)",
   async (polled) => {
     const { bb, ledger, read, now } = fixture();
     ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
@@ -1048,7 +1049,7 @@ it.each(["fresh", "delayed"] as const)(
   },
 );
 
-it.each([false, true])("gives the compact row and dashboard identical conflict bars with reversed roles %s", async (owner) => {
+it.each([false, true])("normalizes the same bar on both panels across provider polls (owner %s)", async (owner) => {
   const { bb, harness, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
   const [w] = ledger.windows(now);
@@ -1068,31 +1069,36 @@ it.each([false, true])("gives the compact row and dashboard identical conflict b
   await plugin(bb);
   const compact = await read();
   const rail = compact.windows.find((row) => row.id === w.id)!;
-  expect(rail).toMatchObject({ separateEstimates: true, estimateConflict: true, others: null });
+  const ratio = 78 / (78 + 1.5);
+  expect(rail).toMatchObject({ total: 78, normalized: true, others: null, blocked: false, cap: owner ? 80 : 20 });
+  expect(rail.me).toBeCloseTo((owner ? 78 : 1.5) * ratio);
+  expect(rail.peers?.[0].used).toBeCloseTo((owner ? 1.5 : 78) * ratio);
+  expect(rail).not.toHaveProperty("estimateConflict");
   const dashboard = await harness.callRpc("dashboard") as Dashboard;
+  expect(dashboard.windows.find((row) => row.id === w.id)).toMatchObject({
+    total: 78, personalUsed: null, split: "waiting",
+    members: [{ independent: 78, used: null }, { independent: 1.5, used: null }],
+  });
   const renderDetail = (data: Dashboard) => renderToStaticMarkup(createElement(DashboardView, {
     data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
   }));
   const renderCompact = (row: typeof rail) => renderToStaticMarkup(createElement(UsageGrid, {
     windows: [row], now: compact.now, onSelect: () => {}, folded: true,
   }));
-  const detail = renderDetail(dashboard);
-  const compactHtml = renderCompact(rail);
-  const segments = (html: string) => html.match(/<i class="aq-(?:me|p\d+)" title="[^"]+of recorded activity"[^>]*>/g);
-  expect(segments(detail)).toHaveLength(2);
-  expect(segments(compactHtml)).toEqual(segments(detail));
-  for (const html of [detail, compactHtml]) {
-    expect(html).toContain("Separate estimates exceed the plan reading");
-    expect(html).not.toMatch(/of plan by activity|class="aq-unknown"/);
-  }
-
   const beforeReports = {
     ...dashboard, windows: dashboard.windows.map((row) => row.id === w.id ? { ...row, asOf: now - 1000 } : row),
   };
-  for (const html of [renderDetail(beforeReports), renderCompact({ ...rail, tokenReportState: "invalid" })]) {
-    expect(html).toContain("Separate estimates exceed the plan reading");
-    expect(html).toContain('class="aq-unavailable" title="Usage attribution unavailable" style="width:78%"');
-    expect(segments(html)).toBeNull();
+  for (const html of [
+    renderDetail(dashboard), renderCompact(rail),
+    renderDetail(beforeReports), renderCompact({ ...rail, tokenReportState: "invalid" }),
+  ]) {
+    const segments = [...html.matchAll(/<i class="aq-(me|p\d+)" title="[^"]+" style="width:([\d.]+)%/g)];
+    expect(segments).toHaveLength(2);
+    expect(segments[0][1]).toBe("me");
+    expect(segments[1][1]).toMatch(/^p\d+$/);
+    expect(Number(segments[0][2])).toBeCloseTo(rail.me!);
+    expect(Number(segments[1][2])).toBeCloseTo(rail.peers![0].used!);
+    expect(html).not.toMatch(/Separate estimates|Last reading|of recorded activity|of plan by activity|class="aq-unavailable"/);
   }
 });
 
@@ -1126,7 +1132,11 @@ it.each([10, 12])("resolves Hermes history after refreshing the member price to 
     renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded: true })),
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(legend).toContain(independent === 10 ? "Hermes ≈1%" : "Hermes ≈2% · Last reading");
+    expect(legend).toContain(independent === 10 ? "Hermes ≈1%" : "Hermes ≈2%");
+    // The guest always has a dated share. Check the marker on Hermes itself.
+    expect(/≈[12]%(?:<\/strong>)?<span class="aq-saved"/.test(html)).toBe(independent !== 10);
+    expect(html).toContain(`title="Saved · ${dateTime(at)}"`);
+    expect(html).not.toContain("Last reading");
     expect(legend).not.toContain(independent === 10 ? "Hermes ≈2%" : "Hermes ≈1%");
   }
 });
@@ -1162,8 +1172,9 @@ it.each([false, true])("shows the last dated member estimate only in the legend 
   const html = renderToStaticMarkup(createElement(UsageGrid, {
     windows: [rail], now: result.now, onSelect: () => {}, folded: true,
   }));
-  expect(html).toContain(owner ? "≈31% · Last reading" : "≈17% · Last reading");
-  expect(html).not.toMatch(/Pending|title="[^"]+≈(?:17|31)%/);
+  expect(html).toContain(owner ? "≈31%" : "≈17%");
+  expect(html).toContain(`title="Saved · ${dateTime(at)}"`);
+  expect(html).not.toMatch(/Last reading|Pending|title="[^"]+≈(?:17|31)%/);
   vi.setSystemTime(w.end!);
   expect((await read()).windows.find((row) => row.id === w.id)?.previous).toBeUndefined();
 });
@@ -1203,6 +1214,8 @@ it.each(["local", "reported", "delayed"] as const)(
       windows: [rail], now: result.now, onSelect: () => {}, folded: true,
     }));
     expect(html).not.toMatch(/(?:Me|Mine) ≈?0%|Pending/);
-    if (state === "delayed") expect(html).toContain("≈38% · Last reading");
+    expect(html).toContain("≈38%");
+    expect(html).toContain(`title="Saved · ${dateTime(at)}"`);
+    expect(html).not.toContain("Last reading");
   },
 );

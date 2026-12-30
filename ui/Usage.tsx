@@ -105,12 +105,14 @@ export function Breakdown({
   personalUsed,
   historyTokens,
   budget = false,
+  scale = 1,
 }: {
   provider?: string;
   policy?: Policy;
   personalUsed?: number | null;
   historyTokens?: number;
   budget?: boolean;
+  scale?: number;
   models: Stat[];
   sessions?: Session[];
   openThread?: (id: string) => void;
@@ -118,6 +120,7 @@ export function Breakdown({
   const [bySession, setBySession] = useState(!!sessions);
   const [all, showAll] = useState(false);
   const priced = <T extends Stat>(row: T): T => {
+    if (scale !== 1 && row.portion != null) row = { ...row, portion: row.portion * scale };
     const model = displayModel(provider, row.model);
     if (budget || historyTokens != null || model === row.model) return row;
     const weighted = weightedUnits({ ...row, model }, policy?.weights, policy?.modelWeights);

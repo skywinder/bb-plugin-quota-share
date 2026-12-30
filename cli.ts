@@ -103,9 +103,10 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                 ? pending.ownPartialEstimate
                 : row.partialLocal;
               const appsPartial = partial || row.partialLocal;
-              const apps = !row.stale && !data.hub?.error && row.apps &&
-                (pending?.me == null || Math.abs(pending.me - row.apps.bb - row.apps.desktop - (row.apps.hermes ?? 0)) < 1e-8)
-                ? row.apps
+              const parts = pending?.apps ?? row.apps;
+              const apps = !row.stale && !data.hub?.error && parts &&
+                (pending?.me == null || Math.abs(pending.me - parts.bb - parts.desktop - (parts.hermes ?? 0)) < 1e-8)
+                ? parts
                 : undefined;
               return [
                 w.provider,

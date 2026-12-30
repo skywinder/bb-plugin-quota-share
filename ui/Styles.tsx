@@ -18,7 +18,7 @@ export function Styles() {
   --p2:color-mix(in oklch, #2f86e6 95%, var(--ink));
   --p3:color-mix(in oklch, #d9508c 95%, var(--ink));
   --p4:color-mix(in oklch, #c48a00 96%, var(--ink));
-  --p5:color-mix(in srgb,var(--ink) 62%,transparent);
+  --p5:light-dark(#857226,#d7ba53);
   --rest:color-mix(in srgb,var(--ink) 52%,var(--panel));
   --stop:color-mix(in oklch, var(--destructive, #ef4c53) 76%, var(--ink));
   --gutter:16px;
@@ -221,12 +221,12 @@ export function Styles() {
 }
 .aqs button.aq-brief {width:100%; padding:2px 3px; margin-top:2px}
 .aqs .aq-line.aq-shared {grid-template-columns:minmax(0,max-content) minmax(24px,1fr) auto 38px; gap:6px; padding-block:6px}
-.aqs .aq-shared > .aq-track {grid-column:1/-1; grid-row:2; width:100%; height:5px}
+.aqs .aq-shared > .aq-track {grid-column:1/-1; grid-row:2; width:100%; height:6px}
 .aqs .aq-shared > .aq-value {font-weight:650; grid-column:4; grid-row:1}
 .aqs .aq-shared > .aq-time {grid-column:3; grid-row:1}
 .aqs .aq-stamp {grid-column:1/-1; color:var(--soft); font-size:11px; white-space:normal; text-align:left}
-.aqs .aq-stamp.warn {color:var(--alert)}
-.aqs .aq-shared > .qs-activity {grid-column:1/-1}
+.aqs .aq-saved {display:inline-flex; vertical-align:middle; color:var(--soft); margin-inline-start:3px}
+.aqs .aq-saved .qs-glyph {width:11px; height:11px}
 .aqs .aq-people {grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:4px; color:var(--ink)}
 .aqs .aq-people > span {display:flex; align-items:center; gap:5px; min-width:0}
 .aqs .aq-people .qs-dot {margin:0; flex:none; width:6px; height:6px}
@@ -239,7 +239,7 @@ export function Styles() {
 .aqs .aq-app-track i+i {box-shadow:inset 1px 0 var(--panel)}
 .aqs .aq-source-0 {background:var(--mine)}
 .aqs .aq-source-1 {background:#65cbb4}
-.aqs .aq-source-2 {background:#24797e}
+.aqs .aq-source-2 {background:light-dark(#107eac,#46c3f1)}
 .aqs .aq-legend {display:flex; gap:3px 6px; justify-content:space-between; flex-wrap:wrap}
 .aqs .aq-legend > span {display:flex; gap:3px; align-items:center; white-space:nowrap}
 .aqs .aq-legend i.qs-dot {margin:0 3px 1px 0; width:5px; height:5px}
@@ -256,6 +256,15 @@ export function Styles() {
 .aqs summary.aq-guest {color:var(--ink); font-weight:400; font-size:12px}
 .aqs .aq-share {margin-left:8px; font-weight:550}
 .aqs .aq-people.aq-folded {display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px}
+.aqs .aq-people.aq-columns {grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px}
+.aqs .aq-columns > span {display:grid; grid-template-columns:6px minmax(0,1fr); gap:2px 4px}
+.aqs .aq-columns .clip {font-size:10.5px; color:var(--soft)}
+.aqs .aq-columns strong {grid-column:2; margin:0; letter-spacing:-.015em}
+@container (max-width:215px) {
+ .aqs .aq-people.aq-columns {grid-template-columns:minmax(0,1fr); gap:4px}
+ .aqs .aq-columns > span {display:flex}
+ .aqs .aq-columns strong {margin-left:auto}
+}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
 .aqs :is(.aq-line,.aq-icon,.aq-brief):focus-visible {outline-offset:-1px}
 @container (max-width:284px) {
@@ -285,7 +294,6 @@ export function Styles() {
   background:var(--card,Canvas); border:1px solid var(--line); border-radius:8px; padding:10px 16px;
 }
 .aqs .aq-fill {display:flex; height:100%; overflow:hidden; border-radius:inherit}
-.aqs .aq-fill i.aq-me + i.aq-me {box-shadow:inset 1px 0 color-mix(in srgb,var(--panel) 50%,transparent)}
 .aqs .aq-fill i {display:block; height:100%; flex:none; min-width:0}
 .aqs i.aq-me {background:var(--mine)}
 .aqs i.aq-p0 {background:var(--p0)}
@@ -296,7 +304,6 @@ export function Styles() {
 .aqs i.aq-p5 {background:var(--p5)}
 .aqs i.aq-rest {background:var(--rest)}
 .aqs i.aq-unknown {background:color-mix(in oklch, #82aa12 91%, var(--ink))}
-.aqs i.aq-unavailable {background:var(--rest)}
 .aqs .qs-rows {display:grid; grid-template-columns:minmax(0,1fr); gap:12px}
 .aqs .qs-sub {display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding-block:14px; container-type:inline-size}
 .aqs .qs-sub > .aq-track {display:block; height:8px; border-radius:5px}
@@ -314,9 +321,6 @@ export function Styles() {
 .aqs .qs-who select {cursor:pointer; color:var(--ink); border-color:var(--line)}
 .aqs .qs-total {font-size:18px; min-width:36px; text-align:right; letter-spacing:-.025em}
 .aqs .qs-stats {display:flex; flex-wrap:wrap; align-items:center; gap:5px 18px; font-size:12px; color:var(--soft)}
-.aqs .qs-activity > span {display:inline-flex; align-items:center; gap:4px}
-.aqs .qs-activity .qs-dot {margin-right:0; flex-shrink:0}
-.aqs .qs-activity strong {white-space:nowrap}
 .aqs .qs-rest {display:inline-flex; gap:4px; align-items:center}
 .aqs .qs-stats strong {color:var(--ink)}
 .aqs .qs-stats > span:has(.qs-dot) {max-width:100%; min-width:0; text-wrap:balance}
@@ -328,7 +332,6 @@ export function Styles() {
 .aqs .qs-reading {display:inline-flex; min-width:0; max-width:100%; align-items:center}
 .aqs .qs-reading .aq-info {display:none}
 @container (max-width:380px) {
- /* A saved split must always show its date, even on a narrow panel. */
  .aqs .qs-reading > small:not(:only-child) {display:none}
  .aqs .qs-reading .aq-info {display:inline-flex}
 }

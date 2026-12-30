@@ -17,7 +17,8 @@ const row: RemoteRow = {
     { member: "peer", cap: 15, tokens: 1000, used: null, lastSeen: now },
   ],
 };
-const render = (value: RemoteRow) => renderToStaticMarkup(<RemoteUsage rows={[value]} hub={hub} data={data} />);
+const render = (value: RemoteRow, viewer: NonNullable<Dashboard["hub"]> = hub) =>
+  renderToStaticMarkup(<RemoteUsage rows={[value]} hub={viewer} data={{ ...data, hub: viewer }} />);
 
 it("keeps a reported zero distinct from an absent report on a read-only device", () => {
   const zero = { ...row.members[1], used: 0, tokens: 0 };
@@ -29,12 +30,11 @@ it("keeps a reported zero distinct from an absent report on a read-only device",
   expect(missing).not.toMatch(/0% of plan|Not paired|Offline/);
 });
 
-it("reports uncalibrated activity independently of the provider reading", () => {
+it("does not convert unpriced activity into percentages", () => {
   const ui = render(row);
   expect(ui).toContain("40% used");
-  expect(ui).toContain("75% of recorded activity");
-  expect(ui).toContain("25% of recorded activity");
-  expect(ui).not.toContain("10% of plan");
+  expect(ui.match(/Usage split unavailable/g)).toHaveLength(2);
+  expect(ui).not.toMatch(/recorded activity|of plan/);
 
   const unavailable = render({ ...row, members: [row.members[1]] });
   expect(unavailable).toContain("Usage split unavailable");
@@ -44,6 +44,42 @@ it("reports uncalibrated activity independently of the provider reading", () => 
   expect(incompatible).toContain("Plan measurements are incompatible");
   expect(incompatible).toContain("40% used");
   expect(incompatible).not.toMatch(/recorded activity|of plan/);
+});
+
+it.each(["owner", "peer"])("uses one plan scale for each participant as viewed by %s", (member) => {
+  const viewer = { ...hub, member };
+  for (const [ownerTokens, peerTokens] of [[1, 999999], [999999, 1]]) {
+    const owner = { ...row.members[0], independent: 40, tokens: ownerTokens };
+    const peer = { ...row.members[1], independent: 10, tokens: peerTokens };
+    for (const members of [[owner, peer], [peer, owner]]) {
+      const html = render({ ...row, members }, viewer);
+      const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      expect(html).toContain("40% used");
+      expect(html.match(/of plan/g)).toHaveLength(2);
+      expect(text).toContain((member === "owner" ? "Me" : "owner") + " · quota 85% ≈32% of plan");
+      expect(text).toContain((member === "peer" ? "Me" : "peer") + " · quota 15% ≈8% of plan");
+      expect(html).not.toMatch(/recorded activity|999999/);
+    }
+  }
+});
+
+it("respects current prices, a stale peer, unavailable data and separate budget denominators", () => {
+  const owner = { ...row.members[0], used: 30, independent: 40 };
+  const peer = { ...row.members[1], independent: 10 };
+  const exact = render({ ...row, members: [owner, peer] });
+  expect(exact).toContain("≈30% of plan");
+  expect(exact).toContain("≈10% of plan");
+  const stale = render({ ...row, members: [owner, { ...peer, independent: 25, lastSeen: now - 121000 }] });
+  expect(stale).toContain("≈30% of plan");
+  expect(stale.match(/of plan/g)).toHaveLength(1);
+  expect(stale).toContain("Last report");
+  const unavailable = render({ ...row, members: [owner, row.members[1]] });
+  expect(unavailable).toContain("≈30% of plan");
+  expect(unavailable).toContain("Usage split unavailable");
+  expect(unavailable).not.toContain("recorded activity");
+  const budget = render({ ...row, window: "7d · T500", members: [owner, { ...peer, used: 30 }] });
+  expect(budget.match(/30% of budget/g)).toHaveLength(2);
+  expect(budget).not.toMatch(/of plan|40% used/);
 });
 
 it("clears ended measurements and keeps budget amounts out of remote period names", () => {

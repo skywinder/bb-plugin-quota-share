@@ -15,8 +15,8 @@ import {
 } from "../types.js";
 import type { Act } from "./Usage.js";
 import { ColorDot, Glyph, grouped, providerName } from "./Compact.js";
-import { person, recordedActivityShares } from "../distribution.js";
-import { dateTime, percent, portionPercent } from "./format.js";
+import { person, planScale } from "../distribution.js";
+import { dateTime, percent } from "./format.js";
 import { memberPresence, noReport } from "./presence.js";
 
 type Controls = { act: Act; busy: boolean; offer?: Offer };
@@ -1640,14 +1640,14 @@ export function RemoteUsage({
         const period = w.window
           .replace(remoteBudgetSuffix, " · Local budget")
           .replace(/^Месяц UTC(?= · |$)/, "UTC month");
-        const activity =
-          live &&
-          compatible &&
-          !budget &&
-          w.members.some((m) => m.used == null && m.tokens > 0) &&
-          w.members.every((m) => !m.tokens || fresh(data.now, m.lastSeen))
-            ? recordedActivityShares(w.members.map((m) => m.tokens))
-            : undefined;
+        const prices = w.members.map((m) => {
+          if (!live || !compatible || !fresh(data.now, m.lastSeen)) return null;
+          if (budget || w.meter == null) return m.used;
+          const independent = m.independent ?? (w.preview?.member === m.member ? w.preview.used : null);
+          const value = m.used ?? (ready ? independent : null);
+          return value != null && value <= w.meter ? value : null;
+        });
+        const scale = budget ? 1 : planScale(w.meter, prices);
         return (
           <div className="flow close divide" key={JSON.stringify([w.pool, w.window, w.end])}>
             <div className="line">
@@ -1670,15 +1670,7 @@ export function RemoteUsage({
             {w.members.map((m, i) => {
               const mine = m.member === hub.member;
               const recent = live && fresh(data.now, m.lastSeen);
-              const measured = recent && compatible ? m.used : null;
-              const independent = m.independent ?? (w.preview?.member === m.member ? w.preview.used : null);
-              const estimate =
-                recent && ready && !budget && w.meter != null && independent != null && independent <= w.meter
-                  ? independent
-                  : null;
-              const share = activity?.[i];
-              const unavailable =
-                recent && compatible && measured == null && estimate == null && share == null;
+              const price = prices[i];
               return (
                 <div className="line" key={m.member}>
                   <span>
@@ -1688,28 +1680,17 @@ export function RemoteUsage({
                     <small>{ended ? "No report this period" : noReport(data, m.member, w.pool)}</small>
                   ) : (
                     <span>
-                      {measured !== null && (
+                      {price != null && (
                         <strong>
-                          {percent(measured, !budget)}
+                          {percent(price * scale, !budget)}
                           {budget ? " of budget" : " of plan"}
+                          {m.used == null && projected && " · Partial"}
+                          {m.used == null && m.assumedAstra && " · Astra assumed"}
                         </strong>
                       )}
-                      {measured === null && estimate != null && (
-                        <strong>
-                          {percent(estimate, true)} of plan
-                          {projected && " · Partial"}
-                          {m.assumedAstra && " · Astra assumed"}
-                        </strong>
-                      )}
-                      {share != null && (
-                        <small>
-                          {(measured != null || estimate != null) && " · "}
-                          {portionPercent(share, false)} of recorded activity
-                        </small>
-                      )}
-                      {unavailable && <small>Usage split unavailable</small>}
+                      {recent && compatible && price == null && <small>Usage split unavailable</small>}
                       <small className={recent ? "" : "warn"}>
-                        {(measured != null || estimate != null || share != null || unavailable) && " · "}
+                        {recent && compatible && " · "}
                         {recent ? "" : "Last report "}
                         {dateTime(m.lastSeen)}
                       </small>

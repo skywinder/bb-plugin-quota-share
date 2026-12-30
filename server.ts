@@ -31,7 +31,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { activityReportState, hermesEstimate, panelUsage, planComponents, previousEstimates, waitingPeers } from "./distribution.js";
+import { activityReportState, panelUsage, planComponents, previousEstimates, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -248,7 +248,7 @@ const compact = z.strictObject({
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
         separateEstimates: z.boolean().optional(),
-        estimateConflict: z.boolean().optional(),
+        normalized: z.boolean().optional(),
         ownPartialEstimate: z.boolean().optional(),
         assumedAstra: z.boolean().optional(),
         selfName: z.string().optional(),
@@ -681,8 +681,7 @@ export default async function plugin(bb: BbPluginApi) {
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
         const reportState = !saved && activityReportState({ w, now, hub });
-        const apps = saved ? saved.apps : w.apps;
-        const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
+        const { apps, hermesEstimate: hermes } = d;
         const historical = !saved ? previousEstimates({ w, now, hub }) : undefined;
         const parts = planComponents(me, apps, hermes);
         const previousMe = parts.local == null ? historical?.me : undefined;
@@ -712,8 +711,8 @@ export default async function plugin(bb: BbPluginApi) {
           ...(d.localTokens !== w.tokens && { memberTokens: d.localTokens }),
           ...(reportState && { tokenReportState: reportState }),
           ...(!saved && "separateEstimates" in d && d.separateEstimates && { separateEstimates: true }),
-          ...(!saved && "estimateConflict" in d && d.estimateConflict && { estimateConflict: true }),
-          ...(!saved && "ownPartialEstimate" in d && d.ownPartialEstimate && { ownPartialEstimate: true }),
+          ...(d.scale < 1 && { normalized: true }),
+          ...(!saved && "ownPartialEstimate" in d && d.ownPartialEstimate === true && { ownPartialEstimate: true }),
           ...("assumedAstra" in d && d.assumedAstra === true && { assumedAstra: true }),
           ...invitedQuota(w),
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),

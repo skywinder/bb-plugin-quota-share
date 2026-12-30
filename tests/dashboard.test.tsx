@@ -743,8 +743,9 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   };
   const page = render({ hub, windows: [waiting] });
   expect(plain(page)).toContain("Me ≈24% of 50% friend ≈12% of 15% Others ≈24%");
-  expect(plain(page)).toContain("Last reading");
-  expect(plain(page)).toContain("Plan now 62%");
+  expect(page).toContain('title="Saved · ');
+  expect(page).not.toContain("Last reading");
+  expect(plain(page)).not.toContain("Plan now");
   expect(page).toContain('aria-label="Refresh"');
   expect(page).toContain('aria-valuenow="62"');
   expect(page).toContain('class="aq-rest" style="width:24%"');
@@ -758,19 +759,19 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
     members: [member, { ...friend, lastSeen: null, used: null }],
   };
   const fresh = render({ hub, windows: [local] });
-  expect(plain(fresh)).toContain("Me (partial) ≈8% of 50% friend ≈12% · Last reading");
+  expect(plain(fresh)).toContain("Me (partial) ≈8% of 50% friend ≈12%");
   expect(plain(fresh)).toContain("Waiting · cap 15%");
   expect(plain(fresh)).not.toContain("Others ≈54%");
   expect(fresh).not.toContain("Plan now");
-  expect(render({ hub, windows: [{ ...local, stale: true }] })).toContain("Last reading");
+  expect(render({ hub, windows: [{ ...local, stale: true }] })).toContain('title="Saved · ');
   for (const row of [
     { ...waiting, end: now },
     { ...waiting, total: 50 },
   ]) {
-    expect(render({ hub, windows: [row] })).not.toContain("Last reading");
+    expect(render({ hub, windows: [row] })).not.toContain('title="Saved · ');
   }
   const current = render({ hub, windows: [{ ...pooled, savedSplit: waiting.savedSplit }] });
-  expect(current).not.toContain("Last reading");
+  expect(current).not.toContain('title="Saved · ');
   expect(current).not.toContain('class="qs-reading"');
 });
 
@@ -946,7 +947,7 @@ it("shows current Mac totals when a live local reading replaces a saved app spli
   expect(render({ hub, windows: [{ ...w, stale: true }] })).not.toContain('aria-label="Usage by app"');
 });
 
-it("shows activity separately when independent and projected estimates exceed the plan", () => {
+it("normalizes projected prices once and keeps them independent of token counts", () => {
   const w: QuotaWindow = {
     ...pooled,
     deviceShare: 100,
@@ -964,14 +965,10 @@ it("shows activity separately when independent and projected estimates exceed th
   const view = { ...hub, roster: [{ pool: "codex", publisher: "owner", members: [] }] };
   const page = render({ hub: view, windows: [w] });
   expect(page).toContain('aria-valuenow="40"');
-  expect(page).toContain('class="aq-me" title="Me 60% of recorded activity" style="width:24%"');
-  expect(page).toContain('class="aq-source-2" title="Hermes 10% of recorded activity" style="width:4%"');
-  expect(page).toContain('class="aq-p0" title="friend 30% of recorded activity" style="width:12%"');
-  expect(plain(page)).toContain("Recorded activity Me 60% Hermes 10% friend 30%");
-  expect(plain(page)).toContain(
-    "Plan estimates Me ≈36% of 50% Hermes Pending friend ≈15% of 15% · Astra assumed",
-  );
-  expect(plain(page)).not.toMatch(/≈24%|≈4%|≈12%|Others/);
+  expect(page).toContain('class="aq-me" title="Me ≈28.2%"');
+  expect(page).toContain('class="aq-p0" title="friend ≈11.8%"');
+  expect(plain(page)).toContain("Me ≈28.2% Hermes Pending friend ≈11.8% · Astra assumed");
+  expect(plain(page)).not.toMatch(/≈24%|≈4%|≈12%|Others|Separate estimates|Recorded activity|Plan estimates/);
   const aged = (ms: number) =>
     render({
       hub: view,
@@ -985,11 +982,11 @@ it("shows activity separately when independent and projected estimates exceed th
     });
   expect(aged(120000)).not.toContain("Reports delayed");
   expect(aged(120001)).toContain("Reports delayed");
-  expect(aged(120001)).not.toContain("Recorded activity");
-  expect(aged(300001)).not.toContain("Recorded activity");
-  expect(aged(-1)).not.toContain("Recorded activity");
+  expect(aged(120001)).not.toContain('class="aq-p0"');
+  expect(aged(300001)).not.toContain('class="aq-p0"');
+  expect(aged(-1)).not.toContain('class="aq-p0"');
   const advanced = { ...w, asOf: now - 2000, sessions: [{ ...session, last: now - 1000 }] };
-  expect(render({ hub: view, windows: [advanced] })).not.toContain("Recorded activity");
+  expect(render({ hub: view, windows: [advanced] })).toContain('class="aq-p0" title="friend ≈11.8%"');
   for (const change of [{ stale: true }, { end: now }, { source: "budget" as const }])
     expect(render({ hub: view, windows: [{ ...w, ...change }] })).not.toContain("Recorded activity");
 });
@@ -1014,10 +1011,10 @@ it("keeps calibrated percentages when the independent estimates conflict, counti
     windows: [w],
     unassigned: 1001,
   });
-  expect(plain(page)).toContain("Me ≈43.8% of 50% Hermes ≈1.2% Alex ≈25% of 15%");
+  expect(plain(page)).toContain("Me ≈37.5% Hermes ≈1% Alex ≈21.4%");
   expect(page).not.toContain("17,345,678 tokens");
   expect(page).not.toMatch(/20,000 tokens|20K tok/);
-  expect(plain(page)).toContain("Recorded activity");
+  expect(plain(page)).not.toContain("Recorded activity");
   const pending = plain(
     render({
       hub,
@@ -1034,13 +1031,13 @@ it("keeps calibrated percentages when the independent estimates conflict, counti
     }),
   );
   expect(pending).toContain("Hermes ≈1.2%");
-  expect(pending).toContain("Recorded activity");
+  expect(pending).not.toContain("Recorded activity");
   expect(pending).not.toContain("Separate estimates");
   expect(page).toContain('aria-label="Partial data"');
   expect(plain(page)).not.toContain("3 BB records with gaps");
   expect(plain(page)).toContain("Unassigned activity");
-  expect(page).toContain('class="aq-p0" title="Alex 0.1% of recorded activity"');
-  expect(page).toContain('aria-valuetext="60% · Colors by recorded activity"');
+  expect(page).toContain('class="aq-p0" title="Alex ≈21.4%"');
+  expect(page).toContain('aria-valuetext="60%"');
   expect(plain(render({ hub, windows: [{ ...w, end: now }] }))).not.toContain("≈1.2%");
   const old = plain(
     render({
@@ -1051,6 +1048,22 @@ it("keeps calibrated percentages when the independent estimates conflict, counti
     }),
   );
   expect(old.split("Last reports")[0]).not.toContain("≈25%");
+});
+
+it("applies one display scale to sessions, apps, peer amounts and the meter", () => {
+  const row = { ...session, portion: 36 };
+  const w: QuotaWindow = {
+    ...pooled, modelEstimate: true, split: "waiting", total: 40, personalUsed: null, used: null,
+    apps: { bb: 36, desktop: 0 }, sessions: [row], models: [row],
+    members: [{ ...member, used: null, independent: 36 }, { ...friend, used: null, independent: 12 }],
+  };
+  const page = render({ hub, windows: [w] });
+  expect(page).toContain('aria-valuenow="40"');
+  expect(page).toContain('title="Me ≈30%" style="width:30%"');
+  expect(page).toContain('title="friend ≈10%" style="width:10%"');
+  expect(page).toContain('aria-label="Plan ≈30% · My usage 100%"');
+  expect(plain(page)).not.toMatch(/≈36%|≈12%|120%/);
+  expect(row.portion).toBe(36);
 });
 
 it("leads with additive plan percentages and keeps the shared personal quota in Details", () => {
@@ -1069,7 +1082,7 @@ it("leads with additive plan percentages and keeps the shared personal quota in 
     remoteUsage: { estimate: 1.25, tokens: 1100, unpriced: false, awaitingCalibration: false },
     members: [
       { ...member, used: null },
-      { ...friend, used: null, tokens: 1500, models: [{ model: row.model, tokens: 1500 }] },
+      { ...friend, used: null, tokens: 1500, independent: 2.775, models: [{ model: row.model, tokens: 1500 }] },
     ],
   };
   const view = plain(
@@ -1123,8 +1136,9 @@ it("retains the dated app split while marking new activity in the main and Detai
     },
   };
   const page = render({ hub, windows: [w] });
-  expect(plain(page)).toContain("Last reading");
-  expect(plain(page)).toContain("Plan now 15%");
+  expect(page).toContain('title="Saved · ');
+  expect(page).not.toContain("Last reading");
+  expect(page).toContain('aria-valuenow="15"');
   expect(plain(page).match(/friend New activity/g)).toHaveLength(2);
   expect(plain(page)).not.toContain("friend 0%");
   expect(page).toContain('class="aq-unknown" style="width:5%"');
@@ -1148,7 +1162,7 @@ it("preserves only fresh independent prices without turning the rest into a pric
     ],
   };
   const top = (asOf: number) => plain(render({ hub, windows: [{ ...w, asOf }] })).split("Hide")[0];
-  expect(top(now)).toContain("Recorded activity Me 66.7% friend 33.3%");
+  expect(top(now)).not.toMatch(/Recorded activity|66.7%|33.3%/);
   expect(top(now)).toContain("friend ≈5% of 15%");
   expect(top(now)).not.toMatch(/≈13.33%|≈26.67%|Others/);
   expect(top(now - 179000)).not.toContain("Recorded activity");

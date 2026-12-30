@@ -18,7 +18,7 @@ import { Glyph, Mini, badge, grouped, planTotal, priority } from "./ui/Compact.j
 import { useProviderUsageMounts, type ProviderUsageMount } from "./ui/ProviderUsage.js";
 
 const path = "quota-share-peers";
-const offline = "BB offline. Showing the last reading.";
+const offline = "BB offline.";
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 
 function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {

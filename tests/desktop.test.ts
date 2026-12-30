@@ -1934,7 +1934,7 @@ it("never publishes a provisional child counter under a model that may change", 
   expect(ledger.get("tokensSynced:" + read(now).id)).toBe(sent);
 });
 
-it("prices peer counts at the matching local model rate for display only, excluding Hermes from that rate", async () => {
+it("keeps the same Hub price for peers on devices with and without a linked agent", async () => {
   // Align the control receipt with the poll, regardless of test runtime.
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   cleanup.push(() => clock.mockRestore());
@@ -1958,8 +1958,11 @@ it("prices peer counts at the matching local model rate for display only, exclud
   expect(panel.models.find((m) => m.model === "codex-auto-review")?.portion).toBeUndefined();
   expect(panel.sessions.reduce((sum, s) => sum + (s.portion ?? 0), 0)).toBeCloseTo(1.5);
   expect(split().me).toBeCloseTo(1.5 + panel.apps!.hermes!);
-  expect(split().peers[0].used).toBeCloseTo(0.15);
-  expect(split().others).toBeCloseTo(6 - split().me! - 0.15);
+  const projected = panel.members.find((m) => m.member !== "owner")!;
+  expect(projected.projected).toBe(true);
+  expect(projected.independent).toBeGreaterThan(0);
+  expect(split().peers[0].used).toBe(projected.independent);
+  expect(split().others).toBeCloseTo(6 - split().me! - projected.independent!);
   const reportAt = panel.asOf! + 30000;
   const latePeer = distribution({
     w: {
@@ -1969,11 +1972,10 @@ it("prices peer counts at the matching local model rate for display only, exclud
     now: reportAt,
     hub: peer.connection(),
   });
-  expect(latePeer).toMatchObject({ me: split().me, peers: [{ used: null }], others: null });
-  expect(
-    split({ ...panel, members: panel.members.map((m) => ({ ...m, models: [{ model: "other", tokens }] })) })
-      .peers[0].used,
-  ).toBeNull();
+  expect(latePeer).toMatchObject({ me: split().me, peers: [{ used: projected.independent }], others: null });
+  const missingPrice = panel.members.map((m) =>
+    m.member === "owner" ? m : { ...m, independent: undefined, projected: false });
+  expect(split({ ...panel, members: missingPrice }).peers[0].used).toBeNull();
   expect(split({ ...panel, total: 1.7 }).others).toBeNull();
   for (const override of [
     { incomplete: true },
@@ -1999,8 +2001,10 @@ it("prices peer counts at the matching local model rate for display only, exclud
     "owner", now + 60000, panel)!;
   const p = { w: reused, now: now + 60000, hub: peer.connection() };
   const current = distribution(p);
-  expect(current).toMatchObject({ me: 3, others: null, estimateConflict: true, peers: [{ used: 3.5 }] });
-  expect(planComponents(current.me, reused.apps, hermesEstimate(p))).toEqual({ local: 3, hermes: null });
+  expect(current).toMatchObject({ others: null, scale: 6 / 6.5 });
+  expect(current.me).toBeCloseTo(3 * 6 / 6.5);
+  expect(current.peers[0].used).toBeCloseTo(3.5 * 6 / 6.5);
+  expect(planComponents(current.me, current.apps, current.hermesEstimate)).toEqual({ local: current.me, hermes: null });
   expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, { ...panel, split: "incompatible" }))
     .toBeUndefined();
   expect(modelPanel(ledger, scan, delayed, "owner", now + 180001, panel)).toBeUndefined();
