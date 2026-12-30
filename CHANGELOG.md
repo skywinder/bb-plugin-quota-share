@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.16 — 2026-12-30
+
+- A fresh personal estimate stays visible when another device can report activity but cannot price it. Quota Share keeps the plan scale stable during gaps. The Hub checks the period, device, counters and timestamps before showing separate percentages. These estimates do not authorize quota transfers or pauses.
+- The compact panel and dashboard warn when separate estimates exceed the plan reading. Both use the same colors for **Recorded activity** and show a neutral bar when activity cannot be compared. Plan percentages remain separate.
+- The compact panel drops the **Pending** placeholder and labels previous estimates with their reading time. New activity prevents an old personal zero from replacing a missing estimate.
+- The footer icon follows BB’s normal and hover colors in light and dark themes. The panel still identifies paused and blocked usage.
+
+### Upgrade
+
+Update the Hub to 0.11.16 for the full reporting fix, including mixed client versions. Keep the existing Compose project, volume and settings. No database migration, new pairing or Hermes update is required.
+
+For an existing Git installation, run `bb plugin update quota-share-peers --range '^0.11.16'` on each device and let both sync. This works from 0.11.8 and later. Keep the installed plugin and its data. BB 0.52.0 or later is supported.
+
+[Compare 0.11.15 with 0.11.16](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.15...v0.11.16)
+
 ## 0.11.15 — 2026-12-30
 
 - Shared Codex windows show current independent percentages even when one participant's report is missing a calibrated estimate. Verified Mac subtotals stay visible and are marked as partial. The footer keeps these percentages visible while the confirmed split is pending.
