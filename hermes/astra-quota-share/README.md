@@ -4,7 +4,9 @@ This plugin sends token usage from one Hermes profile to an Astra Quota Share Hu
 
 ## Update an existing profile
 
-The Hermes plugin has its own version, 1.0.1. The ZIP filename follows the Quota Share release version. Update the Hub first. Back up the plugin and its data. Replace only the files under `plugins/astra-quota-share/` and leave `plugin-data/astra-quota-share/` untouched. Restart the gateway when idle and check `connect.py status` in the same profile. No new invitation is needed.
+The Hermes plugin has its own version, 1.0.1. The ZIP on GitHub Releases uses the Quota Share release version in its filename. An invitation downloads `astra-quota-share.zip`. Check `plugin.yaml` inside either archive for the agent plugin version.
+
+Update the Hub first. Back up the plugin and its data. Replace only the files under `plugins/astra-quota-share/` and leave `plugin-data/astra-quota-share/` untouched. Restart the gateway when idle and check `connect.py status` in the same profile. No new invitation is needed.
 
 ## Install and connect
 

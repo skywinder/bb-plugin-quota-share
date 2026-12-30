@@ -109,7 +109,7 @@ For each dated window the plugin requests only `openai-codex` counters from the 
 
 The member's combined percentage includes Hermes once. Only the administrator sees the app breakdown. BB session percentages and local token counts exclude remote work. The small bars show relative shares of your usage, while the numbers and the main bar use the entire plan. The last dated reading keeps its own breakdown until the linked agent changes. A one-member pool uses the calibrated breakdown only when the acknowledged counters agree. During a BB turn the last aligned app breakdown is for display only. If the Hub cannot confirm a new solo estimate, the dashboard keeps the dated snapshot. CLI and thread shares wait for a current estimate.
 
-The Hub receives a heartbeat about every 30 seconds. An agent that has never checked in or was last seen more than two minutes ago may have queued work. The next report after BB learns this status marks known subtotals as partial and leaves an unverified zero unknown. A disconnected agent keeps its final subtotal. Calibrated points, including Hermes usage, never establish a minimum for enforcing a BB pause.
+The Hub receives a heartbeat about every 30 seconds. An agent that has never checked in or was last seen more than two minutes ago may have queued work. The next report after BB learns this status marks known subtotals as partial and leaves an unverified zero unknown. Disconnecting an agent preserves the activity the Hub received. An empty interval after disconnection cannot confirm zero usage. A dated reading can still show a zero supported by a check-in at the time. Calibrated points, including Hermes usage, never establish a minimum for enforcing a BB pause.
 
 ## Check Codex counts independently
 

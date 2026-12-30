@@ -68,7 +68,15 @@ export type Member = {
 };
 // Ordered like the matching Hub roster. For display only.
 export type AppShares = { bb: number; desktop: number; hermes?: number; hermesTokens?: number };
-export type SavedSplit = { at: number; total: number; shares: number[]; counts?: number[]; apps?: AppShares };
+export type SavedSplit = {
+  at: number;
+  total: number;
+  shares: number[];
+  counts?: number[];
+  apps?: AppShares;
+  // Local evidence for this reading, even after the roster heartbeat advances.
+  hermesZeroConfirmed?: true;
+};
 export type RemoteUsage = {
   estimate?: number;
   tokens: number;

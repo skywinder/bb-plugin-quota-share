@@ -1196,7 +1196,7 @@ it("does not arm a BB hold from a large calibrated Hermes share, even across unl
 it.each(["never", "expired", "online", "revoked"])(
   "only displays a zero for an empty Hermes period when confirmed (%s)",
   async (state) => {
-    const { peer, hub, owner, read, packets } = await withHermes(true);
+    const { peer, hub, owner, read, packets, ledger } = await withHermes(true);
     const token = "Z".repeat(43);
     const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Empty" }).code, token });
     if (state === "online") hub.hermes.upload(token, { events: [] });
@@ -1206,19 +1206,29 @@ it.each(["never", "expired", "online", "revoked"])(
     peer.bindHermes(id, key);
     if (state === "revoked") await peer.revokeHermes(id);
     await peer.sync();
-    const confirmed = state === "online" || state === "revoked";
+    const confirmed = state === "online";
     const w = read(Date.now());
     const props = { w, now: Date.now(), hub: peer.connection() };
     const view = { ...props, d: distribution(props) };
-    expect(packets.at(-1)).toMatchObject({ reports: [{ points: 1.5, partial: !confirmed }] });
+    expect(packets.at(-1)).toMatchObject({
+      reports: [{ points: 1.5, partial: state === "never" || state === "expired" }],
+    });
     expect(w.blocked).toBe(false);
     expect(w.remoteUsage?.tokens).toBe(0);
     expect(w.remoteUsage?.estimate).toBe(confirmed ? 0 : undefined);
     expect(hermesPlanShare(view)).toBe(confirmed ? 0 : undefined);
+    const saved = ledger.list<SharedWindow>("hubwin:")[0].savedSplit;
+    expect(saved?.hermesZeroConfirmed).toBe(confirmed ? true : undefined);
     const text = renderToStaticMarkup(createElement(Distribution, view))
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ");
     expect(text).toContain(confirmed ? "Hermes 0%" : "Hermes Pending");
+    if (confirmed) {
+      // The request starts with the old online roster. Its response is the
+      // first time BB sees revocation and must not confirm another zero.
+      await peer.revokeHermes(id);
+      expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
+    }
   },
 );
 

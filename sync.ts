@@ -1,4 +1,4 @@
-import { waitingForUsage, reasons, splits, type UploadIssue } from "./types.js";
+import { fresh, waitingForUsage, reasons, splits, type UploadIssue } from "./types.js";
 import { originOnly } from "./invite.js";
 import { resolve4 } from "node:dns";
 import { request } from "node:https";
@@ -1178,7 +1178,8 @@ export class Peer {
             agent
           ) {
             // A paired agent with no recent heartbeat may have an offline queue.
-            // A revoked one has a final, immutable subtotal.
+            // Revocation freezes the received subtotal for admission but
+            // cannot prove that an empty period had no unreported work.
             const silent =
               !agent.revoked && (agent.lastSeen == null || Date.now() - agent.lastSeen > 120_000);
             partial ||= silent;
@@ -1211,7 +1212,7 @@ export class Peer {
                   // An empty period can still have queued work on a silent
                   // agent. Keep local points and any known Hermes subtotal.
                   const estimate = (cost * points) / w.weighted;
-                  if (!silent || estimate > 0) {
+                  if (estimate > 0 || (!silent && !agent.revoked)) {
                     apps.hermes = estimate;
                     points += estimate;
                   }
@@ -1385,6 +1386,12 @@ export class Peer {
           const { meter, preview, ...matched } = sw;
           const apps = breakdown.get(key);
           const remoteUsage = remote.get(key);
+          // The roster can change between fetching the period and getting
+          // the receipt, including in the sync immediately after Disconnect.
+          if (apps?.hermes === 0) {
+            const agent = result.hermes?.find((h) => h.id === c.hermesQuota?.id);
+            if (!agent || agent.revoked || !fresh(Date.now(), agent.lastSeen)) delete apps.hermes;
+          }
           // Hubs omit split for a single seat. Accept a calibrated local
           // breakdown only if the acknowledged member total agrees with it.
           if (!matched.split && sw.members.length === 1 && w.policy.shareCalibrated && c.reportsEnabled) {
@@ -1428,9 +1435,15 @@ export class Peer {
           // A missing heartbeat or a scan gap must not overwrite the last
           // usable split. Never carry it across changes of seat or quota.
           if (c.reportsEnabled && matched.split && matched.split !== "incompatible" && !rejected.has(key)) {
-            const fresh = savedSplit(next, c.member);
-            if (fresh && w.asOf) next.savedSplit = { ...fresh, at: w.asOf, ...(apps && { apps }) };
-            else if (
+            const reading = savedSplit(next, c.member);
+            if (reading && w.asOf) {
+              next.savedSplit = {
+                ...reading,
+                at: w.asOf,
+                ...(apps && { apps }),
+                ...(apps?.hermes === 0 && { hermesZeroConfirmed: true }),
+              };
+            } else if (
               previous &&
               previous.members.length === sw.members.length &&
               previous.members.every(

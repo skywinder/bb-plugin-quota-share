@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   isVisible,
   guestHue,
+  fresh,
   hubCurrent,
   type CompactSnapshot,
   type Dashboard,
@@ -454,6 +455,46 @@ export const rpcContract = defineRpcContract({
   },
   action: { input: action, output: dashboard },
 });
+
+// 0.11.13 could cache a zero for a linked agent that never reported.
+// Project a copy for the UI and CLI, leaving the ledger and Guard untouched.
+function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"]): T {
+  const binding = hub?.hermesQuota;
+  const saved = w.savedSplit;
+  if (
+    !binding ||
+    binding.subscription !== w.subscription ||
+    binding.pool !== w.policy.pool ||
+    (w.apps?.hermes !== 0 && w.remoteUsage?.estimate !== 0 && saved?.apps?.hermes !== 0)
+  )
+    return w;
+  const agent = hub.hermes?.find((h) => h.id === binding.id);
+  const seen = agent?.lastSeen ?? null;
+  const view = { ...w };
+  // Compare with the cached receipt, not the time the user reopens BB.
+  const confirmed = !agent?.revoked && hub.lastSync != null && fresh(hub.lastSync, seen);
+  if (!confirmed) {
+    if (w.apps?.hermes === 0) {
+      view.apps = { ...w.apps };
+      delete view.apps.hermes;
+    }
+    if (w.remoteUsage?.estimate === 0) {
+      view.remoteUsage = { ...w.remoteUsage };
+      delete view.remoteUsage.estimate;
+    }
+  }
+  if (
+    saved?.apps?.hermes === 0 &&
+    !saved.hermesZeroConfirmed &&
+    !fresh(saved.at, seen) &&
+    !(confirmed && saved.at === w.asOf)
+  ) {
+    const { hermes, ...apps } = saved.apps;
+    view.savedSplit = { ...saved, apps };
+  }
+  return view;
+}
+
 export default async function plugin(bb: BbPluginApi) {
   const secrets = bb.settings.define({
     syncKey: {
@@ -604,7 +645,8 @@ export default async function plugin(bb: BbPluginApi) {
           ? { hubIssue: "view" as const }
           : {}),
       paused: guard.paused.length,
-      windows: visible.map((w) => {
+      windows: visible.map((row) => {
+        const w = checkedHermes(row, hub);
         const { d, saved } = panelUsage({ w, now, hub });
         const { me, peers, others } = d;
         const reportState = !saved && activityReportState({ w, now, hub });
@@ -666,7 +708,7 @@ export default async function plugin(bb: BbPluginApi) {
       }),
     };
   };
-  const snapshot = (view = displayed): Dashboard => ({
+  const snapshot = (view = displayed, hub = hubView()): Dashboard => ({
     display,
     ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
     since,
@@ -685,7 +727,7 @@ export default async function plugin(bb: BbPluginApi) {
         waitingAlone,
         ...w
       }) => ({
-        ...w,
+        ...checkedHermes(w, hub),
         ...invitedQuota(w),
         label: displayLabel(w.label),
         stale: isStale(w, Date.now()),
@@ -693,7 +735,7 @@ export default async function plugin(bb: BbPluginApi) {
     ),
     paused: guard.paused,
     unassigned: ledger.unassigned(),
-    hub: hubView(),
+    hub,
     now: Date.now(),
     error,
   });

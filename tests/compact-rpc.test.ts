@@ -723,6 +723,95 @@ it("keeps the member total across devices separate from the local token count on
   expect(JSON.stringify(week)).not.toContain("private-");
 });
 
+it.each([
+  { state: "never", lag: null, expected: undefined },
+  { state: "expired", lag: 130000, expected: undefined },
+  { state: "confirmed", lag: 1000, expected: 0 },
+  { state: "measured", lag: 130000, expected: 0.5 },
+  { state: "later heartbeat", lag: 500, expected: 0 },
+  { state: "revoked", lag: null, expected: undefined },
+])(
+  "reads a cached Hermes snapshot while the Hub is unavailable ($state)",
+  async ({ state, lag, expected }) => {
+    const { bb, harness, ledger, read, now } = fixture();
+    const subscription = subKey(meta);
+    const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
+    ledger.configure(subscription, policy);
+    ledger.configure(subscription, { ...policy, shareCalibrated: true });
+    const w = ledger.windows(now)[0];
+    const at = now - 300000;
+    const later = state === "later heartbeat";
+    const lastSync = later ? now : at;
+    const totals = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+    const agent = {
+      id: "22222222-2222-4222-8222-222222222222",
+      name: "Lab",
+      pendingUntil: null,
+      revoked: state === "revoked",
+      lastSeen: lag == null ? null : lastSync - lag,
+      week: totals,
+      month: totals,
+      models: [],
+      moreModels: false,
+    };
+    ledger.set("connection", {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync,
+      admin: true,
+      reportsEnabled: true,
+      reachable: false,
+      error: "offline",
+      hermes: [agent],
+      hermesQuota: { id: agent.id, subscription, pool: "team" },
+    });
+    const slot = "hubwin:" + windowKey("team", w.label, w.end!);
+    const value = state === "measured" ? 0.5 : 0;
+    const apps = { bb: 1, desktop: 0.5, hermes: value, hermesTokens: value ? 100 : 0 };
+    const cache = {
+      pool: "team",
+      window: w.label,
+      end: w.end,
+      cap: 100,
+      deviceShare: 100,
+      allowance: 100,
+      version: 1,
+      split: "partial",
+      reading: 75,
+      apps,
+      appsAt: at,
+      remoteUsage: {
+        tokens: apps.hermesTokens,
+        estimate: value,
+        awaitingCalibration: false,
+        unpriced: false,
+      },
+      members: [{ member: "owner", cap: 100, tokens: 100000, used: 1.5 + value, lastSeen: at, models: [] }],
+      // 0.11.13 had no confirmation flag. New readings can remember a
+      // verified zero even after a subsequent heartbeat replaces lastSeen.
+      savedSplit: { at, total: 75, shares: [1.5 + value], apps, ...(later && { hermesZeroConfirmed: true }) },
+    };
+    ledger.set(slot, cache);
+    await plugin(bb);
+    const dash = (await harness.callRpc("dashboard")) as Dashboard;
+    const row = dash.windows.find((r) => r.id === w.id)!;
+    expect(row.remoteUsage).toBeDefined();
+    expect(row.remoteUsage?.estimate).toBe(expected);
+    expect(row.savedSplit).toMatchObject({
+      at,
+      total: 75,
+      shares: [1.5 + value],
+      apps: { bb: 1, desktop: 0.5 },
+    });
+    expect(row.savedSplit?.apps?.hermes).toBe(expected);
+    const rail = (await read()).windows.find((r) => r.id === w.id)!;
+    expect(rail).toMatchObject({ savedAt: at, me: 1.5 + value, apps: { bb: 1, desktop: 0.5 } });
+    expect(rail.apps?.hermes).toBe(expected);
+    expect(ledger.get(slot)).toEqual(cache);
+  },
+);
+
 it("recovers the last shared bar after restart without reusing it for pauses or leaking IDs", async () => {
   const { bb, harness, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });
