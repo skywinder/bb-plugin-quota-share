@@ -519,6 +519,48 @@ test('a new person enters an open window only out of what I have not spent', t =
   assert.deepEqual(roster('old',11),{me:80,friend:20})
 })
 
+test('admission can only lower the cap for windows accepted in the latest admin sync', t => {
+  const {hub, desktop, advance} = setup(t, admin)
+  const moved = {...other, end: other.end + 60_000}
+  const upload = (period, seq, meter, at) => hub.sync(desktop, {
+    records: [record(0, 0, seq, period)],
+    reports: [{...period, tokens: 0, points: 0, scale: '0123456789abcdef', meter, at, partial: false}],
+  })
+  advance(150_000)
+  upload(other, 1, 0, start)
+  advance(40_000)
+  const reply = upload(moved, 2, 0, start + 190_000)
+  assert.equal(find(reply, other), undefined)
+  assert.equal(find(reply, moved).members[0].used, 0)
+  const usage = period => hub.usage([period.pool, period.window, period.end], hub.now()).members
+  assert.equal(hub.spent([other.pool, other.window, other.end], 'me'), 0)
+  hub.addMember(desktop, {name:'New', cap:98, pools:[other.pool]})
+  assert.deepEqual(usage(other).map(m => m.cap), [100])
+  assert.deepEqual(usage(moved).map(m => m.cap), [2,98])
+})
+
+test('a rejected upload or restart cannot reuse an earlier admission receipt', t => {
+  const state = setup(t, admin)
+  const {desktop} = state
+  const old = {...other, pool:'older'}
+  const fresh = {...other, pool:'fresh'}
+  for (const window of [old, fresh]) state.hub.plan(window.pool, {me:{cap:100,devices:{desktop:100}}})
+  const members = period => state.hub.usage([period.pool, period.window, period.end], state.hub.now()).members
+  const send = (period, seq) => record(0, 0, seq, period)
+  state.hub.sync(desktop, {records:[send(old, 3), send(fresh, 1)]})
+  // Same clock tick. A receipt for fresh does not cover the rejected row.
+  const result = state.hub.sync(desktop, {records:[send(old, 2), send(fresh, 2)]})
+  assert.equal(result.receipt.outdated, 1)
+  state.hub.addMember(desktop, {name:'First', cap:10, pools:[old.pool]})
+  assert.deepEqual(members(old).map(m => m.cap), [100])
+  state.restart()
+  state.hub.addMember(desktop, {name:'Second', cap:10, pools:[fresh.pool]})
+  assert.deepEqual(members(fresh).map(m => m.cap), [100])
+  state.hub.sync(desktop, {records:[send(other, 1)]})
+  state.hub.addMember(desktop, {name:'Third', cap:10, pools:[other.pool]})
+  assert.deepEqual(members(other).map(m => m.cap), [90,10])
+})
+
 test('an unknown reading without tokens stays unknown next to known ones', t => {
   const {hub, desktop, laptop} = setup(t)
   hub.sync(desktop,{records:[record(10)]})

@@ -170,7 +170,9 @@ const response = identity.extend({
     }),
   ),
 });
+type RecentAllocation = { id: string; pool: string; end: number; seen: number; allocated: number };
 type Connection = NonNullable<Dashboard["hub"]> & {
+  recentAllocations?: RecentAllocation[];
   matchV1?: boolean;
   autoPools?: string[];
   legacyPools?: string[];
@@ -179,6 +181,37 @@ type Connection = NonNullable<Dashboard["hub"]> & {
   invitedCaps?: Record<string, number>;
   bindings?: Record<string, string>;
 };
+
+// Hub 0.11.13 can omit a superseded reset from /sync while /member can
+// still lower its cap. Remember only the affected keys and headroom, even
+// across a policy edit. Use the Hub's clock for both sides of the cutoff.
+function recentAllocations(
+  ledger: Ledger,
+  connection: Connection,
+  windows: SharedWindow[],
+  local: Map<string, LocalWindow>,
+) {
+  const recent = new Map(connection.recentAllocations?.map((r) => [r.id, r]));
+  const remember = (w: SharedWindow, id: string) => {
+    const seen = w.members.find((m) => m.member === connection.member)?.lastSeen;
+    if (!seen) return;
+    const allocated = w.members.reduce((sum, m) => sum + m.cap, 0);
+    recent.set(id, { id, pool: w.pool, end: w.end, seen, allocated });
+  };
+  if (!connection.recentAllocations) {
+    // On upgrade the previous receipts have local labels. Resolve the
+    // current wire keys, including labels for fixed budgets.
+    const labels = new Map([...local].map(([id, w]) => [windowKey(w.policy.pool, w.label, w.end!), id]));
+    for (const w of ledger.list<SharedWindow>("hubwin:")) {
+      const id = windowKey(w.pool, w.window, w.end);
+      remember(w, labels.get(id) ?? id);
+    }
+  }
+  for (const w of windows) remember(w, windowKey(w.pool, w.window, w.end));
+  const rows = [...recent.values()];
+  const latest = rows.reduce((at, r) => Math.max(at, r.seen), 0);
+  return rows.filter((r) => r.end > latest && r.seen >= latest - 120000);
+}
 // BB host identifiers differ between computers. Only publish a digest
 // bound to this origin and pool, never the account key or a list of accounts.
 function accountMatch(origin: string, pool: string, provider: string, account: string) {
@@ -478,6 +511,18 @@ export class Peer {
     for (const w of this.ledger.list<SharedWindow>("hubwin:")) {
       if (w.pool !== hermesQuota?.pool && (!sub || w.pool !== sub.policy.pool)) continue;
       const { apps, appsAt, savedSplit, reading, remoteUsage, ...rest } = w;
+      // Preserve the status of the last owner report when Separate clears
+      // the app breakdown. The next sync could fail while BB is offline.
+      const [owner] = rest.members;
+      if (
+        w.pool === hermesQuota?.pool &&
+        rest.members.length === 1 &&
+        owner.member === c.member &&
+        owner.used === 0 &&
+        owner.tokens === 0 &&
+        !remoteUsage?.tokens
+      )
+        owner.ownerZero ??= remoteUsage?.memberZeroConfirmed ? "confirmed" : "pending";
       this.ledger.set("hubwin:" + windowKey(w.pool, w.window, w.end), rest);
     }
     this.ledger.set("connection", {
@@ -1357,6 +1402,7 @@ export class Peer {
         }
       }
       this.verified = createHash("sha256").update(token).digest("hex");
+      const recent = result.admin ? recentAllocations(this.ledger, c, result.windows, local) : undefined;
       const matchedInvite = db.transaction(() => {
         // A withdrawn subscription must not leave a stale local allocation
         // or continue sending usage when it later becomes visible again.
@@ -1472,6 +1518,11 @@ export class Peer {
                 rate: w.estimate.unitsPerPoint,
               }),
           };
+          const prior = previous?.members.find((m) => m.member === c.member);
+          if (prior?.ownerZero && (!result.receipt?.accepted || rejected.has(key))) {
+            const owner = next.members.find((m) => m.member === c.member);
+            if (owner?.lastSeen === prior.lastSeen && owner.used === 0) owner.ownerZero = prior.ownerZero;
+          }
           // A missing heartbeat or a scan gap must not overwrite the last
           // usable split. Never carry it across changes of seat or quota.
           if (c.reportsEnabled && matched.split && matched.split !== "incompatible" && !rejected.has(key)) {
@@ -1544,6 +1595,7 @@ export class Peer {
           quotas: result.quotas,
           names: result.names,
           admin: result.admin,
+          recentAllocations: recent,
           hermes: result.hermes,
           hermesDownload: result.hermesDownload,
           hermesUnavailable,
@@ -1571,25 +1623,32 @@ export class Peer {
         if (key !== token || pool !== binding.pool || epoch !== this.epoch || this.pending) return false;
         const reducesQuota = (members: SharedWindow["members"]) =>
           members.reduce((sum, m) => sum + m.cap, cap) > 100 + 1e-9;
-        const accepted = new Map<string, Report>();
+        const accepted = new Map<string, LocalWindow>();
         for (const sw of result.windows) {
           if (sw.pool !== pool || !reducesQuota(sw.members)) continue;
           const id = windowKey(pool, sw.window, sw.end);
-          const report = reportsSent?.find((r) => windowKey(r.pool, r.window, r.end) === id);
-          if (
-            !report ||
-            !result.receipt?.accepted ||
-            rejected.has(id) ||
-            !remote.has(id) ||
-            (sw.members.length === 1 && sw.meter !== report.meter)
-          )
-            return false;
-          accepted.set(id, report);
+          const sample = local.get(id);
+          if (!sample) continue;
+          if (!result.receipt?.accepted || rejected.has(id) || sent.get(id) !== sample.tokens) return false;
+          // A fixed budget uses the acknowledged raw counters. It has no
+          // calibrated plan report even when another period uses Hermes.
+          if (!sample.budget) {
+            const report = reportsSent?.find((r) => windowKey(r.pool, r.window, r.end) === id);
+            if (!report || !remote.has(id) || (sw.members.length === 1 && sw.meter !== report.meter))
+              return false;
+          }
+          accepted.set(id, sample);
         }
+        // No later upload for another reset can authorize a still-fresh
+        // old one. A superseded budget stops blocking after two minutes.
+        if (recent?.some((r) => r.pool === pool && r.allocated + cap > 100 + 1e-9 && !accepted.has(r.id)))
+          return false;
         return this.ledger.windows(Date.now(), c.member, binding.subscription).every((w) => {
           if (w.policy.pool !== pool || !w.end || (w.shared && !reducesQuota(w.members))) return true;
-          const report = accepted.get(windowKey(pool, wireLabel(w), w.end));
-          return !!report && report.at === w.asOf && report.meter === w.total && !w.stale;
+          const sample = accepted.get(windowKey(pool, wireLabel(w), w.end));
+          if (!sample) return false;
+          if (w.budget) return sample.budget === w.budget && sample.tokens === w.tokens;
+          return sample.asOf === w.asOf && sample.total === w.total && !w.stale;
         });
       };
     } catch (e) {

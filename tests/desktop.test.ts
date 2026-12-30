@@ -1,6 +1,7 @@
 import { Distribution, hermesPlanShare } from "../ui/Distribution.js";
 import { distribution, hermesEstimate } from "../distribution.js";
 import { planComponents } from "../ui/Compact.js";
+import { simplePolicy } from "../ui/Settings.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Database from "better-sqlite3";
@@ -1228,6 +1229,114 @@ it.each(["zero", "new poll", "offline", "deferred", "outdated", "no receipt", "c
     expect(current.find((m: { member: string }) => m.member === "owner").cap).toBe(
       state === "zero" ? 2 : 100,
     );
+  },
+);
+
+it.each(["legacy", "cleared"])("protects a hidden rolling period after a reset shift (%s)", async (cache) => {
+  const { ledger, peer, owner, hub, poll } = await withHermes(true, true);
+  const token = "J".repeat(43);
+  const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Idle" }).code, token });
+  hub.hermes.upload(token, { events: [] });
+  await peer.sync();
+  peer.bindHermes(id, key);
+  let checkedAt = now + 1;
+  const append = ledger.desktop.append.bind(ledger.desktop);
+  vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => {
+    const local = append(...args);
+    return local && { ...local, status: "ready", checkedAt };
+  });
+  // The provider poll predates the Hub upload. The old reading ages out
+  // of /sync before its counters age out of /member.
+  poll(checkedAt, end, 0);
+  hub.now = () => now + 120001;
+  await peer.sync();
+  if (cache === "legacy") {
+    // 0.11.13 kept the allocation, without the short list of recent keys.
+    const { recentAllocations, ...legacy } = peer.connection()!;
+    ledger.set("connection", legacy);
+  } else {
+    // A policy edit can invalidate local allocations while the Hub still
+    // has a fresh counter. It must not also erase the transfer check.
+    ledger.forgetPool("codex");
+  }
+  const old = ["codex", "Weekly limit", end];
+  const moved = end + 60000;
+  checkedAt = now + 60002;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt);
+  cleanup.push(() => {
+    clock.mockRestore();
+  });
+  poll(checkedAt, moved, 6);
+  hub.now = () => now + 180002;
+  await peer.sync();
+  const visible = () => hub.snapshot("owner", "mac", hub.now()).windows;
+  expect(visible()).toMatchObject([{ end: moved, meter: 6, members: [{ used: null }] }]);
+  expect(hub.spent(old, "owner")).toBe(0);
+  const add = vi.spyOn(hub, "addMember");
+  await expect(peer.addPerson("New", 98, ["codex"])).rejects.toThrow(/Refresh/);
+  expect(add).not.toHaveBeenCalled();
+  hub.now = () => now + 240002;
+  expect(hub.spent(old, "owner")).toBeNull();
+  await peer.addPerson("New", 98, ["codex"]);
+  expect(add).toHaveBeenCalledOnce();
+  for (const reset of [end, moved]) {
+    expect(hub.usage(["codex", "Weekly limit", reset], hub.now()).members).toMatchObject([
+      { member: "owner", cap: 100 },
+    ]);
+  }
+});
+
+it("accepts current budget counters alongside a linked automatic report", async () => {
+  const { ledger, peer, hub, id, read } = await withHermes(true);
+  ledger.limits({
+    ...meta,
+    planLabel: "Pro",
+    at: now,
+    windows: [
+      { label: "Weekly limit", used: 6, end },
+      { label: "5h", used: 6, end },
+    ],
+  });
+  const short = ledger.windows(now).find((w) => w.label === "5h")!;
+  ledger.configure(key, { ...read(now).policy, budgets: { [short.budgetKey!]: 1e9 } });
+  peer.bindHermes(id, key);
+  await peer.addPerson("New", 10, ["codex"]);
+  for (const label of ["Weekly limit", "5h · T1000000000"]) {
+    const current = hub.usage(["codex", label, end], Date.now()).members;
+    expect(current).toHaveLength(2);
+    expect(current.find((m: { member: string }) => m.member === "owner").cap).toBe(90);
+  }
+});
+
+it.each([120000, 120001])(
+  "lets a superseded budget expire on the Hub before a quota transfer (%i ms)",
+  async (age) => {
+    const { ledger, peer, hub, id, read } = await withHermes(true);
+    // The Hub keeps the old budget allocation until the weekly reset.
+    // Its own clock determines when it stops treating the counters as fresh.
+    hub.now = () => now;
+    ledger.configure(key, { ...read(now).policy, budget: 1e9, unit: "tokens" });
+    await peer.sync();
+    const old = ["codex", "Weekly limit · T1000000000", end];
+    expect(hub.spent(old, "owner")).toBeCloseTo(1.42);
+    const simple = simplePolicy(read(now).policy);
+    ledger.configure(key, simple, true);
+    ledger.configure(key, { ...simple, shareCalibrated: true });
+    peer.bindHermes(id, key);
+    hub.now = () => now + age;
+    const add = vi.spyOn(hub, "addMember");
+    const action = peer.addPerson("New", 10, ["codex"]);
+    if (age === 120000) {
+      await expect(action).rejects.toThrow(/Refresh/);
+      expect(hub.spent(old, "owner")).not.toBeNull();
+      expect(add).not.toHaveBeenCalled();
+    } else {
+      await action;
+      expect(add).toHaveBeenCalledOnce();
+      expect(hub.spent(old, "owner")).toBeNull();
+      expect(hub.usage(["codex", "Weekly limit", end], hub.now()).members).toHaveLength(2);
+    }
+    expect(hub.usage(old, hub.now()).members).toMatchObject([{ member: "owner", cap: 100 }]);
   },
 );
 

@@ -93,7 +93,7 @@ HUB_ADMIN=me/mac
 `HUB_ADMIN` allows everything below. `HUB_QUOTA_FROM` takes the same value and allows only the first item. Clients need version 0.8 to manage people.
 
 - **Edit member quotas.** An edit applies to an open window only if every member has one device there, no rebalance is pending, everyone whose quota changes reported in the last two minutes and the new quotas cover what is already spent. Other windows keep their allocation until the next reset. A device that goes offline right after such an edit keeps its previous quota until it syncs again.
-- **Add a person.** Hub creates a permanent member ID from the name and one device called `bb`. The quota comes from the unassigned share first, then from the administrator's own quota, which stays at 1% or more. The person enters an open window only out of quota the administrator has verifiably not spent. The name is visible to everyone who shares a pool with them.
+- **Add a person.** Hub creates a permanent member ID from the name and one device called `bb`. The quota comes from the unassigned share first, then from the administrator's own quota, which stays at 1% or more. Starting in 0.11.14, the Hub can reduce an administrator's current quota only for periods accepted in that device's latest counter upload and only by the verified unspent amount. After a Hub restart, sync usage before adding a person. Other periods keep their allocations until reset. The name is visible to everyone who shares a pool with them.
 - **Invite anyone in those pools**, without listing them in `HUB_INVITE_TO`.
 - **Remove a person** from those pools. If they are left without pools, their keys and pending links stop working at once. Recorded usage stays and the ID is never reused.
 

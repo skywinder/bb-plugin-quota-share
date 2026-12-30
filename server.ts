@@ -467,7 +467,8 @@ function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsA
   const [owner] = w.members;
   if (
     w.total !== 0 &&
-    (w.remoteUsage?.tokens === 0 || (linked && !w.remoteUsage)) &&
+    !w.budget &&
+    (owner?.ownerZero || w.remoteUsage?.tokens === 0 || (linked && !w.remoteUsage)) &&
     w.members.length === 1 &&
     owner.member === hub?.member &&
     owner.tokens === 0 &&
@@ -475,7 +476,15 @@ function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsA
   ) {
     w = {
       ...w,
-      members: [{ ...owner, used: null, ...(w.remoteUsage?.memberZeroConfirmed && { previousShare: 0 }) }],
+      members: [
+        {
+          ...owner,
+          used: null,
+          ...((owner.ownerZero === "confirmed" || w.remoteUsage?.memberZeroConfirmed) && {
+            previousShare: 0,
+          }),
+        },
+      ],
       personalUsed: w.personalUsed === 0 ? null : w.personalUsed,
     };
   }
@@ -613,6 +622,7 @@ export default async function plugin(bb: BbPluginApi) {
       unmappedLegacy,
       suggestions,
       invitedCaps,
+      recentAllocations,
       ...hub
     } = c;
     return {

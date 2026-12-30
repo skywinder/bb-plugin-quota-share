@@ -6,7 +6,8 @@
 
 - A separate Hermes profile now distinguishes an agent waiting for its first check-in, an online agent with no recorded requests in seven days, and an offline agent. If BB loses contact with the Hub, you can still see the last known check-in.
 - A linked Hermes agent can be online while its reports are still queued. An empty period now leaves usage unknown, including in cached readings from 0.11.13. After a reset, a check-in alone cannot confirm 0%. A dated reading keeps its measured zero after disconnection.
-- **Add person** checks the latest Hub receipt for each affected period on a linked plan. If the provider shows usage and Hermes has no counters yet, the local subtotal alone cannot release a solo owner's current quota. **Last reports** shows **Pending** for an unconfirmed owner total, including after an offline upgrade.
+- **Add person** checks the latest Hub receipt for each affected period on a linked plan. If the provider shows usage and Hermes has no counters yet, the local subtotal alone cannot release a solo owner's current quota. After a budget or reset time changes, an older receipt may delay adding a person for two minutes.
+- **Last reports** shows **Pending** for an unconfirmed owner total, including after an offline upgrade or choosing **Separate** while offline.
 - The folded summary keeps members without reports visible and labels their assigned caps separately, even when the provider reading is out of date.
 - **Awaiting pairing** means someone has yet to connect. Expired subscription links disappear and the copy button checks the deadline again.
 - **Friends** and **Last reports** distinguish a device’s connection from its usage. Someone can be online with no report for the current period. A confirmed **0%** stays visible. The **Others** explanation clarifies why the remaining usage cannot identify a person.
@@ -14,7 +15,9 @@
 
 ### Upgrade
 
-Update an existing Store or Git installation in place with `bb plugin update quota-share-peers`. If your version range excludes 0.11.14, use `bb plugin update quota-share-peers --range '^0.11.14'`. BB 0.52.0 and later are supported. This patch preserves the plugin ID, history, settings and Hub pairing. No Hub or Hermes upgrade is required for these fixes.
+Update an existing Store or Git installation in place with `bb plugin update quota-share-peers`. If your version range excludes 0.11.14, use `bb plugin update quota-share-peers --range '^0.11.14'`. BB 0.52.0 and later are supported. This patch preserves the plugin ID, history, settings and Hub pairing. The plugin works with Hub 0.11.13 and Hermes 1.0.1.
+
+The optional Hub 0.11.14 update also checks which periods it accepted in the administrator's latest counter upload before reducing current quotas for a new member. Sync usage after restarting the Hub.
 
 Moving from Astra for the first time? Follow the [migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.14/docs/GUIDE.md#move-from-astra) before installing. If you already moved to Quota Share, leave Astra disabled and update Quota Share directly.
 

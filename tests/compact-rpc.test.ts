@@ -689,9 +689,10 @@ it.each([
   { linked: true, total: 6, expected: null, confirmed: true },
   { linked: true, total: 0, expected: 0 },
   { linked: false, total: 6, expected: 0 },
+  { linked: true, total: 6, expected: 0, budget: 1000 },
 ])(
   "reads an idle owner offline (Hermes: $linked, plan: $total%, prior proof: $confirmed)",
-  async ({ linked, total, expected, confirmed }) => {
+  async ({ linked, total, expected, confirmed, budget }) => {
     const { bb, ledger, read, now, harness } = fixture();
     ledger.db.exec("DELETE FROM aq_events");
     vi.setSystemTime(now + 1);
@@ -702,7 +703,13 @@ it.each([
       windows: [{ label: "Weekly limit", used: total, end: now + 5 * 86400_000 }],
     });
     const subscription = subKey(meta);
-    const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
+    const policy = {
+      ...DEFAULT_POLICY,
+      pool: "team",
+      includeDesktop: true,
+      shareDesktop: true,
+      budget: budget ?? null,
+    };
     ledger.configure(subscription, policy);
     ledger.configure(subscription, { ...policy, shareCalibrated: true });
     const w = ledger.windows(now + 1)[0];
@@ -714,6 +721,7 @@ it.each([
       reportsEnabled: true,
       error: "offline",
       ...(linked && {
+        admin: true,
         hermesQuota: { id: "22222222-2222-4222-8222-222222222222", subscription, pool: "team" },
       }),
     });
@@ -727,15 +735,16 @@ it.each([
       allowance: 100,
       version: 1,
       members: [{ member: "owner", cap: 100, tokens: 0, used: 0, lastSeen: now + 1, models: [] }],
-      ...(linked && {
-        remoteUsage: {
-          tokens: 0,
-          unpriced: false,
-          awaitingCalibration: true,
-          // The older version did not distinguish confirmed and assumed zeros.
-          ...(confirmed && { memberZeroConfirmed: true }),
-        },
-      }),
+      ...(linked &&
+        !budget && {
+          remoteUsage: {
+            tokens: 0,
+            unpriced: false,
+            awaitingCalibration: true,
+            // The older version did not distinguish confirmed and assumed zeros.
+            ...(confirmed && { memberZeroConfirmed: true }),
+          },
+        }),
     };
     ledger.set(slot, cache);
     await plugin(bb);
@@ -747,6 +756,22 @@ it.each([
       expect((await read()).windows[0].me).toBeNull();
     }
     expect(ledger.get(slot)).toEqual(cache);
+    if (linked) {
+      const detached = (await harness.callRpc("action", {
+        type: "hermesQuota",
+        id: "22222222-2222-4222-8222-222222222222",
+        subscription: null,
+      })) as Dashboard;
+      expect(detached.hub?.hermesQuota).toBeUndefined();
+      expect(detached.windows[0].remoteUsage).toBeUndefined();
+      expect(detached.windows[0]).toMatchObject({
+        blocked: false,
+        members: [{ used: expected, lastSeen: now + 1 }],
+      });
+      expect(detached.windows[0].members[0].previousShare).toBe(confirmed ? 0 : undefined);
+      expect(ledger.get(slot)).toMatchObject({ members: [{ used: 0, lastSeen: now + 1 }] });
+      if (expected === null) expect((await read()).windows[0].me).toBeNull();
+    }
   },
 );
 

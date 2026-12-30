@@ -394,6 +394,9 @@ export class Hub {
       if (cap < 0) continue
       if (cap < own.state.cap) {
         if (own.state.waiting || Object.keys(own.state.devices).length !== 1) continue
+        // A rolling reset can disappear from the snapshot while its old
+        // counters are still fresh. Never reduce that window's allocation.
+        if (!this.lastAdminReceipt?.has(JSON.stringify(key))) continue
         // A partial single-seat subtotal cannot justify giving away quota.
         // This restriction doesn't apply to editing one's own cap.
         if (members.length === 1 && this.db.prepare(
@@ -879,7 +882,8 @@ export class Hub {
   }
 
   sync(token, payload) {
-    return this.atomic(() => {
+    let confirmed
+    const reply = this.atomic(() => {
       const owner = this.authenticate(token)
       const {member, device} = owner
       validateSync(payload)
@@ -996,6 +1000,11 @@ export class Hub {
       const quotas = this.quotas(owner)
       if (quotas) result.quotas = quotas
       if (this.isAdmin(owner)) {
+        // The Hub has one administrator device. Remember exact canonical
+        // windows, not timestamps: two packets can land in the same ms.
+        // A roster-only request (for example to issue an invitation)
+        // isn't a new counter upload and doesn't extend its freshness.
+        if (payload.records.length) confirmed = new Set([...accepted].filter(id => !failed.has(id)))
         result.admin = true
         result.hermes = this.hermes.overview(now)
       }
@@ -1010,6 +1019,10 @@ export class Hub {
       if (Object.keys(names).length) result.names = names
       return result
     })
+    // Publish only after commit. A restart requires a fresh sync before
+    // giving away any of the administrator's current quota.
+    if (confirmed) this.lastAdminReceipt = confirmed
+    return reply
   }
 
   status() {

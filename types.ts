@@ -59,6 +59,9 @@ export type Member = {
   projected?: boolean;
   assumedAstra?: boolean;
   previousShare?: number;
+  // Local provenance of an idle owner's cached report after unlinking.
+  // A new receipt replaces the row. Never used to compute an allowance.
+  ownerZero?: "pending" | "confirmed";
   member: string;
   cap: number;
   tokens: number;
