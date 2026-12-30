@@ -208,7 +208,7 @@ function badgeNumber(value: number) {
 export function badge(data: CompactSnapshot) {
   const w = priority(data.windows, data.now);
   if (!w) return null;
-  const activity = !w.separateEstimates && barBreakdown(w, data.now, w).activity;
+  const activity = !w.previous && !w.separateEstimates && barBreakdown(w, data.now, w).activity;
   const mine = activity ? activity.find((part) => part.color === "aq-me")?.planPoints : amount(w);
   const known = mine != null;
   const value = mine ?? planTotal(w);
@@ -538,7 +538,7 @@ function planLegend(w: CompactWindow, now: number, activity?: ActivityPart[]) {
     const value = used != null
       ? share(used)
       : previousTime && previousUsed != null
-        ? share(previousUsed) + " · Last reading " + previousTime
+        ? share(previousUsed) + " · Last reading " + previousTime + (status ? " · " + status : "")
         : status;
     return value ? [{ color, name, value }] : [];
   };
@@ -630,7 +630,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const plan = w.source !== "budget" && value != null;
               const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
               const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
-              const separate = "separateEstimates" in w && w.separateEstimates;
+              const separate = ("separateEstimates" in w && w.separateEstimates) || ("previous" in w && !!w.previous);
               const recorded = separate ? bar.activity : undefined;
               const projected = separate ? undefined : bar.activity;
               const detail = description(w, now, !!projected);

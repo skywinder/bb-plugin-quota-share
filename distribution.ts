@@ -235,7 +235,11 @@ export function distribution({ w, now, hub }: Props) {
     const agent = w.apps ? 0 : (hermesEstimate({ w, now, hub }) ?? 0);
     const local = w.localEstimate == null ? null : w.localEstimate + agent;
     const localAvailable = local != null && local > 0 && local <= total && (!w.incomplete || w.partialLocal);
-    const me = preview(own);
+    // While alone, a current complete local reading already includes the
+    // aligned apps. A stale echo of our own upload cannot supersede it.
+    const localFirst = localAvailable && !w.partialLocal && !own.partialEstimate &&
+      peers.every((p) => p.lastSeen != null && now - p.lastSeen > 120_000);
+    const me = localFirst ? null : preview(own);
     const estimates = peers.map((p) => ({ ...p, used: preview(p) }));
     if (me != null || estimates.some((p) => p.used != null)) {
       const mine = me ?? (localAvailable ? local : null);
@@ -328,7 +332,12 @@ export function distribution({ w, now, hub }: Props) {
     return missing("Member share unknown", personalUsed, true);
   const shared = peers.reduce((n, p) => n + p.used!, 0);
   const rest = total - personalUsed - shared;
-  if (rest < -1e-9) return missing("Estimates exceed reported usage", personalUsed, true);
+  if (rest < -1e-9)
+    return {
+      ...missing(estimateConflictLabel, personalUsed, true),
+      estimateConflict: true,
+      separateEstimates: true,
+    };
   return {
     localTokens,
     me: personalUsed,
@@ -360,6 +369,30 @@ export function datedSplit({ w, now, hub }: Props) {
   return { saved, me, others: Math.max(0, others) };
 }
 
+// History belongs only in dated labels. Never add it to a current total.
+export function previousEstimates(props: Props) {
+  const prior = datedSplit(props);
+  if (!prior) return;
+  const { saved, me } = prior;
+  const { w } = props;
+  const visible = (value: number | undefined, tokens: number) =>
+    value === 0 && tokens > 0 ? undefined : value;
+  const member = saved.shares[me];
+  const apps = saved.apps;
+  const agent = apps?.hermes != null && Math.abs(member - apps.bb - apps.desktop - apps.hermes) < 1e-8
+    ? apps.hermes : undefined;
+  const activity = Math.max(w.tokens, w.members[me].tokens, w.remoteUsage?.tokens ?? 0);
+  return {
+    at: saved.at,
+    me: visible(Math.max(0, member - (agent ?? 0)), activity),
+    hermes: w.remoteUsage ? visible(agent, w.remoteUsage.tokens) : undefined,
+    peer(id: string) {
+      const i = w.members.findIndex((m) => m.member === id);
+      return i < 0 ? undefined : visible(saved.shares[i], w.members[i].tokens);
+    },
+  };
+}
+
 // A dated bar must use its own total and every share from the same poll.
 export function panelUsage(props: Props) {
   const { w, now, hub } = props;
@@ -368,6 +401,7 @@ export function panelUsage(props: Props) {
   if (
     !prior ||
     !hub ||
+    ("estimateConflict" in d && d.estimateConflict) ||
     (w.split === "waiting" && (d.me != null || d.peers.some((p) => p.used != null)) && !hub.error) ||
     (d.me != null && d.others != null && (w.localEstimate != null || !hub.error))
   )
@@ -382,19 +416,17 @@ export function panelUsage(props: Props) {
   // before replacing those legacy zeros with a current estimate.
   const increased = w.members.map(
     (m, i) =>
-      !hub.error &&
       i !== me &&
       saved.shares[i] === 0 &&
       m.tokens > 0 &&
       m.lastSeen != null &&
       m.lastSeen > saved.at &&
       m.lastSeen <= now &&
-      now - m.lastSeen <= 120000 &&
       (saved.counts?.[i] == null
-        ? currentMeter(w, now) && w.asOf! > saved.at && w.total! > saved.total
+        ? w.asOf != null && w.asOf > saved.at && w.total != null && w.total > saved.total
         : m.tokens > saved.counts[i]),
   );
-  if (increased.some(Boolean) && !tokenReportState(w, now) && currentMeter(w, now) && w.asOf! > saved.at)
+  if (!hub.error && increased.some(Boolean) && !tokenReportState(w, now) && currentMeter(w, now) && w.asOf! > saved.at)
     return { d };
   const peers = w.members
     .flatMap((m, i) =>

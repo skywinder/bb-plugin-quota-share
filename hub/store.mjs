@@ -866,12 +866,12 @@ export class Hub {
         WHERE pool=? AND label=? AND reset=? AND meter IS NOT NULL AND seen>=? AND at BETWEEN ? AND ?`)
         .all(...key,now-FRESH,now-180000,now+RESET_JITTER)
         .filter(r=>usage.members.some(m=>m.member===r.member && r.seen===m.lastSeen && r.tokens===m.tokens))
-      const latest = readings.sort((a,b)=>b.seen-a.seen)[0]
+      const plan = this.config(pool)
+      const paired = this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0')
+      const eligible = readings.filter(r =>
+        Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device))
+      const latest = eligible.sort((a,b)=>b.seen-a.seen)[0]
       if (latest && usage.split === 'waiting') {
-        const plan = this.config(pool)
-        const paired = this.db.prepare('SELECT 1 FROM devices WHERE member=? AND device=? AND token IS NOT NULL AND revoked=0')
-        const eligible = readings.filter(r =>
-          Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device))
         const comparable = eligible.filter(r =>
           Math.abs(r.at - latest.at) <= FRESH && Math.abs(r.meter - latest.meter) <= 1)
         // A counters-only client may send a scale with no rate. Only
@@ -886,9 +886,9 @@ export class Hub {
           if (!r || (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
           const matched = joint && comparable.includes(r) && r.points <= ceiling &&
             comparable.every(x => x.points == null || x.scale === r.scale)
-          // Without a comparable peer, show only the reporter's own
-          // positive price on that device, bounded by its own provider poll.
-          const self = single === r && (!joint || !comparable.includes(r)) &&
+          // A lone price can be shown to its reporter even when a
+          // lower peer meter rules it out of the common display.
+          const self = single === r &&
             r.member === member && r.device === device &&
             r.points > 0 && r.points <= r.meter
           if (!matched && !self) continue
@@ -901,7 +901,7 @@ export class Hub {
             this.modelPreview(key,usage.members,comparable,latest.meter,sameScale)
         }
       }
-      const preview = latest && usage.split === 'waiting' && readings.length === 1 &&
+      const preview = latest && usage.split === 'waiting' && eligible.length === 1 &&
         !latest.partial && latest.points > 0 && latest.points < latest.meter &&
         usage.members.every(m=>m.member===latest.member || !m.lastSeen || m.lastSeen<now-FRESH)
       windows.push({pool, window, end: localEnd, ...usage,

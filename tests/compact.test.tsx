@@ -739,3 +739,21 @@ it("keeps an estimate marker on small nonzero plan shares in both rail modes", (
     expect(html).not.toMatch(/P1 ≈?0%|P1 1%|P1 —/);
   }
 });
+
+it("keeps dated plan estimates and waiting caps apart from recorded activity", () => {
+  const row = {
+    ...disputed, me: null, previous: { at: now - 30000, me: 5 }, hermesTokens: 0,
+    peers: [
+      { ...peer(1, null), tokens: 10000, previousUsed: 11 },
+      { ...peer(2, null), cap: 20, previousUsed: 8 },
+    ],
+  };
+  for (const w of [row, { ...row, tokenReportState: "delayed" as const }]) {
+    const html = text(render([w], true));
+    expect(html).toContain("Me ≈5% · Last reading");
+    expect(html).toContain("P1 ≈11% · Last reading");
+    expect(html).toMatch(/P2 ≈8% · Last reading \d\d:\d\d · Waiting · cap 20%/);
+    expect(html).not.toMatch(/Plan by activity|Pending/);
+    if (w === row) expect(html).toContain("Recorded activity");
+  }
+});

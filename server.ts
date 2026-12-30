@@ -31,7 +31,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { activityReportState, datedSplit, hermesEstimate, panelUsage, waitingPeers } from "./distribution.js";
+import { activityReportState, hermesEstimate, panelUsage, previousEstimates, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -683,29 +683,12 @@ export default async function plugin(bb: BbPluginApi) {
         const reportState = !saved && activityReportState({ w, now, hub });
         const apps = saved ? saved.apps : w.apps;
         const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
-        const prior = !saved ? datedSplit({ w, now, hub }) : undefined;
-        const historical = prior?.saved;
-        const historicalShare = (value: number | undefined, tokens?: number) =>
-          value === 0 && (tokens ?? 0) > 0 ? undefined : value;
-        const priorMember = prior ? prior.saved.shares[prior.me] : undefined;
-        const priorApps = historical?.apps;
-        const priorHermes = priorApps?.hermes != null && priorMember != null &&
-          Math.abs(priorMember - priorApps.bb - priorApps.desktop - priorApps.hermes) < 1e-8
-          ? priorApps.hermes : undefined;
-        const previousMe = me == null && prior && priorMember != null
-          ? historicalShare(
-              Math.max(0, priorMember - (priorHermes ?? 0)),
-              Math.max(d.localTokens, w.members[prior.me].tokens, w.remoteUsage?.tokens ?? 0),
-            )
-          : undefined;
-        const previousHermes = apps?.hermes == null && hermes == null && w.remoteUsage
-          ? historicalShare(priorHermes, w.remoteUsage.tokens)
-          : undefined;
-        const previousFor = (member: string, tokens?: number) =>
-          historicalShare(historical?.shares[w.members.findIndex((m) => m.member === member)], tokens);
+        const historical = !saved ? previousEstimates({ w, now, hub }) : undefined;
+        const previousMe = me == null ? historical?.me : undefined;
+        const previousHermes = apps?.hermes == null && hermes == null ? historical?.hermes : undefined;
         const people = [
           ...peers.map((p) => {
-            const previousUsed = p.used == null ? previousFor(p.member, p.tokens) : undefined;
+            const previousUsed = p.used == null ? historical?.peer(p.member) : undefined;
             return {
               name: p.name,
               color: p.color,
@@ -719,7 +702,7 @@ export default async function plugin(bb: BbPluginApi) {
             };
           }),
           ...(saved ? [] : waitingPeers(w, hub)).map(({ member, name, color, used, cap }) => {
-            const previousUsed = previousFor(member);
+            const previousUsed = historical?.peer(member);
             return { name, color, used, cap, ...(previousUsed != null && { previousUsed }) };
           }),
         ];

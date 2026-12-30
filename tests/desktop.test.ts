@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { DEFAULT_POLICY, Ledger, subKey } from "../ledger.js";
 import { Guard } from "../guard.js";
@@ -31,7 +31,13 @@ import type { SharedRecord, SharedWindow } from "../types.js";
 import { Hub } from "../hub/store.mjs";
 
 const cleanup: Array<() => void | Promise<void>> = [];
+// Keep the synthetic provider poll and Hub in the same time frame even
+// when a slow runner takes longer than the report TTL to finish this file.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: now + 100 });
+});
 afterEach(async () => {
+  vi.useRealTimers();
   for (const fn of cleanup.splice(0)) await fn();
 });
 const now = Math.floor(Date.now() / 1000) * 1000,

@@ -1029,3 +1029,36 @@ test('a current self report survives a missing peer price without relaxing joint
   assert.equal(mismatch.split,'incompatible')
   assert.deepEqual(mismatch.members.map(m=>m.independent),[undefined,undefined])
 })
+
+test('a lower unpriced meter cannot veto the matching device’s own price', t => {
+  const {hub,desktop,mac}=setup(t)
+  hub.plan('codex',{me:{cap:60,devices:{desktop:100}},friend:{cap:40,devices:{mac:100}}})
+  const send = (token,points,meter,seq) => find(hub.sync(token,{
+    records:[record(points,100,seq)],
+    reports:[{...week,tokens:100,points,meter,at:start,scale:'a'.repeat(16),partial:false}]
+  }))
+  for (const [a,b,seq] of [[desktop,mac,1],[mac,desktop,2]]) {
+    send(a,null,51,seq)
+    const w=send(b,52,52,seq)
+    assert.equal(w.split,'waiting')
+    assert.equal(w.members.find(m=>m.member===(b===mac?'friend':'me')).independent,52)
+    assert.deepEqual(w.members.map(m=>m.used),[null,null])
+    assert.deepEqual(send(a,null,51,seq).members.map(m=>m.independent),[undefined,undefined])
+  }
+})
+
+test('a revoked report cannot supply the meter, legacy preview or comparison anchor', t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:60,devices:{desktop:100}},friend:{cap:40,devices:{mac:100}}})
+  const send = (token,points,meter) => find(hub.sync(token,{
+    records:[record(points)],
+    reports:[{...week,tokens:100,points,meter,at:start,scale:'a'.repeat(16),partial:false}]
+  }))
+  send(desktop,3,40)
+  hub.revoke('me','desktop')
+  const guest=find(hub.sync(mac,empty))
+  assert.equal(guest.meter,undefined)
+  assert.equal(guest.preview,undefined)
+  advance(1000)
+  assert.equal(send(mac,2,50).meter,50)
+})

@@ -758,9 +758,10 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
     members: [member, { ...friend, lastSeen: null, used: null }],
   };
   const fresh = render({ hub, windows: [local] });
-  expect(plain(fresh)).toContain("Me (partial) ≈8% of 50% friend Waiting · cap 15%");
+  expect(plain(fresh)).toContain("Me (partial) ≈8% of 50% friend ≈12% · Last reading");
+  expect(plain(fresh)).toContain("Waiting · cap 15%");
   expect(plain(fresh)).not.toContain("Others ≈54%");
-  expect(fresh).not.toContain("Last reading");
+  expect(fresh).not.toContain("Plan now");
   expect(render({ hub, windows: [{ ...local, stale: true }] })).toContain("Last reading");
   for (const row of [
     { ...waiting, end: now },

@@ -1,8 +1,8 @@
 import { Info } from "./Info.js";
-import { hermesEstimate, waitingPeers, type panelUsage } from "../distribution.js";
+import { hermesEstimate, previousEstimates, waitingPeers, type panelUsage } from "../distribution.js";
 import { ColorDot, planComponents, separateHermes } from "./Compact.js";
 import type { Dashboard, QuotaWindow } from "../types.js";
-import { percent, portionPercent } from "./format.js";
+import { dateTime, percent, portionPercent } from "./format.js";
 
 type Props = {
   saved?: boolean;
@@ -33,9 +33,12 @@ export function Distribution(props: Props) {
   const { local, hermes } = components(props);
   const projected = !saved && ("assumedAstra" in d || d.peers.some((p) => p.projected && p.used != null));
   const assumedAstra = !saved && "assumedAstra" in d && !!d.assumedAstra;
-  const share = (value: number | null) =>
+  const history = saved ? undefined : previousEstimates(props);
+  const share = (value: number | null, previous?: number) =>
     value == null
-      ? "Pending"
+      ? history && previous != null
+        ? percent(previous, true) + " · Last reading " + dateTime(history.at)
+        : "Pending"
       : w.modelEstimate || hermes != null
         ? portionPercent(value, true)
         : percent(value, true);
@@ -54,22 +57,25 @@ export function Distribution(props: Props) {
           ? " (partial)"
           : !saved && !projected && w.localEstimate != null && d.me != null ? " (local)" : ""),
         "aq-me",
-        budget ? percent(w.personalUsed) : share(local),
+        budget ? percent(w.personalUsed) : share(local, history?.me),
         separate ? undefined : (w.invitedCap ?? w.cap),
         assumedAstra,
       )}
       {budget && <span>of my token budget</span>}
-      {(hermes != null || (!saved && w.remoteUsage)) && figure("Hermes", "aq-source-2", share(hermes))}
+      {(hermes != null || (!saved && w.remoteUsage)) && figure("Hermes", "aq-source-2", share(hermes, history?.hermes))}
       {d.peers.map((p) =>
         figure(
           p.name + (!saved && p.used != null && p.partialEstimate ? " (partial)" : ""),
           p.color,
-          "newActivity" in p && p.newActivity ? "New activity" : share(p.used),
+          "newActivity" in p && p.newActivity ? "New activity" : share(p.used, history?.peer(p.member)),
           separate ? undefined : p.cap,
           !saved && p.used != null && p.assumedAstra,
         ),
       )}
-      {waiting.map((p) => figure(p.name, p.color, "Waiting", p.cap))}
+      {waiting.map((p) => {
+        const previous = history?.peer(p.member);
+        return figure(p.name, p.color, previous == null ? "Waiting" : share(null, previous) + " · Waiting", p.cap);
+      })}
       <span className="qs-rest">
         {d.others != null && figure("Others", "aq-rest", share(d.others))}
         <Info label={note ? "Who used what · " + note : "Who used what"}>

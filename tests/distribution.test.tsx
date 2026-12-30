@@ -188,7 +188,14 @@ describe("provider usage distribution", () => {
       expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest Pending · cap 50%");
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
-    expect(distribution(props({ total: 33.99 }))).toMatchObject({ me: 23, others: null });
+    expect(distribution(props({ total: 33.99 }))).toMatchObject({
+      me: 23, others: null, estimateConflict: true, separateEstimates: true,
+    });
+    const conflict = panelUsage(props({
+      total: 31, savedSplit: { at: now - 5000, total: 20, shares: [4, 5] },
+    }));
+    expect(conflict.saved).toBeUndefined();
+    expect(conflict.d.note).toBe("Separate estimates exceed the plan reading");
   });
   it("labels a local token budget instead of mixing it with the plan", () => {
     const text = render({ source: "budget", budget: 10000 });
@@ -276,6 +283,9 @@ it("can replace a dated zero after new usage, while an unchanged counter keeps t
   const legend = text(renderToStaticMarkup(<Distribution {...snapshot} d={result.d} saved />));
   expect(legend).toContain("guest New activity · cap 50%");
   expect(legend).not.toContain("guest 0%");
+  const latePeer = panelUsage(props({ ...waiting,
+    members: [{ ...members[0], lastSeen: now - 121000 }, members[1]], savedSplit: increased }));
+  expect(latePeer.d.peers[0]).toMatchObject({ newActivity: true });
   const unchanged = panelUsage(props({ ...waiting, members: delayed, savedSplit: heartbeat }));
   expect(unchanged.d.peers[0]).not.toHaveProperty("newActivity");
 });
