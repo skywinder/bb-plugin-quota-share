@@ -221,8 +221,6 @@ function BarsIcon({ className }: { className?: string }) {
                 height="5"
                 rx=".5"
                 fill="currentColor"
-                stroke="var(--sidebar, var(--background, Canvas))"
-                strokeWidth=".5"
               />
             )}
           </g>

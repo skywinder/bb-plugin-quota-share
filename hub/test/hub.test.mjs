@@ -1062,3 +1062,30 @@ test('a revoked report cannot supply the meter, legacy preview or comparison anc
   advance(1000)
   assert.equal(send(mac,2,50).meter,50)
 })
+
+test('a third missing price or an over-meter price cannot veto valid personal estimates', t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:40,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}},
+    visitor:{cap:30,devices:{bb:100}}})
+  const third=hub.join(hub.invite('visitor','bb')).token
+  const send = (token,points,meter,seq,scale='a') => find(hub.sync(token,{
+    records:[record(points,100,seq)],
+    reports:[{...week,tokens:100,points,meter,at:start,scale:scale.repeat(16),partial:false}]
+  }))
+  send(desktop,3,50,1)
+  send(mac,4,50,1)
+  advance(1000)
+  const distant=send(third,null,48,1)
+  assert.deepEqual(distant.members.map(m=>m.independent),[undefined,undefined,undefined])
+  const read = (member,device) => find(hub.snapshot(member,device,start+1000))
+  for (const w of [read('me','desktop'),read('friend','mac')]) {
+    assert.equal(w.split,'waiting')
+    assert.deepEqual(w.members.map(m=>m.independent),[4,3,undefined])
+    assert.deepEqual(w.members.map(m=>m.used),[null,null,null])
+  }
+  send(third,null,50,2)
+  const invalid = send(mac,51,50,2,'b')
+  assert.deepEqual(invalid.members.map(m=>m.independent),[undefined,3,undefined])
+  assert.deepEqual(read('me','desktop').members.map(m=>m.independent),[undefined,3,undefined])
+  assert.equal(hub.spent(['codex','7d',week.end],'me'),null)
+})

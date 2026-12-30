@@ -407,3 +407,24 @@ it("keeps independent prices without claiming a balance or authorizing a mixed-t
     others: null,
   });
 });
+
+it.each([true, false])("invalidates only obsolete saved app zeros (local zero %s)", (localZero) => {
+  const apps = { bb: localZero ? 0 : 5, desktop: 0, hermes: localZero ? 5 : 0, hermesTokens: 90 };
+  const savedSplit = {
+    at: now - 10000, total: 30, shares: [12, 5], counts: [peer.tokens, 4000], apps, hermesZeroConfirmed: true as const,
+  };
+  const base = {
+    split: "waiting" as const, used: null, personalUsed: null, savedSplit,
+    members: [{ ...peer, used: null }, { ...me, tokens: 4000, used: null }],
+    remoteUsage: { tokens: 90, awaitingCalibration: true, unpriced: false },
+  };
+  expect(panelUsage(props(base)).saved).toEqual(savedSplit);
+  const current = props({ ...base, tokens: localZero ? 4100 : 4000,
+    remoteUsage: { ...base.remoteUsage, tokens: localZero ? 90 : 190 } });
+  const display = panelUsage(current);
+  expect(display.saved).toBeUndefined();
+  expect(display.d.me).toBeNull();
+  const legend = text(renderToStaticMarkup(<Distribution {...current} d={display.d} />));
+  expect(legend).not.toMatch(/(Me|Hermes) 0%/);
+  expect(legend).toContain((localZero ? "Hermes" : "Me") + " ≈5% · Last reading");
+});

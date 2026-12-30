@@ -381,11 +381,14 @@ export function previousEstimates(props: Props) {
   const apps = saved.apps;
   const agent = apps?.hermes != null && Math.abs(member - apps.bb - apps.desktop - apps.hermes) < 1e-8
     ? apps.hermes : undefined;
-  const activity = Math.max(w.tokens, w.members[me].tokens, w.remoteUsage?.tokens ?? 0);
+  const localGrowth = Math.max(w.tokens, w.members[me].tokens) - (saved.counts?.[me] ?? 0);
+  const agentGrowth = (w.remoteUsage?.tokens ?? 0) - (apps?.hermesTokens ?? 0);
   return {
     at: saved.at,
-    me: visible(Math.max(0, member - (agent ?? 0)), activity),
-    hermes: w.remoteUsage ? visible(agent, w.remoteUsage.tokens) : undefined,
+    me: visible(Math.max(0, member - (agent ?? 0)), agent == null ? Math.max(localGrowth, agentGrowth) : localGrowth),
+    hermes: w.remoteUsage ? visible(agent, agentGrowth) : undefined,
+    obsoleteComponent:
+      agent != null && ((member === agent && localGrowth > 0) || (agent === 0 && agentGrowth > 0)),
     peer(id: string) {
       const i = w.members.findIndex((m) => m.member === id);
       return i < 0 ? undefined : visible(saved.shares[i], w.members[i].tokens);
@@ -409,8 +412,10 @@ export function panelUsage(props: Props) {
   const { saved, me, others } = prior;
   // The local ledger can be ahead of the last upload, or vice versa.
   // Neither a late peer nor an older zero can erase this seat's activity.
-  if (saved.shares[me] === 0 && (d.localTokens > 0 || w.members[me].tokens > 0 || w.remoteUsage?.tokens))
-    return { d };
+  if (saved.apps?.hermes != null && previousEstimates(props)?.obsoleteComponent) return { d };
+  if (saved.shares[me] === 0 &&
+      (Math.max(d.localTokens, w.members[me].tokens) > (saved.counts?.[me] ?? 0) ||
+        (w.remoteUsage?.tokens ?? 0) > (saved.apps?.hermesTokens ?? 0))) return { d };
   // A heartbeat alone cannot establish that the saved zero is obsolete.
   // Older snapshots lack counts. Require a newer, higher provider reading
   // before replacing those legacy zeros with a current estimate.

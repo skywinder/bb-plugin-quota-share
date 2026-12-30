@@ -872,33 +872,35 @@ export class Hub {
         Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device))
       const latest = eligible.sort((a,b)=>b.seen-a.seen)[0]
       if (latest && usage.split === 'waiting') {
+        // Compare against the viewer's poll when available. An unrelated
+        // newer counters-only upload must not move two reporters apart.
+        const anchor = eligible.find(r => r.member === member && r.device === device) ?? latest
         const comparable = eligible.filter(r =>
-          Math.abs(r.at - latest.at) <= FRESH && Math.abs(r.meter - latest.meter) <= 1)
-        // A counters-only client may send a scale with no rate. Only
-        // compare scales of actual prices for direct display. Keep model
-        // references, apportionment and grants on their stricter paths.
-        const priced = eligible.filter(r => r.points != null)
-        const single = priced.length === 1 ? priced[0] : null
+          Math.abs(r.at - anchor.at) <= FRESH && Math.abs(r.meter - anchor.meter) <= 1)
+        // Reject unusable prices before checking scales. A counters-only
+        // client can have no rate. Its activity is still useful for previews.
+        const priced = eligible.filter(r => r.points != null && r.points <= r.meter &&
+          (r.tokens > 0 ? r.points > 0 : r.points === 0 && !r.partial))
         const joint = comparable.length > 1
-        const ceiling = joint ? Math.min(...comparable.map(r => r.meter)) : null
+        const ceiling = Math.min(...comparable.map(r => r.meter))
+        const matchingPrices = priced.filter(r => comparable.includes(r))
+        const samePriceScale = matchingPrices.every(r => r.scale === matchingPrices[0].scale)
         for (const m of usage.members) {
-          const r = priced.find(r => r.member === m.member)
-          if (!r || (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
-          const matched = joint && comparable.includes(r) && r.points <= ceiling &&
-            comparable.every(x => x.points == null || x.scale === r.scale)
-          // A lone price can be shown to its reporter even when a
-          // lower peer meter rules it out of the common display.
-          const self = single === r &&
-            r.member === member && r.device === device &&
-            r.points > 0 && r.points <= r.meter
+          const r = matchingPrices.find(r => r.member === m.member)
+          if (!r || !samePriceScale) continue
+          const matched = joint && r.points <= ceiling
+          // The reporting device can display its own positive price up
+          // to its own meter. Never merge incompatible priced reports.
+          const self = r === anchor && r.member === member && r.device === device &&
+            r.points > 0 && matchingPrices.length === priced.length
           if (!matched && !self) continue
           m.independent = r.points
           if (r.partial) m.partialEstimate = true
         }
         if (joint) {
-          const sameScale = comparable.every(r => r.scale === latest.scale)
+          const sameScale = comparable.every(r => r.scale === anchor.scale)
           if (sameScale || !priced.length)
-            this.modelPreview(key,usage.members,comparable,latest.meter,sameScale)
+            this.modelPreview(key,usage.members,comparable,anchor.meter,sameScale)
         }
       }
       const preview = latest && usage.split === 'waiting' && eligible.length === 1 &&

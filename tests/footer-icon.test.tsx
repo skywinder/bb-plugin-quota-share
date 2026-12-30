@@ -22,5 +22,6 @@ it.each([false, true])("inherits the host color for the track, level and cap eve
     expect(svg).not.toMatch(/style=|destructive|light-dark|foreground|#[0-9a-f]/i);
     expect(svg.match(/fill="currentColor"/g)).toHaveLength(5);
     expect(svg.match(/stroke="currentColor"/g)).toHaveLength(3);
+    expect(svg).not.toMatch(/(?:stroke|fill)="(?!currentColor")/);
   }
 });
