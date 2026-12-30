@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.17 — 2026-12-31
+
+- The compact widget and dashboard show one colored breakdown of plan usage. A small clock marks a saved value. Hover for its timestamp.
+- Both participants use the same Hub estimates for shared usage. A new poll no longer replaces a peer’s plan percentage with their share of raw tokens or a second estimate from this Mac.
+- When estimates total more than the provider reports, the display reduces each estimate proportionally. With estimates of 40% and 10% and a total of 40%, both participants see ≈32% and ≈8%. This calculation leaves uploads, quotas, transfers and automatic pauses unchanged.
+
+### Upgrade
+
+Update Quota Share on each BB server. For a Git install, run `bb plugin update quota-share-peers --range '^0.11.17'`. For a local install, extract the plugin ZIP to a permanent folder and run `bb plugin install "$PWD"` inside `bb-plugin-quota-share-peers`. Keep the existing plugin installed to preserve its data.
+
+Check `bb plugin list` for `quota-share-peers@0.11.17` on both computers and refresh the panel. An existing 0.11.16 Hub and Hermes installation need no changes. If you still use the older Astra plugin, follow the [one-time migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/docs/GUIDE.md#move-from-astra) first.
+
+[Compare 0.11.16 with 0.11.17](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.16...v0.11.17)
+
 ## 0.11.16 — 2026-12-30
 
 - A fresh personal estimate stays visible when another device can report activity but cannot price it. Quota Share keeps the plan scale stable during gaps. The Hub checks the period, device, counters and timestamps before showing separate percentages. These estimates do not authorize quota transfers or pauses.

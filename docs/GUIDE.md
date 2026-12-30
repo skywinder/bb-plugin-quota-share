@@ -1,6 +1,6 @@
 # Using Quota Share
 
-Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.16/hub/README.md).
+Quota Share works locally in BB. You can track one computer, include Codex used outside BB on a Mac or compare usage across computers through an optional [HTTPS Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/hub/README.md).
 
 ## Install or update
 
@@ -9,13 +9,13 @@ Already using the local Astra build? [Copy its data first](#move-from-astra).
 Start BB 0.52 or later. Run the following on the computer hosting the BB server, with the BB CLI and Git installed. Confirm the repository when BB asks.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.16'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.17'
 bb quota-share-peers status --json
 ```
 
-For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.16'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
+For an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.17'`. Your settings and history are kept. For a local copy, update the files in place. Check `bb plugin list` before installing a second copy. Running two copies can apply two dispatch checks. **Uninstalling deletes the plugin's local settings and ledger.**
 
-Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.16/Quota-Share-0.11.16.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
+Without Git, [download the ZIP](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.17/Quota-Share-0.11.17.zip) and extract it to a permanent folder. On macOS, open a terminal in the extracted `bb-plugin-quota-share-peers` directory containing `package.json` and run `bb plugin install "$PWD"`. If `bb` is missing from your path, use `"$HOME/.bb/bin/bb"` in its place.
 
 ### Rollback after an update
 
@@ -28,10 +28,10 @@ For a first Store installation on the same BB 0.52 server, download and extract 
 ```sh
 bb plugin disable astra-quota-share
 python3 scripts/migrate_astra.py --data-dir "$HOME/.bb"
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.16'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.17'
 ```
 
-The command selects 0.11.16 or a newer compatible patch from the Store repository. You can also install **Quota Share** from BB Community. Check the version before confirming. The one-time Astra migration requires at least 0.11.13.
+The command selects 0.11.17 or a newer compatible patch from the Store repository. You can also install **Quota Share** from BB Community. Check the version before confirming. The one-time Astra migration requires at least 0.11.13.
 
 The Python 3.9+ helper copies the SQLite ledger including pending uploads, quotas, names and sharing choices, and the existing Hub device key. It refuses a running Astra, an existing Store installation or destination data. It runs locally before installation. Keep the copied key private. A disconnected Astra without a key stays disconnected.
 
@@ -64,7 +64,7 @@ The rollback helper requires both copies to be disabled. For a matching Hub conn
 
 An ≈ marks an estimate. If a participant has no report for the open period, the footer shows **Waiting** and their assigned cap when available, even when folded. **Waiting · cap 15%** means the participant can use 15% of the plan. Their usage is still unknown. If the provider reading goes stale, the footer keeps this status visible and hides outdated percentages unless there is a dated breakdown. Open the full view for all quotas and report details.
 
-The footer uses the full subscription as its denominator. When the current breakdown is incomplete or conflicting, **Plan by activity** estimates each participant’s percentage from the size of their colored segment. At 12% total usage, someone with a quarter of the recorded activity sees ≈3% in the footer. The detailed dashboard lists their 25% under **Recorded activity** and keeps independent plan estimates separate. Model, output and cache costs can vary, so the proportional estimate never controls quota enforcement. Delayed reports or an older provider reading can leave the current breakdown unavailable.
+The footer, dashboard and Hub view use percentages of the full subscription. When estimates exceed the provider’s total, both clients reduce the estimates in proportion. For example, if two estimates are 40% and 10% and the meter reads 40%, the two segments show ≈32% and ≈8%. Unpriced activity stays unassigned. A clock marks a saved value from this period. Hover for its timestamp.
 
 The most urgent active period is selected by default. Use the selector next to the name to change it. The bar, reset time and member figures follow the same period. Overlapping periods are never added together.
 
@@ -124,7 +124,7 @@ BB's **Send now** bypasses the queue check. In-flight work and delayed events ca
 
 ## Connect to a shared Hub
 
-The operator [starts the Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.16/hub/README.md) and pairs the first device. Participants can use different networks.
+The operator [starts the Hub](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/hub/README.md) and pairs the first device. Participants can use different networks.
 
 **Invite someone.** In **Settings → Friends** select **Invite** next to their name. **Send…** opens the system share sheet where the browser supports it. **Copy invite** copies a message with the link. The link works once for 15 minutes. Closing the panel hides it. A new link replaces a pending one.
 
@@ -174,7 +174,7 @@ The optional BB history preview looks back up to eight days, bounded by the sele
 
 ## Track a Hermes profile
 
-Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.16/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
+Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
 
 Each profile starts separately. **Waiting for agent** means the Hub has yet to receive its first check-in. **Online · No usage in 7 days** means the agent has checked in recently and the Hub has recorded no requests in that period.
 
@@ -182,9 +182,9 @@ Expand a profile in **Usage** for its measured request count over 30 days. The t
 
 To include one remote agent in your share, enable calibrated reporting for a shared Codex account, then choose it under **Settings → Hermes**. Check that the agent uses the same account and its activity is absent from your Mac log. A missing local calibration delays the combined percentage. Open **Usage → Details** for the model breakdown. See [how the estimate works](MEASUREMENT.md#hermes-and-the-shared-codex-quota).
 
-## Updates in 0.10.2
+## Updating a shared installation
 
-Upgrade your Hub first, then update both installations. Your connection and quota settings carry over. When the shared breakdown is delayed, **Last reading** shows the time of the last complete split for the same period. Select **Refresh** to retry. Saved shares never trigger a pause.
+Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows `quota-share-peers@0.11.17` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 
