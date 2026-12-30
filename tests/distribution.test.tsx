@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Dashboard, Member, QuotaWindow } from "../types.js";
 import { Distribution } from "../ui/Distribution.js";
+import { UsageGrid } from "../ui/Compact.js";
 import { distribution, panelUsage, recordedActivityShares, hermesEstimate } from "../distribution.js";
 
 const now = Date.UTC(2026, 11, 25);
@@ -75,6 +76,33 @@ const text = (html: string) =>
 const render = (override: Partial<QuotaWindow> = {}) => text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
+  it.each([true, false])("keeps known prices beside unpriced activity in both legends (modeled = %s)", (modeled) => {
+    const seat = { ...me, tokens: 4000, used: null, cap: 30 };
+    const p = props({
+      asOf: now, split: "waiting", total: 50, cap: 40, used: null, personalUsed: null,
+      ...(modeled ? { modelEstimate: true, apps: { bb: 10, desktop: 0 } } : { localEstimate: 10 }),
+      members: [
+        { ...seat, cap: 40 },
+        { ...seat, member: "guest", ...(modeled && { independent: 5 }) },
+        { ...seat, member: "visitor" },
+      ],
+    });
+    const { d } = panelUsage(p);
+    const row = { ...p.w, ...d, action: "wait" as const, estimated: true, partial: false, budgetWeighted: false };
+    const detail = text(renderToStaticMarkup(view(p)));
+    for (const folded of [true, false]) {
+      const compact = text(renderToStaticMarkup(
+        <UsageGrid windows={[row]} now={now} onSelect={() => {}} folded={folded} />,
+      ));
+      expect(compact).toContain("Recorded activity");
+      expect(compact).not.toMatch(/Plan by activity|≈16.7%|Pending/);
+      for (const legend of [compact, detail]) {
+        expect(legend).toContain(modeled ? "Me ≈10%" : "Me (local) ≈10%");
+        if (modeled) expect(legend).toContain("guest ≈5%");
+      }
+    }
+    expect(d.others).toBeNull();
+  });
   it("attributes current personal usage once, ignoring the owner's earlier Hub amount and token shares", () => {
     expect(render()).toBe("Me ≈23% of 50% guest ≈11% of 50% Others ≈33%");
     expect(renderToStaticMarkup(view(props()))).toContain('aria-label="Who used what"');

@@ -215,7 +215,7 @@ export function distribution({ w, now, hub }: Props) {
         me: me <= total ? me : null,
         peers: estimates,
         others: conflict || missingPeer || partial || newer ? null : Math.max(0, rest),
-        ...(partial || newer || conflict ? { separateEstimates: true, ownPartialEstimate } : {}),
+        ...(missingPeer || partial || newer || conflict ? { separateEstimates: true, ownPartialEstimate } : {}),
         ...(conflict && { estimateConflict: true }),
         note:
           conflict
@@ -267,6 +267,7 @@ export function distribution({ w, now, hub }: Props) {
       };
     }
     if (localAvailable) {
+      const missingPeer = peers.some((p) => p.tokens > 0);
       return {
         ...missing(
           w.partialLocal
@@ -275,8 +276,8 @@ export function distribution({ w, now, hub }: Props) {
           local,
           false,
         ),
-        others: w.partialLocal || peers.some((p) => p.tokens > 0) ? null : total - local,
-        ...(w.partialLocal && { separateEstimates: true, ownPartialEstimate: true }),
+        others: w.partialLocal || missingPeer ? null : total - local,
+        ...((w.partialLocal || missingPeer) && { separateEstimates: true, ownPartialEstimate: !!w.partialLocal }),
       };
     }
   }

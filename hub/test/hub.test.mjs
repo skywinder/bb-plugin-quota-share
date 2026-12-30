@@ -1110,10 +1110,15 @@ for (const reversed of [false,true]) test('a middle poll cannot bridge incompati
       send(...args,seq)
       advance(100)
     }
-    const row=send(viewer,null,50,85000,seq)
-    assert.equal(row.split,'waiting')
-    assert.deepEqual(row.members.map(m=>m.independent),valid?[4,3,undefined]:[undefined,undefined,undefined])
-    assert.deepEqual(row.members.map(m=>m.used),[null,null,null])
+    const middle=send(viewer,null,50,85000,seq)
+    const now=start+170000+200*seq
+    // The middle reading must not let either endpoint display just one
+    // side of an incompatible pair, even if that endpoint is the viewer.
+    for (const row of [middle,find(hub.snapshot('me','desktop',now)),find(hub.snapshot('friend','mac',now))]) {
+      assert.equal(row.split,'waiting')
+      assert.deepEqual(row.members.map(m=>m.independent),valid?[4,3,undefined]:[undefined,undefined,undefined])
+      assert.deepEqual(row.members.map(m=>m.used),[null,null,null])
+    }
   }
 })
 

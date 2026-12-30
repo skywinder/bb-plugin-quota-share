@@ -894,21 +894,22 @@ export class Hub {
         // Only the viewer and participating prices bound this display.
         // A third counters-only poll cannot lower someone else's ceiling.
         const ceiling = Math.min(anchor.meter, ...matchingPrices.map(r => r.meter))
-        const compatiblePrices = alignedReports(matchingPrices) &&
-          matchingPrices.every(r => r.scale === matchingPrices[0].scale)
+        // Check the full set before taking a viewer's subset. Otherwise
+        // an unpriced third poll can bypass the two-price skew guard.
+        const compatiblePrices = alignedReports(priced) &&
+          priced.every(r => r.scale === priced[0].scale)
         for (const m of usage.members) {
           const r = matchingPrices.find(r => r.member === m.member)
           if (!r || !compatiblePrices) continue
           const matched = joint && r.points <= ceiling
           // The reporting device can display its own positive price up
           // to its own meter. Never merge incompatible priced reports.
-          const self = r === anchor && r.member === member && r.device === device &&
-            r.points > 0 && matchingPrices.length === priced.length
+          const self = r === anchor && r.member === member && r.device === device && r.points > 0
           if (!matched && !self) continue
           m.independent = r.points
           if (r.partial) m.partialEstimate = true
         }
-        if (joint && alignedReports(comparable)) {
+        if (compatiblePrices && joint && alignedReports(comparable)) {
           const sameScale = comparable.every(r => r.scale === anchor.scale)
           if (sameScale || !priced.length)
             this.modelPreview(key,usage.members,comparable,anchor.meter,sameScale)
