@@ -1245,6 +1245,14 @@ export function Settings({
     subscription: string;
     expiresAt: number;
   }>();
+  useEffect(() => {
+    if (!created) return;
+    const timer = setTimeout(
+      () => setCreated((current) => (current === created ? undefined : current)),
+      Math.max(0, created.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [created]);
   const issue: Offer | undefined =
     offer && hub
       ? async (input) => {
@@ -1263,7 +1271,7 @@ export function Settings({
     <>
       {hub &&
         created &&
-        created.expiresAt > data.now &&
+        created.expiresAt > Math.max(data.now, Date.now()) &&
         data.windows.some(
           (w) =>
             w.subscription === created.subscription &&
@@ -1284,6 +1292,8 @@ export function Settings({
               <button
                 type="button"
                 onClick={async (e) => {
+                  // A suspended tab may resume before its expiry timer runs.
+                  if (created.expiresAt <= Date.now()) return setCreated(undefined);
                   const button = e.currentTarget;
                   try {
                     await navigator.clipboard.writeText(created.url);
@@ -1667,7 +1677,8 @@ export function RemoteUsage({
                   ? independent
                   : null;
               const share = activity?.[i];
-              const unavailable = recent && compatible && measured == null && estimate == null && share == null;
+              const unavailable =
+                recent && compatible && measured == null && estimate == null && share == null;
               return (
                 <div className="line" key={m.member}>
                   <span>
@@ -1766,7 +1777,7 @@ function OfferLink({
   };
   return (
     <details open={direct} className="flow close">
-      <summary>{pending ? "Invitation pending" : "Share my own account by link"}</summary>
+      <summary>{pending ? "Awaiting pairing" : "Share my own account by link"}</summary>
       <div className="row">
         <label className="row">
           Share with

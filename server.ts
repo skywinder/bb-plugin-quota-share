@@ -461,21 +461,22 @@ export const rpcContract = defineRpcContract({
 function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsAt?: number): T {
   const binding = hub?.hermesQuota;
   const saved = w.savedSplit;
-  if (
-    !binding ||
-    binding.subscription !== w.subscription ||
-    binding.pool !== w.policy.pool ||
-    (w.apps?.hermes !== 0 && w.remoteUsage?.estimate !== 0 && saved?.apps?.hermes !== 0)
-  )
-    return w;
-  const agent = hub.hermes?.find((h) => h.id === binding.id);
+  if (w.apps?.hermes !== 0 && w.remoteUsage?.estimate !== 0 && saved?.apps?.hermes !== 0) return w;
+  // A failed period read followed by loss of admin rights can remove
+  // the binding while leaving an older split in the ledger.
+  const agent =
+    binding && binding.subscription === w.subscription && binding.pool === w.policy.pool
+      ? hub?.hermes?.find((h) => h.id === binding.id)
+      : undefined;
   const view = { ...w };
   // Compare with the actual cached sample. A newer /sync or provider poll
   // can move forward even when /hermes/period fails.
+  const measured = (tokens?: number, at?: number, confirmed?: boolean) =>
+    (tokens ?? 0) > 0 && (confirmed || (at != null && hermesContact(agent, w.start, at)));
   const confirmed =
     agent &&
     !agent.revoked &&
-    (w.remoteUsage?.zeroConfirmed || (appsAt && hermesContact(agent, w.start, appsAt)));
+    measured(w.remoteUsage?.tokens ?? w.apps?.hermesTokens, appsAt, w.remoteUsage?.zeroConfirmed);
   if (!confirmed) {
     if (w.apps?.hermes === 0) {
       view.apps = { ...w.apps };
@@ -486,7 +487,7 @@ function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsA
       delete view.remoteUsage.estimate;
     }
   }
-  if (saved?.apps?.hermes === 0 && !saved.hermesZeroConfirmed && !hermesContact(agent, w.start, saved.at)) {
+  if (saved?.apps?.hermes === 0 && !measured(saved.apps.hermesTokens, saved.at, saved.hermesZeroConfirmed)) {
     const { hermes, ...apps } = saved.apps;
     view.savedSplit = { ...saved, apps };
   }

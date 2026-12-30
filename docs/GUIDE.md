@@ -58,7 +58,7 @@ The rollback helper requires both copies to be disabled. For a matching Hub conn
 | Tick | Your quota. |
 | Number on the right | How much of the plan the provider says is gone. |
 
-An ≈ marks an estimate. If a participant has no report, the footer shows **Waiting** and their assigned cap when available, even when folded. **Waiting · cap 15%** means the participant can use 15% of the plan. Their usage is still unknown. Open the full view for all quotas and report details.
+An ≈ marks an estimate. If a participant has no report for the open period, the footer shows **Waiting** and their assigned cap when available, even when folded. **Waiting · cap 15%** means the participant can use 15% of the plan. Their usage is still unknown. If the provider reading goes stale, the footer keeps this status visible and hides outdated percentages unless there is a dated breakdown. Open the full view for all quotas and report details.
 
 The footer uses the full subscription as its denominator. When the current breakdown is incomplete or conflicting, **Plan by activity** estimates each participant’s percentage from the size of their colored segment. At 12% total usage, someone with a quarter of the recorded activity sees ≈3% in the footer. The detailed dashboard lists their 25% under **Recorded activity** and keeps independent plan estimates separate. Model, output and cache costs can vary, so the proportional estimate never controls quota enforcement. Delayed reports or an older provider reading can leave the current breakdown unavailable.
 
@@ -187,6 +187,8 @@ Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to
 For a subscription without a unique automatic match, use **Shared with me** to select the local account with the same allowance, then **Share usage**. For automatic percentages, both people enable **Share weighted estimates and upload status**. When a percentage is unavailable, check the last report time and whether both devices use the same plan and weights. The provider total and any local estimate are separate from the matched split.
 
 To share a different account with an existing friend, tick **Share** under **Quotas**, open **Share my own account by link**, choose the recipient and create a link. Send it privately. The friend pastes it into **Add subscription** within 15 minutes. This makes a separate 50/50 pool and keeps both device keys. Choose **Add and share** for a unique match or **View only** to skip uploads. A subscription link grants no provider access.
+
+**Awaiting pairing** means the recipient has yet to connect. This status can remain after the link expires. Use **Replace link** to generate a new one.
 
 
 ### Independent estimates

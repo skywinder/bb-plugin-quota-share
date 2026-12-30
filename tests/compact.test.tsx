@@ -491,8 +491,11 @@ it("keeps the shared legend visible with no report and separates my local share 
     expect(text(html)).toContain("Me (local) ≈1.6% Sam Waiting · cap 15% Others ≈4.4%");
     expect(html).toMatch(/aria-label="[^"]*Sam Waiting · cap 15%/);
     expect(html).toContain('class="aq-rest" style="width:4.39%"');
+    const stale = render([{ ...row, stale: true }], folded);
+    expect(text(stale)).toContain("Sam Waiting · cap 15%");
+    expect(stale).toMatch(/aria-label="[^"]*Sam Waiting · cap 15%/);
+    expect(text(stale)).not.toMatch(/≈1.6%|≈4.4%/);
   }
-  expect(text(render([{ ...row, stale: true }]))).not.toContain("≈1.6%");
 });
 
 it("marks refresh as busy without changing the button label or adding text", () => {

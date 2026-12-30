@@ -5,8 +5,9 @@
 ### Hermes and shared usage
 
 - A separate Hermes profile now distinguishes an agent waiting for its first check-in, an online agent with no recorded requests in seven days, and an offline agent. If BB loses contact with the Hub, you can still see the last known check-in.
-- An empty interval for a linked Hermes agent that never checked in, went offline or was disconnected no longer implies 0% usage. This also applies to cached readings from 0.11.13. Confirmed zeros and previously measured activity remain visible.
-- After a reset, Hermes waits for a check-in in the new period. A later check-in cannot turn an unknown earlier reading into zero. The folded summary keeps members without reports visible and labels their assigned caps separately.
+- A linked Hermes agent can be online while its reports are still queued. An empty period now leaves usage unknown, including in cached readings from 0.11.13. After a reset, a check-in alone cannot confirm 0%. A dated reading keeps its measured zero after disconnection.
+- The folded summary keeps members without reports visible and labels their assigned caps separately, even when the provider reading is out of date.
+- **Awaiting pairing** means someone has yet to connect. Expired subscription links disappear and the copy button checks the deadline again.
 - **Friends** and **Last reports** distinguish a device’s connection from its usage. Someone can be online with no report for the current period. A confirmed **0%** stays visible. The **Others** explanation clarifies why the remaining usage cannot identify a person.
 - The plugin ZIP includes the Codex audit self-test. Both package builds run it after extraction. The Hermes guide describes the seven-day activity indicator and the 30-day request count and model breakdown.
 

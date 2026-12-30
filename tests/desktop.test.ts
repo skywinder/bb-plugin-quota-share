@@ -1193,20 +1193,23 @@ it("does not arm a BB hold from a large calibrated Hermes share, even across unl
   expect(read(now + 1).blocked).toBe(false);
 });
 
-it.each(["never", "expired", "online", "revoked"])(
-  "only displays a zero for an empty Hermes period when confirmed (%s)",
+it.each(["never", "expired", "online", "revoked", "no charge"])(
+  "distinguishes a measured zero from an empty Hermes period (%s)",
   async (state) => {
-    const { peer, hub, owner, read, packets, ledger } = await withHermes(true);
+    const { peer, hub, owner, read, packets, ledger, poll } = await withHermes(true);
     const token = "Z".repeat(43);
     const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Empty" }).code, token });
+    const confirmed = state === "no charge";
     if (state === "online") hub.hermes.upload(token, { events: [] });
+    // Codex cache writes have zero weight. This is actual measured
+    // activity, unlike an empty result from an agent still draining its queue.
+    if (confirmed) hub.hermes.upload(token, { events: [hermesEvent(0, 100)] });
     if (state === "expired")
       hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 130000, id);
     await peer.sync();
     peer.bindHermes(id, key);
     if (state === "revoked") await peer.revokeHermes(id);
     await peer.sync();
-    const confirmed = state === "online";
     const w = read(Date.now());
     const props = { w, now: Date.now(), hub: peer.connection() };
     const view = { ...props, d: distribution(props) };
@@ -1214,7 +1217,7 @@ it.each(["never", "expired", "online", "revoked"])(
       reports: [{ points: 1.5, partial: state === "never" || state === "expired" }],
     });
     expect(w.blocked).toBe(false);
-    expect(w.remoteUsage?.tokens).toBe(0);
+    expect(w.remoteUsage?.tokens).toBe(confirmed ? 100 : 0);
     expect(w.remoteUsage?.estimate).toBe(confirmed ? 0 : undefined);
     expect(hermesPlanShare(view)).toBe(confirmed ? 0 : undefined);
     const saved = ledger.list<SharedWindow>("hubwin:")[0].savedSplit;
@@ -1228,12 +1231,50 @@ it.each(["never", "expired", "online", "revoked"])(
       // first time BB sees revocation and must not confirm another zero.
       await peer.revokeHermes(id);
       expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
+      expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit).toEqual(saved);
+      poll(now + 1, end, 6);
+      await peer.sync();
+      const later = ledger.list<SharedWindow>("hubwin:")[0].savedSplit;
+      expect(later?.at).toBe(now + 1);
+      expect(later?.apps?.hermes).toBeUndefined();
+      expect(later?.hermesZeroConfirmed).toBeUndefined();
     }
   },
 );
 
+function hermesEvent(input: number, cacheWrite = 0) {
+  return {
+    id: "e".repeat(64),
+    at: now - 1000,
+    provider: "openai-codex",
+    model,
+    kind: "main",
+    input,
+    cacheWrite,
+    cacheRead: 0,
+    output: 0,
+    reasoning: 0,
+  };
+}
+
+it("does not infer zero while a request after a heartbeat is still queued", async () => {
+  const { ledger, peer, hub, owner, read } = await withHermes(true);
+  const token = "Q".repeat(43);
+  const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Queued" }).code, token });
+  hub.db.prepare("UPDATE hermes_instances SET lastSeen=? WHERE id=?").run(now - 30000, id);
+  await peer.sync();
+  peer.bindHermes(id, key);
+  const event = hermesEvent(1000000);
+  await peer.sync();
+  expect(read(Date.now()).remoteUsage?.estimate).toBeUndefined();
+  expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.apps?.hermes).toBeUndefined();
+  hub.hermes.upload(token, { events: [event] });
+  await peer.sync();
+  expect(read(Date.now()).remoteUsage?.estimate).toBeGreaterThan(0);
+});
+
 it.each([false, true])(
-  "waits for a check-in in this window before pricing an empty Hermes period (heartbeat during sync: %s)",
+  "waits for new counters after a window reset (heartbeat during sync: %s)",
   async (duringSync) => {
     const start = installed - 30000;
     const { ledger, peer, hub, owner, read } = await withHermes(true, false, start + week);
@@ -1256,10 +1297,8 @@ it.each([false, true])(
     expect(pending.remoteUsage?.estimate).toBeUndefined();
     expect(pending.apps?.hermes).toBeUndefined();
     expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.hermesZeroConfirmed).toBeUndefined();
-    if (!duringSync) {
-      hub.hermes.upload(token, { events: [] });
-      await peer.sync();
-    }
+    hub.hermes.upload(token, { events: [hermesEvent(0, 100)] });
+    if (!duringSync) await peer.sync();
     await peer.sync();
     expect(read(Date.now()).remoteUsage?.estimate).toBe(0);
     expect(ledger.list<SharedWindow>("hubwin:")[0].savedSplit?.hermesZeroConfirmed).toBe(true);

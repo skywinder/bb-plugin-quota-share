@@ -499,11 +499,12 @@ export function UsageBar({
   );
 }
 
+const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
+
 function planLegend(w: CompactWindow, folded: boolean, activity?: ActivityPart[]) {
   // A single breakdown per compact row. This projection is for display
   // only and never replaces the member readings used by quota controls.
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
-  const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
   if (activity) {
     // Zero counters have no segment. Only an explicit zero is a price.
     const status = (name: string, color: string | number, used: number | null, fallback = "Pending") => ({
@@ -602,7 +603,15 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
               const detail = description(w, now, !!bar.activity);
               const selfName = "selfName" in w ? w.selfName : undefined;
-              const legend = shared ? planLegend(w, folded, bar.activity) : [];
+              // A stale meter hides usage, but a missing report and the
+              // member's assigned cap are independent of the meter.
+              const legend = shared
+                ? planLegend(w, folded, bar.activity)
+                : "me" in w && w.shared && !expired(w, now)
+                  ? (w.peers ?? [])
+                      .filter((p) => p.tokens == null && p.used == null && !p.newActivity)
+                      .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap) }))
+                  : [];
               const shares = [
                 ...(bar.activity ? [planByActivity] : []),
                 ...legend.map((p) => p.name + " " + p.value),

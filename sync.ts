@@ -1212,10 +1212,10 @@ export class Peer {
                 // measured zero and also cannot invalidate BB's own share.
                 if (!unpriced || cost > 0) {
                   apps.hermesTokens = tokens;
-                  // An empty period can still have queued work on a silent
-                  // agent. Keep local points and any known Hermes subtotal.
+                  // A heartbeat never proves that the upload queue is empty.
+                  // Only actual counters with zero weight can price at zero.
                   const estimate = (cost * points) / w.weighted;
-                  if (estimate > 0 || checkedIn) {
+                  if (estimate > 0 || (tokens > 0 && cost === 0 && checkedIn)) {
                     apps.hermes = estimate;
                     points += estimate;
                   }
@@ -1439,15 +1439,7 @@ export class Peer {
           // A missing heartbeat or a scan gap must not overwrite the last
           // usable split. Never carry it across changes of seat or quota.
           if (c.reportsEnabled && matched.split && matched.split !== "incompatible" && !rejected.has(key)) {
-            const reading = savedSplit(next, c.member);
-            if (reading && w.asOf) {
-              next.savedSplit = {
-                ...reading,
-                at: w.asOf,
-                ...(apps && { apps }),
-                ...(apps?.hermes === 0 && { hermesZeroConfirmed: true }),
-              };
-            } else if (
+            const last =
               previous &&
               previous.members.length === sw.members.length &&
               previous.members.every(
@@ -1455,9 +1447,33 @@ export class Peer {
               ) &&
               previous.deviceShare === sw.deviceShare &&
               previous.allowance === sw.allowance
-            ) {
-              const last = savedSplit(previous, c.member);
-              if (last && (w.total == null || w.total >= last.total)) next.savedSplit = last;
+                ? savedSplit(previous, c.member)
+                : undefined;
+            const reading = savedSplit(next, c.member);
+            if (reading && w.asOf) {
+              // Disconnect can remove the live estimate while repeating
+              // exactly the same dated reading. Keep its measured zero.
+              const keepZero =
+                last?.hermesZeroConfirmed &&
+                last.apps?.hermes === 0 &&
+                (last.apps.hermesTokens ?? 0) > 0 &&
+                last.at === w.asOf &&
+                last.total === reading.total &&
+                reading.shares.every((v, i) => v === last.shares[i]) &&
+                reading.counts?.every((v, i) => v === last.counts?.[i]) &&
+                apps &&
+                apps.hermes == null &&
+                apps.bb === last.apps.bb &&
+                apps.desktop === last.apps.desktop &&
+                apps.hermesTokens === last.apps.hermesTokens;
+              next.savedSplit = {
+                ...reading,
+                at: w.asOf,
+                ...(apps && { apps: keepZero ? last.apps : apps }),
+                ...((apps?.hermes === 0 || keepZero) && { hermesZeroConfirmed: true }),
+              };
+            } else if (last && (w.total == null || w.total >= last.total)) {
+              next.savedSplit = last;
             }
           }
           this.ledger.set(slot, next);

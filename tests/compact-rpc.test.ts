@@ -726,7 +726,10 @@ it("keeps the member total across devices separate from the local token count on
 it.each([
   { state: "never", lag: null, expected: undefined },
   { state: "expired", lag: 130000, expected: undefined },
-  { state: "confirmed", lag: 1000, expected: 0 },
+  { state: "active but empty", lag: 1000, expected: undefined },
+  { state: "marked but empty", lag: 1000, verified: true, measured: false, expected: undefined },
+  { state: "confirmed", lag: 1000, measured: true, expected: 0 },
+  { state: "lost admin access", lag: null, unbound: true, retry: 30000, expected: undefined },
   { state: "measured", lag: 130000, value: 0.5, expected: 0.5 },
   { state: "later heartbeat", lag: 500, renewed: true, verified: true, expected: 0 },
   { state: "revoked", lag: null, revoked: true, expected: undefined },
@@ -738,7 +741,7 @@ it.each([
   { state: "subtotal on retry", lag: 500, retry: 30000, value: 0.5, expected: 0.5 },
 ])(
   "reads a cached Hermes snapshot without a new period result ($state)",
-  async ({ lag, expected, retry, verified, revoked = false, renewed, value = 0 }) => {
+  async ({ lag, expected, retry, verified, revoked = false, renewed, unbound, measured, value = 0 }) => {
     const { bb, harness, ledger, read, now } = fixture();
     const subscription = subKey(meta);
     const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
@@ -768,16 +771,20 @@ it.each([
       device: "mac",
       url: "https://example.org",
       lastSync,
-      admin: true,
+      admin: !unbound,
       reportsEnabled: true,
       reachable: !!retry,
       hermesUnavailable: !!retry,
       error: retry ? null : "offline",
-      hermes: [agent],
-      hermesQuota: { id: agent.id, subscription, pool: "team" },
+      ...(!unbound && { hermes: [agent], hermesQuota: { id: agent.id, subscription, pool: "team" } }),
     });
     const slot = "hubwin:" + windowKey("team", w.label, w.end!);
-    const apps = { bb: 1, desktop: 0.5, hermes: value, hermesTokens: value ? 100 : 0 };
+    const apps = {
+      bb: 1,
+      desktop: 0.5,
+      hermes: value,
+      hermesTokens: value || (measured ?? verified) ? 100 : 0,
+    };
     const cache = {
       pool: "team",
       window: w.label,
