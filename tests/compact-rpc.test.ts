@@ -1158,7 +1158,7 @@ it.each(["local", "reported", "delayed"] as const)(
     const rail = result.windows.find((row) => row.id === w.id)!;
     // An expired peer enables the existing local-only estimate.
     const delayed = state === "delayed";
-    expect(rail).toMatchObject({ total: 78, me: delayed ? 0.25 : null, others: delayed ? 77.75 : null,
+    expect(rail).toMatchObject({ total: 78, me: delayed ? 0.25 : null, others: null,
       cap: 20, blocked: false,
       previous: { at }, peers: [{ used: null, previousUsed: 38 }] });
     expect(rail.savedAt).toBeUndefined();

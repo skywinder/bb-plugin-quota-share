@@ -237,8 +237,9 @@ export function distribution({ w, now, hub }: Props) {
     const localAvailable = local != null && local > 0 && local <= total && (!w.incomplete || w.partialLocal);
     // While alone, a current complete local reading already includes the
     // aligned apps. A stale echo of our own upload cannot supersede it.
-    const localFirst = localAvailable && !w.partialLocal && !own.partialEstimate &&
-      peers.every((p) => p.lastSeen != null && now - p.lastSeen > 120_000);
+    // A delayed receipt still establishes peer activity. Keep a fresh
+    // direct price and leave the unpriced balance unattributed.
+    const localFirst = !peers.length && localAvailable && !w.partialLocal && !own.partialEstimate;
     const me = localFirst ? null : preview(own);
     const estimates = peers.map((p) => ({ ...p, used: preview(p) }));
     if (me != null || estimates.some((p) => p.used != null)) {
@@ -274,7 +275,7 @@ export function distribution({ w, now, hub }: Props) {
           local,
           false,
         ),
-        others: w.partialLocal ? null : total - local,
+        others: w.partialLocal || peers.some((p) => p.tokens > 0) ? null : total - local,
         ...(w.partialLocal && { separateEstimates: true, ownPartialEstimate: true }),
       };
     }

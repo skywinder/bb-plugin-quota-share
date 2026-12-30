@@ -890,8 +890,10 @@ export class Hub {
         const priced = eligible.filter(r => r.points != null && r.points <= r.meter &&
           (r.tokens > 0 ? r.points > 0 : r.points === 0 && !r.partial))
         const joint = comparable.length > 1
-        const ceiling = Math.min(...comparable.map(r => r.meter))
         const matchingPrices = priced.filter(r => comparable.includes(r))
+        // Only the viewer and participating prices bound this display.
+        // A third counters-only poll cannot lower someone else's ceiling.
+        const ceiling = Math.min(anchor.meter, ...matchingPrices.map(r => r.meter))
         const compatiblePrices = alignedReports(matchingPrices) &&
           matchingPrices.every(r => r.scale === matchingPrices[0].scale)
         for (const m of usage.members) {

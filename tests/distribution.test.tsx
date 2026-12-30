@@ -432,3 +432,20 @@ it.each([true, false])("invalidates only obsolete saved app zeros (local zero %s
   expect(legend).not.toMatch(/(Me|Hermes) 0%/);
   expect(legend).toContain((localZero ? "Hermes" : "Me") + " ≈5% · Last reading");
 });
+
+it.each([true, false])("retains a fresh self price when peer activity is late (owner %s)", (owner) => {
+  const current = owner ? me : peer;
+  const other = owner ? peer : me;
+  const input = props({
+    split: "waiting", total: 50, localEstimate: 3, used: null, personalUsed: null,
+    members: [
+      { ...current, used: null, independent: 4 },
+      { ...other, used: null, lastSeen: now - 121000 },
+    ],
+  });
+  input.hub = { ...hub, member: current.member };
+  expect(distribution(input)).toMatchObject({ me: 4, others: null, peers: [{ used: null }] });
+  expect(distribution({ ...input, w: { ...input.w, members: [
+    input.w.members[0], { ...input.w.members[1], lastSeen: null },
+  ] } })).toMatchObject({ me: 3, others: 47 });
+});

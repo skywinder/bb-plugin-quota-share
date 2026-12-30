@@ -1116,3 +1116,26 @@ for (const reversed of [false,true]) test('a middle poll cannot bridge incompati
     assert.deepEqual(row.members.map(m=>m.used),[null,null,null])
   }
 })
+
+for (const reversed of [false,true]) test('a third unpriced poll cannot lower the viewer’s price ceiling, reversed='+reversed, t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:40,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}},
+    visitor:{cap:30,devices:{bb:100}}})
+  const visitor=hub.join(hub.invite('visitor','bb')).token
+  const send = (token,points,meter) => find(hub.sync(token,{
+    records:[record(points)],
+    reports:[{...week,tokens:100,points,meter,at:start,scale:'a'.repeat(16),partial:false}]
+  }))
+  const [reporter,viewer]=reversed?[mac,desktop]:[desktop,mac]
+  send(reporter,45,45)
+  const before=send(viewer,null,45)
+  advance(500)
+  const lower=send(visitor,null,44)
+  assert.ok(lower.members.every(m=>m.independent==null))
+  const after=find(hub.snapshot(reversed?'me':'friend',reversed?'desktop':'mac',start+500))
+  for(const w of [before,after]) {
+    assert.equal(w.split,'waiting')
+    assert.equal(w.members.find(m=>m.member===(reversed?'friend':'me')).independent,45)
+    assert.ok(w.members.every(m=>m.used===null))
+  }
+})
