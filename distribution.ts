@@ -165,13 +165,23 @@ export function distribution({ w, now, hub }: Props) {
     live && !hub?.error && aligned(w, now, p) && value != null && value >= 0 && value <= total!
       ? value
       : null;
-  const missing = (note: string, me: number | null = null, current = true) => ({
-    localTokens,
-    me,
-    peers: peers.map((p) => ({ ...p, used: current ? priced(p, p.used) : null })),
-    others: null as number | null,
-    note,
-  });
+  const missing = (note: string, me: number | null = null, current = true) => {
+    const estimates = peers.map((p) => ({ ...p, used: current ? priced(p, p.used) : null }));
+    // Even a subset of the usable prices can exceed the plan. Do not
+    // replace them with activity projections while another price is absent.
+    const sum = estimates.reduce((n, p) => n + (p.used ?? 0), me ?? 0);
+    const conflict = live && total != null && sum > total + 1e-9;
+    const known = me != null || estimates.some((p) => p.used != null);
+    return {
+      localTokens,
+      me,
+      peers: estimates,
+      others: null as number | null,
+      ...(known && current && { separateEstimates: true }),
+      ...(conflict && { estimateConflict: true }),
+      note: conflict ? estimateConflictLabel : note,
+    };
+  };
   if (live && own && hub && !hub.error && total != null && w.split === "waiting") {
     const publisher = hub.roster?.find((r) => r.pool === w.policy.pool)?.publisher;
     const anchor = w.members.find((m) => m.member === publisher);
@@ -239,12 +249,19 @@ export function distribution({ w, now, hub }: Props) {
     // aligned apps. A stale echo of our own upload cannot supersede it.
     // A delayed receipt still establishes peer activity. Keep a fresh
     // direct price and leave the unpriced balance unattributed.
-    const localFirst = !peers.length && localAvailable && !w.partialLocal && !own.partialEstimate;
+    // A completed scan can supersede an earlier partial self upload.
+    // A complete Mac scan alone cannot resolve missing agent usage.
+    const linked = hub.hermesQuota?.subscription === w.subscription && hub.hermesQuota.pool === w.policy.pool;
+    const completeDevice = !linked && !w.remoteUsage && w.apps?.hermes == null &&
+      (!w.mac || (w.mac.status === "ready" && !w.mac.skipped && w.mac.checkedAt === asOf)) &&
+      !w.sessions.some((s) => s.last > asOf!);
+    const partialLocal = !!w.partialLocal || (!!own.partialEstimate && !completeDevice);
+    const localFirst = !peers.length && localAvailable && !partialLocal;
     const me = localFirst ? null : preview(own);
     const estimates = peers.map((p) => ({ ...p, used: preview(p) }));
     if (me != null || estimates.some((p) => p.used != null)) {
       const mine = me ?? (localAvailable ? local : null);
-      const ownPartialEstimate = me != null ? !!own.partialEstimate : localAvailable && !!w.partialLocal;
+      const ownPartialEstimate = me != null ? !!own.partialEstimate : localAvailable && partialLocal;
       const sum = (mine ?? 0) + estimates.reduce((n, p) => n + (p.used ?? 0), 0);
       const conflict = sum > total + 1e-9;
       return {
@@ -270,14 +287,14 @@ export function distribution({ w, now, hub }: Props) {
       const missingPeer = peers.some((p) => p.tokens > 0);
       return {
         ...missing(
-          w.partialLocal
+          partialLocal
             ? "Partial estimate from verified local steps"
             : "Local estimate · waiting for peer reports",
           local,
           false,
         ),
-        others: w.partialLocal || missingPeer ? null : total - local,
-        ...((w.partialLocal || missingPeer) && { separateEstimates: true, ownPartialEstimate: !!w.partialLocal }),
+        others: partialLocal || missingPeer ? null : total - local,
+        ...((partialLocal || missingPeer) && { separateEstimates: true, ownPartialEstimate: partialLocal }),
       };
     }
   }
@@ -334,12 +351,7 @@ export function distribution({ w, now, hub }: Props) {
     return missing("Member share unknown", personalUsed, true);
   const shared = peers.reduce((n, p) => n + p.used!, 0);
   const rest = total - personalUsed - shared;
-  if (rest < -1e-9)
-    return {
-      ...missing(estimateConflictLabel, personalUsed, true),
-      estimateConflict: true,
-      separateEstimates: true,
-    };
+  if (rest < -1e-9) return missing("Member share unknown", personalUsed);
   return {
     localTokens,
     me: personalUsed,

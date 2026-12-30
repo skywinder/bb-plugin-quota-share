@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dashboard, Member, QuotaWindow } from "../types.js";
 import { Distribution } from "../ui/Distribution.js";
 import { UsageGrid } from "../ui/Compact.js";
-import { distribution, panelUsage, recordedActivityShares, hermesEstimate } from "../distribution.js";
+import { activityReportState, distribution, panelUsage, recordedActivityShares, hermesEstimate } from "../distribution.js";
 
 const now = Date.UTC(2026, 11, 25);
 const hub = {
@@ -76,6 +76,37 @@ const text = (html: string) =>
 const render = (override: Partial<QuotaWindow> = {}) => text(renderToStaticMarkup(view(props(override))));
 
 describe("provider usage distribution", () => {
+  it.each([false, true])("warns on known conflicting prices even with a missing third price (reversed %s)", (reversed) => {
+    for (const delayed of [true, false]) {
+      const mine = reversed ? 11 : 23;
+      const p = props({
+        asOf: now, total: 30, personalUsed: mine, used: mine, cap: 40,
+        members: [
+          { ...me, cap: 40, used: 23 },
+          { ...peer, cap: 40, used: 11 },
+          { ...peer, member: "visitor", cap: 20, lastSeen: delayed ? now - 121000 : now, used: null },
+        ],
+      });
+      if (reversed) p.hub = { ...hub, member: peer.member };
+      const { d } = panelUsage(p);
+      expect(d).toMatchObject({
+        me: mine, others: null, separateEstimates: true, estimateConflict: true,
+        note: "Separate estimates exceed the plan reading",
+      });
+      const row = { ...p.w, ...d, action: "wait" as const, estimated: true, partial: false, budgetWeighted: false,
+        tokenReportState: activityReportState(p) };
+      const html = renderToStaticMarkup(<UsageGrid windows={[row]} now={now} onSelect={() => {}} />);
+      expect(html).toContain("Separate estimates exceed the plan reading");
+      expect(html).toContain(delayed ? "Usage attribution unavailable" : "Recorded activity");
+      for (const legend of [text(html), text(renderToStaticMarkup(view(p)))]) {
+        expect(legend).toContain("≈23%");
+        expect(legend).toContain("≈11%");
+      }
+      const compatible = distribution({ ...p, w: { ...p.w, total: 50 } });
+      expect(compatible).toMatchObject({ others: null, separateEstimates: true });
+      expect(compatible).not.toHaveProperty("estimateConflict");
+    }
+  });
   it.each([true, false])("keeps known prices beside unpriced activity in both legends (modeled = %s)", (modeled) => {
     const seat = { ...me, tokens: 4000, used: null, cap: 30 };
     const p = props({
@@ -476,4 +507,19 @@ it.each([true, false])("retains a fresh self price when peer activity is late (o
   expect(distribution({ ...input, w: { ...input.w, members: [
     input.w.members[0], { ...input.w.members[1], lastSeen: null },
   ] } })).toMatchObject({ me: 3, others: 47 });
+  const alone = { ...input.w, members: [
+    { ...input.w.members[0], independent: 2, partialEstimate: true },
+    { ...input.w.members[1], lastSeen: null, tokens: 0 },
+  ] };
+  expect(distribution({ ...input, w: alone })).toMatchObject({ me: 3, others: 47 });
+  for (const update of [
+    { mac: { ...alone.mac!, skipped: 1 } },
+    { mac: { ...alone.mac!, status: "partial" as const } },
+    { remoteUsage: { tokens: 90, awaitingCalibration: true, unpriced: false } },
+    { partialLocal: true },
+  ]) {
+    expect(distribution({ ...input, w: { ...alone, ...update } })).toMatchObject({
+      me: 2, ownPartialEstimate: true, others: null,
+    });
+  }
 });
