@@ -97,13 +97,16 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
               };
             const lines = windows.map((w, i) => {
               const row = data.windows[i];
-              const apps = !row.stale && !data.hub?.error ? row.apps : undefined;
               const pending = row.split === "waiting" ? distribution({ w: row, now: data.now, hub: data.hub }) : undefined;
               const estimate = pending?.me ?? w.localEstimate;
               const partial = pending && "ownPartialEstimate" in pending
                 ? pending.ownPartialEstimate
                 : row.partialLocal;
               const appsPartial = partial || row.partialLocal;
+              const apps = !row.stale && !data.hub?.error && row.apps &&
+                (pending?.me == null || Math.abs(pending.me - row.apps.bb - row.apps.desktop - (row.apps.hermes ?? 0)) < 1e-8)
+                ? row.apps
+                : undefined;
               return [
                 w.provider,
                 w.plan,

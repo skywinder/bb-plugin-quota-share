@@ -755,13 +755,7 @@ export class Hub {
     }
     // A peer arriving cannot change another member's estimate. Conflicting
     // reports have no defensible remainder and must not authorize grants.
-    if (sum > meter + 1e-9) {
-      for (const m of active) {
-        const points = byMember.get(m.member).points
-        if (points <= meter) m.independent = points
-      }
-      return missing('waiting')
-    }
+    if (sum > meter + 1e-9) return missing('waiting')
     for (const m of active) m.used = byMember.get(m.member).points
     return {split: partial ? 'partial' : 'weighted'}
   }
@@ -884,9 +878,10 @@ export class Hub {
           // A current report can stand on its own when another member has
           // only counters. Leave `used` and the grant calculation untouched.
           if (sameScale) {
+            const ceiling = Math.min(...comparable.map(r => r.meter))
             for (const m of usage.members) {
               const r = comparable.find(r => r.member === m.member)
-              if (!r || r.points == null || r.points > Math.min(r.meter,latest.meter) ||
+              if (!r || r.points == null || r.points > ceiling ||
                 (r.tokens > 0 ? r.points <= 0 : r.points !== 0 || r.partial)) continue
               m.independent = r.points
               if (r.partial) m.partialEstimate = true

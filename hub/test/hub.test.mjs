@@ -845,6 +845,23 @@ test('legacy weight reports of 30 and 20 cannot allocate a 15 percent meter', t 
   assert.deepEqual(result.members.map(m=>m.used),[null,null])
 })
 
+test('conflicting estimates require compatible times to appear with partial coverage', t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:80,devices:{desktop:100}},friend:{cap:20,devices:{mac:100}}})
+  const send = (token,points,at,partial,seq=1) => find(hub.sync(token,{records:[record(points,100,seq)],
+    reports:[{...week,tokens:100,points,meter:42,at,scale:'a'.repeat(16),partial}]}))
+  advance(150_000)
+  send(desktop,30,start,true)
+  const skewed = send(mac,20,start+150_000,false)
+  assert.equal(skewed.split,'waiting')
+  assert.deepEqual(skewed.members.map(m=>[m.used,m.independent]),[[null,undefined],[null,undefined]])
+  const aligned = send(desktop,30,start+150_000,true,2)
+  assert.equal(aligned.split,'waiting')
+  assert.deepEqual(aligned.members.map(m=>[m.used,m.independent,m.partialEstimate]),
+    [[null,20,undefined],[null,30,true]])
+  assert.equal(hub.spent([week.pool,week.window,week.end],'me'),null)
+})
+
 test('snapshot estimates gaps using only fresh matching publisher models, never for grants', t => {
   const {hub, desktop, mac, advance} = setup(t,{HUB_ADMIN:'me/desktop'})
   hub.plan('codex',{me:{cap:85,devices:{desktop:100}},friend:{cap:15,devices:{mac:100}}})

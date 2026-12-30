@@ -332,14 +332,25 @@ it("shows a partial subtotal ahead of saved usage and leaves the remainder unkno
   expect(render(local.w)).toContain("Me (partial) ≈20%");
 
   const guest = props({
-    split: "waiting", total: 42, personalUsed: null, asOf: now, modelEstimate: true, apps: { bb: 1.25, desktop: 0 },
+    split: "waiting", total: 42, personalUsed: null, modelEstimate: true, apps: { bb: 1.25, desktop: 0 },
     members: [{ ...peer, used: null, independent: 20, partialEstimate: true }, { ...me, used: null }],
     savedSplit: past,
   });
   const result = panelUsage(guest);
   expect(result.saved).toBeUndefined();
-  expect(result.d).toMatchObject({ me: 1.25, peers: [{ used: 20 }], others: null });
+  expect(result.d).toMatchObject({ me: 1.25, peers: [{ used: 20 }], others: null, separateEstimates: true });
   expect(render(guest.w)).toContain("guest (partial) ≈20%");
+
+  const ownSubtotal = {
+    ...guest.w,
+    apps: { bb: 15, desktop: 5 },
+    members: [
+      { ...peer, used: null, lastSeen: null },
+      { ...me, used: null, independent: 20, partialEstimate: true },
+    ],
+  };
+  expect(distribution(props(ownSubtotal))).toMatchObject({ me: 20, ownPartialEstimate: true, others: null });
+  expect(render(ownSubtotal)).toContain("Me (partial) ≈20%");
 });
 
 it("only compares valid recorded activity from multiple positive counters", () => {

@@ -183,18 +183,19 @@ export function distribution({ w, now, hub }: Props) {
       return m.projected && !hasAnchor ? null : priced(m, value);
     };
 
-    // Each price stands on its own. Never redistribute a conflict or derive
-    // a remainder from independently reported estimates.
+    // An independently reported amount can arrive after the local meter
+    // poll. Model pricing and remainder arithmetic still need that poll.
     if (w.modelEstimate && w.apps && aligned(w, now, own)) {
-      const me = w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
+      const subtotal = own.partialEstimate ? preview(own) : null;
+      const me = subtotal ?? w.apps.bb + w.apps.desktop + (w.apps.hermes ?? 0);
+      const ownPartialEstimate = subtotal != null || !!w.partialLocal;
       const estimates = peers.map((m) => {
         // Local calibrated model rates exclude Hermes. A Hub projection
         // derived from the combined report may include the linked agent.
         const reported = m.projected ? null : preview(m);
-        // This branch subtracts the estimate from a dated local meter.
-        // A later cumulative report cannot establish a share at that poll.
+        // Only apply local model rates to counters covered by this poll.
         const covered = m.lastSeen != null && m.lastSeen <= w.asOf!;
-        const used = covered ? (reported ?? priced(m, peerEstimate(m, w))) : null;
+        const used = reported ?? (covered ? priced(m, peerEstimate(m, w)) : null);
         const assumedAstra =
           used != null &&
           (reported != null
@@ -204,21 +205,24 @@ export function distribution({ w, now, hub }: Props) {
       });
       const rest = total - me - estimates.reduce((n, p) => n + (p.used ?? 0), 0);
       const missingPeer = estimates.some((p) => p.used == null && p.tokens > 0);
-      const partial = !!w.partialLocal || estimates.some((p) => p.used != null && p.partialEstimate);
+      const partial = ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate);
+      const newer = estimates.some((p) => p.used != null && p.lastSeen != null && p.lastSeen > asOf!);
       return {
         localTokens,
         me: me <= total ? me : null,
         peers: estimates,
-        others: rest < -1e-9 || missingPeer || partial ? null : Math.max(0, rest),
-        ...(partial && { separateEstimates: true, ownPartialEstimate: !!w.partialLocal }),
+        others: rest < -1e-9 || missingPeer || partial || newer ? null : Math.max(0, rest),
+        ...(partial || newer ? { separateEstimates: true, ownPartialEstimate } : {}),
         note:
           rest < -1e-9
             ? "Estimates exceed the plan reading"
             : partial
               ? "Separate estimates · partial coverage"
-              : missingPeer
-                ? "Waiting for matching usage reports"
-                : "Estimated from local model usage",
+              : newer
+                ? "Separate estimates"
+                : missingPeer
+                  ? "Waiting for matching usage reports"
+                  : "Estimated from local model usage",
       };
     }
     // The legend splits Hermes out of the member total. A fresh scan

@@ -196,8 +196,8 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
       const partial = partialReading(w, ledger.find(w.subscription)?.planLabel ?? "");
       if (partial) return partial;
     }
-    // Provider and native polls finish separately. While scanning the same
-    // unchanged meter, keep the previous panel with its original timestamp.
+    // Keep the local subtotal on its original poll while the native scan
+    // catches up. A Hub receipt can independently refresh the member shares.
     if (
       prior?.partialLocal &&
       prior.asOf === w.mac.checkedAt &&
@@ -210,7 +210,7 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
       prior.members.every((m, i) => m.member === w.members[i].member && m.cap === w.members[i].cap) &&
       JSON.stringify(prior.policy) === JSON.stringify(w.policy)
     )
-      return { ...prior, blocked: w.blocked, warning: w.warning };
+      return { ...prior, members: w.members, blocked: w.blocked, warning: w.warning };
   }
   // While a peer is absent, rebuild the *same* local poll for display.
   // Its denominator and its app shares must never come from different turns.
@@ -297,6 +297,7 @@ export function modelPanel(
   // dated sample intact until the next receipt, even while BB is streaming.
   if (
     prior?.modelEstimate &&
+    prior.split === w.split &&
     prior.asOf &&
     prior.asOf >= w.start &&
     prior.asOf <= w.asOf &&
@@ -311,7 +312,8 @@ export function modelPanel(
     JSON.stringify(prior.policy) === JSON.stringify(w.policy) &&
     prior.members.length === w.members.length &&
     prior.members.every((m, i) => m.member === w.members[i].member && m.cap === w.members[i].cap) &&
-    ((!apps && !at && prior.tokens <= owner.tokens) ||
+    ((!apps && !at && prior.tokens <= owner.tokens &&
+      (prior.total === w.total || w.members.every((m) => m.independent == null))) ||
       (prior.asOf === at &&
         prior.total === sw.reading &&
         prior.tokens === owner.tokens &&
@@ -321,6 +323,7 @@ export function modelPanel(
     const { latestTotal, ...snapshot } = prior;
     return {
       ...snapshot,
+      ...(w.total === prior.total && { members: w.members }),
       ...(w.total > prior.total && { latestTotal: w.total }),
       blocked: w.blocked,
       warning: w.warning,

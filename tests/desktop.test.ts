@@ -1738,7 +1738,7 @@ it("only shares verified model subtotals for display with calibrated reporting e
 });
 
 it("keeps a verified local subtotal visible after an older peer sends a current percentage", async () => {
-  const { ledger, file, read, peer, packets, hub, friend } =
+  const { ledger, file, read, peer, packets, hub, friend, poll } =
     await sharedBands(true);
   ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
   file(
@@ -1748,6 +1748,9 @@ it("keeps a verified local subtotal visible after an older peer sends a current 
   await ledger.desktop.refresh();
   await peer.sync();
   const ownerReport = packets.at(-1) as { reports: [{ scale: string }] };
+  const before = panelReading(ledger, read(now), undefined, "owner");
+  expect(before.localEstimate).toBeCloseTo(1.5);
+  expect(before.members.find((m) => m.member === "friend")?.independent).toBeUndefined();
   hub.sync(friend, {
     records: [
       {
@@ -1806,6 +1809,10 @@ it("keeps a verified local subtotal visible after an older peer sends a current 
       "owner",
     ).localEstimate,
   ).toBeUndefined();
+  poll(now + 30000, end, 6);
+  const scanning = panelReading(ledger, read(now + 30000), before, "owner");
+  expect(scanning).toMatchObject({ asOf: now, partialLocal: true, localEstimate: 1.5 });
+  expect(scanning.members.find((m) => m.member === "friend")?.independent).toBe(1.25);
 });
 
 it.each(["other model", "missing native ID"])(
@@ -1977,6 +1984,8 @@ it("prices peer counts at the matching local model rate for display only, exclud
   expect(interim()).toMatchObject({ modelEstimate: true, asOf: now, apps: panel.apps });
   const { apps, appsAt, ...delayed } = stored();
   expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, panel)?.apps).toEqual(apps);
+  expect(modelPanel(ledger, scan, delayed, "owner", now + 60000, { ...panel, split: "incompatible" }))
+    .toBeUndefined();
   expect(modelPanel(ledger, scan, delayed, "owner", now + 180001, panel)).toBeUndefined();
   expect(interim({ ...scan, total: 7 })).toMatchObject({ total: 6, latestTotal: 7, asOf: now });
   expect(interim({ ...scan, total: 5 })).toBeUndefined();
