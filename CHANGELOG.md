@@ -6,7 +6,7 @@
 
 - A separate Hermes profile now distinguishes an agent waiting for its first check-in, an online agent with no recorded requests in seven days, and an offline agent. If BB loses contact with the Hub, you can still see the last known check-in.
 - A linked Hermes agent can be online while its reports are still queued. An empty period now leaves usage unknown, including in cached readings from 0.11.13. After a reset, a check-in alone cannot confirm 0%. A dated reading keeps its measured zero after disconnection.
-- **Add person** checks the latest Hub receipt for each affected period on a linked plan. If the provider shows usage and Hermes has no counters yet, the local subtotal alone cannot release a solo owner's current quota. After a budget or reset time changes, an older receipt may delay adding a person for two minutes.
+- **Add person** checks the latest Hub receipt for each affected period on a linked plan. If the provider shows usage and Hermes has no counters yet, the local subtotal alone cannot release a solo owner's current quota. After a budget or reset time changes, an older receipt may delay adding a person for two minutes. On a plan linked to Hermes, allow just over two minutes after the first successful sync following an upgrade, reconnection or lost upload reply.
 - **Last reports** shows **Pending** for an unconfirmed owner total, including after an offline upgrade or choosing **Separate** while offline.
 - The folded summary keeps members without reports visible and labels their assigned caps separately, even when the provider reading is out of date.
 - **Awaiting pairing** means someone has yet to connect. Expired subscription links disappear and the copy button checks the deadline again.

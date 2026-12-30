@@ -171,6 +171,8 @@ const response = identity.extend({
   ),
 });
 type RecentAllocation = { id: string; pool: string; end: number; seen: number; allocated: number };
+type AdmissionBarrier = "pending" | number;
+const RECEIPT_LIFETIME = 120000;
 type Connection = NonNullable<Dashboard["hub"]> & {
   recentAllocations?: RecentAllocation[];
   matchV1?: boolean;
@@ -210,8 +212,27 @@ function recentAllocations(
   for (const w of windows) remember(w, windowKey(w.pool, w.window, w.end));
   const rows = [...recent.values()];
   const latest = rows.reduce((at, r) => Math.max(at, r.seen), 0);
-  return rows.filter((r) => r.end > latest && r.seen >= latest - 120000);
+  return rows.filter((r) => r.end > latest && r.seen >= latest - RECEIPT_LIFETIME);
 }
+
+// The old client could discard its window cache, and a dropped response
+// can hide an upload that the Hub committed. The next /sync updates the
+// admin's roster time even if the old period no longer appears in it.
+function nextBarrier(
+  before: AdmissionBarrier | undefined,
+  connection: Connection,
+  reply: z.infer<typeof response>,
+): AdmissionBarrier | undefined {
+  if (!reply.admin) return;
+  const now = (reply.roster ?? []).reduce(
+    (at, pool) => Math.max(at, pool.members.find((m) => m.member === connection.member)?.lastSeen ?? 0),
+    0,
+  );
+  if (before === "pending" || (!connection.recentAllocations && connection.lastSync != null))
+    return now ? now + RECEIPT_LIFETIME : "pending";
+  if (before && now <= before) return before;
+}
+
 // BB host identifiers differ between computers. Only publish a digest
 // bound to this origin and pool, never the account key or a list of accounts.
 function accountMatch(origin: string, pool: string, provider: string, account: string) {
@@ -827,6 +848,9 @@ export class Peer {
     }
     this.ledger.db.transaction(() => {
       this.ledger.set("connection", undefined);
+      // A new connection can use another Hub clock or re-pair the same device.
+      if (connection?.lastSync != null || this.ledger.get("admissionBarrier") !== undefined)
+        this.ledger.set("admissionBarrier", "pending");
       for (const s of this.ledger.subscriptions()) this.ledger.set(this.consentKey(s.key), undefined);
       for (const s of this.ledger.subscriptions())
         if (s.policy.pool)
@@ -1363,6 +1387,10 @@ export class Peer {
       }
       let raw;
       let reportsSent = packet.reports;
+      // A single durable marker covers every window in the upload, even
+      // across restart, queue cleanup, or a policy change during the POST.
+      const before = this.ledger.get<AdmissionBarrier>("admissionBarrier");
+      if (sent.size) this.ledger.set("admissionBarrier", "pending");
       try {
         raw = await this.request(c.url, "/v1/sync", packet, token);
       } catch (e) {
@@ -1403,7 +1431,10 @@ export class Peer {
       }
       this.verified = createHash("sha256").update(token).digest("hex");
       const recent = result.admin ? recentAllocations(this.ledger, c, result.windows, local) : undefined;
+      const barrier = nextBarrier(before, c, result);
       const matchedInvite = db.transaction(() => {
+        // Clear the marker only in the same commit as the new receipts.
+        this.ledger.set("admissionBarrier", barrier);
         // A withdrawn subscription must not leave a stale local allocation
         // or continue sending usage when it later becomes visible again.
         if (result.catalogV1 && result.roster)
@@ -1621,6 +1652,8 @@ export class Peer {
       if (!binding || !result.admin || !result.weightedV1 || !result.receipt) return;
       return (key, pool, cap) => {
         if (key !== token || pool !== binding.pool || epoch !== this.epoch || this.pending) return false;
+        if (barrier !== undefined || this.ledger.get("admissionBarrier") !== undefined)
+          throw Error("Refresh usage and retry just over two minutes after the Hub reconnects.");
         const reducesQuota = (members: SharedWindow["members"]) =>
           members.reduce((sum, m) => sum + m.cap, cap) > 100 + 1e-9;
         const accepted = new Map<string, LocalWindow>();

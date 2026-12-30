@@ -692,31 +692,33 @@ async function sharedBands(agent = false, solo = false, idle = false, reset = en
   const friend = solo ? null : hub.join(hub.invite("friend", "bb")).token;
   let secret: string | null = null;
   const packets: unknown[] = [];
-  const peer = new Peer(
-    ledger,
-    {
-      read: async () => secret ?? "",
-      write: async (s) => {
-        secret = s;
+  const openPeer = () =>
+    new Peer(
+      ledger,
+      {
+        read: async () => secret ?? "",
+        write: async (s) => {
+          secret = s;
+        },
       },
-    },
-    async (_, route, body, token) => {
-      if (route === "/v1/join") return hub.join((body as { invite: string }).invite);
-      if (route === "/v1/hermes/invite") return hub.hermes.invite(token, body);
-      if (route === "/v1/hermes/revoke") return hub.hermes.revoke(token, body);
-      if (route === "/v1/hermes/period") return hub.hermes.period(token, body);
-      if (route === "/v1/member") return hub.addMember(token, body);
-      packets.push(body);
-      return hub.sync(token, body);
-    },
-  );
+      async (_, route, body, token) => {
+        if (route === "/v1/join") return hub.join((body as { invite: string }).invite);
+        if (route === "/v1/hermes/invite") return hub.hermes.invite(token, body);
+        if (route === "/v1/hermes/revoke") return hub.hermes.revoke(token, body);
+        if (route === "/v1/hermes/period") return hub.hermes.period(token, body);
+        if (route === "/v1/member") return hub.addMember(token, body);
+        packets.push(body);
+        return hub.sync(token, body);
+      },
+    );
+  const peer = openPeer();
   await peer.join("https://example.org", hub.invite("owner", "mac"));
   peer.setReports(true);
   ledger.configure(key, { ...base, personal: 1, shareDesktop: true, pool: "codex" });
   await ledger.desktop.refresh();
   await peer.sync();
   const read = (at: number) => withInsights(ledger, ledger.windows(at, "owner")[0]);
-  return { ledger, file, poll, path, record, packets, peer, hub, friend, read, owner: secret, native };
+  return { ledger, file, poll, path, record, packets, peer, openPeer, hub, friend, read, owner: secret, native };
 }
 
 it.each([true, false])(
@@ -1232,59 +1234,91 @@ it.each(["zero", "new poll", "offline", "deferred", "outdated", "no receipt", "c
   },
 );
 
-it.each(["legacy", "cleared"])("protects a hidden rolling period after a reset shift (%s)", async (cache) => {
-  const { ledger, peer, owner, hub, poll } = await withHermes(true, true);
-  const token = "J".repeat(43);
-  const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Idle" }).code, token });
-  hub.hermes.upload(token, { events: [] });
-  await peer.sync();
-  peer.bindHermes(id, key);
-  let checkedAt = now + 1;
-  const append = ledger.desktop.append.bind(ledger.desktop);
-  vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => {
-    const local = append(...args);
-    return local && { ...local, status: "ready", checkedAt };
-  });
-  // The provider poll predates the Hub upload. The old reading ages out
-  // of /sync before its counters age out of /member.
-  poll(checkedAt, end, 0);
-  hub.now = () => now + 120001;
-  await peer.sync();
-  if (cache === "legacy") {
-    // 0.11.13 kept the allocation, without the short list of recent keys.
-    const { recentAllocations, ...legacy } = peer.connection()!;
-    ledger.set("connection", legacy);
-  } else {
-    // A policy edit can invalidate local allocations while the Hub still
-    // has a fresh counter. It must not also erase the transfer check.
-    ledger.forgetPool("codex");
-  }
-  const old = ["codex", "Weekly limit", end];
-  const moved = end + 60000;
-  checkedAt = now + 60002;
-  const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt);
-  cleanup.push(() => {
-    clock.mockRestore();
-  });
-  poll(checkedAt, moved, 6);
-  hub.now = () => now + 180002;
-  await peer.sync();
-  const visible = () => hub.snapshot("owner", "mac", hub.now()).windows;
-  expect(visible()).toMatchObject([{ end: moved, meter: 6, members: [{ used: null }] }]);
-  expect(hub.spent(old, "owner")).toBe(0);
-  const add = vi.spyOn(hub, "addMember");
-  await expect(peer.addPerson("New", 98, ["codex"])).rejects.toThrow(/Refresh/);
-  expect(add).not.toHaveBeenCalled();
-  hub.now = () => now + 240002;
-  expect(hub.spent(old, "owner")).toBeNull();
-  await peer.addPerson("New", 98, ["codex"]);
-  expect(add).toHaveBeenCalledOnce();
-  for (const reset of [end, moved]) {
-    expect(hub.usage(["codex", "Weekly limit", reset], hub.now()).members).toMatchObject([
-      { member: "owner", cap: 100 },
-    ]);
-  }
-});
+it.each(["legacy", "cleared", "legacy cleared", "missing", "lost reply"])(
+  "protects a hidden rolling period after a reset shift (%s)",
+  async (cache) => {
+    const { ledger, peer: firstPeer, openPeer, owner, hub, poll, read } = await withHermes(true, true);
+    let peer = firstPeer;
+    const token = "J".repeat(43);
+    const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Idle" }).code, token });
+    hub.hermes.upload(token, { events: [] });
+    await peer.sync();
+    peer.bindHermes(id, key);
+    let checkedAt = now + 1;
+    const append = ledger.desktop.append.bind(ledger.desktop);
+    vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => {
+      const local = append(...args);
+      return local && { ...local, status: "ready", checkedAt };
+    });
+    // The provider poll predates the Hub upload. The old reading ages out
+    // of /sync before its counters age out of /member.
+    poll(checkedAt, end, 0);
+    hub.now = () => now + 120001;
+    if (cache === "lost reply") {
+      const upload = hub.sync.bind(hub);
+      vi.spyOn(hub, "sync").mockImplementationOnce((...args: unknown[]) => {
+        upload(...args);
+        throw Error("response lost");
+      });
+    }
+    await peer.sync();
+    if (cache === "lost reply") {
+      expect(peer.connection()?.error).toBeTruthy();
+      ledger.forgetPool("codex");
+      expect(ledger.get("admissionBarrier")).toBe("pending");
+      peer = openPeer();
+    } else if (cache !== "cleared") {
+      // 0.11.13 kept the allocation, without the short list of recent keys.
+      const { recentAllocations, ...legacy } = peer.connection()!;
+      ledger.set("connection", legacy);
+    }
+    if (cache === "legacy cleared") {
+      ledger.configure(key, { ...simplePolicy(read(now).policy), shareCalibrated: true }, true);
+      expect(ledger.list("hubwin:")).toHaveLength(0);
+    } else if (cache === "cleared" || cache === "missing") {
+      // A policy edit can invalidate local allocations while the Hub still
+      // has a fresh counter. It must not also erase the transfer check.
+      ledger.forgetPool("codex");
+    }
+    const old = ["codex", "Weekly limit", end];
+    const moved = end + 60000;
+    checkedAt = now + 60002;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt);
+    cleanup.push(() => {
+      clock.mockRestore();
+    });
+    poll(checkedAt, moved, 6);
+    hub.now = () => now + 180002;
+    await peer.sync();
+    const visible = () => hub.snapshot("owner", "mac", hub.now()).windows;
+    expect(visible()).toMatchObject([{ end: moved, meter: 6, members: [{ used: null }] }]);
+    expect(hub.spent(old, "owner")).toBe(0);
+    const add = vi.spyOn(hub, "addMember");
+    await expect(peer.addPerson("New", 98, ["codex"])).rejects.toThrow(/Refresh/);
+    expect(add).not.toHaveBeenCalled();
+    hub.now = () => now + 240002;
+    expect(hub.spent(old, "owner")).toBeNull();
+    if (cache !== "cleared") {
+      // Without a continuous receipt history, allow a full two minutes
+      // after the first known later Hub time, including the boundary.
+      checkedAt = now + 120003;
+      clock.mockReturnValue(checkedAt);
+      poll(checkedAt, moved, 6);
+      peer = openPeer();
+      hub.now = () => now + 300002;
+      await expect(peer.addPerson("New", 98, ["codex"])).rejects.toThrow(/Refresh/);
+      expect(add).not.toHaveBeenCalled();
+      hub.now = () => now + 300003;
+    }
+    await peer.addPerson("New", 98, ["codex"]);
+    expect(add).toHaveBeenCalledOnce();
+    for (const reset of [end, moved]) {
+      expect(hub.usage(["codex", "Weekly limit", reset], hub.now()).members).toMatchObject([
+        { member: "owner", cap: 100 },
+      ]);
+    }
+  },
+);
 
 it("accepts current budget counters alongside a linked automatic report", async () => {
   const { ledger, peer, hub, id, read } = await withHermes(true);
