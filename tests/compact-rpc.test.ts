@@ -684,6 +684,72 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  { linked: true, total: 6, expected: null },
+  { linked: true, total: 6, expected: null, confirmed: true },
+  { linked: true, total: 0, expected: 0 },
+  { linked: false, total: 6, expected: 0 },
+])(
+  "reads an idle owner offline (Hermes: $linked, plan: $total%, prior proof: $confirmed)",
+  async ({ linked, total, expected, confirmed }) => {
+    const { bb, ledger, read, now, harness } = fixture();
+    ledger.db.exec("DELETE FROM aq_events");
+    vi.setSystemTime(now + 1);
+    ledger.limits({
+      ...meta,
+      at: now + 1,
+      planLabel: "Pro",
+      windows: [{ label: "Weekly limit", used: total, end: now + 5 * 86400_000 }],
+    });
+    const subscription = subKey(meta);
+    const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
+    ledger.configure(subscription, policy);
+    ledger.configure(subscription, { ...policy, shareCalibrated: true });
+    const w = ledger.windows(now + 1)[0];
+    ledger.set("connection", {
+      member: "owner",
+      device: "mac",
+      url: "https://example.org",
+      lastSync: now + 1,
+      reportsEnabled: true,
+      error: "offline",
+      ...(linked && {
+        hermesQuota: { id: "22222222-2222-4222-8222-222222222222", subscription, pool: "team" },
+      }),
+    });
+    const slot = "hubwin:" + windowKey("team", w.label, w.end!);
+    const cache = {
+      pool: "team",
+      window: w.label,
+      end: w.end,
+      cap: 100,
+      deviceShare: 100,
+      allowance: 100,
+      version: 1,
+      members: [{ member: "owner", cap: 100, tokens: 0, used: 0, lastSeen: now + 1, models: [] }],
+      ...(linked && {
+        remoteUsage: {
+          tokens: 0,
+          unpriced: false,
+          awaitingCalibration: true,
+          // The older version did not distinguish confirmed and assumed zeros.
+          ...(confirmed && { memberZeroConfirmed: true }),
+        },
+      }),
+    };
+    ledger.set(slot, cache);
+    await plugin(bb);
+    const row = ((await harness.callRpc("dashboard")) as Dashboard).windows[0];
+    expect(row).toMatchObject({ blocked: false, total, members: [{ used: expected, lastSeen: now + 1 }] });
+    expect(row.members[0].previousShare).toBe(confirmed ? 0 : undefined);
+    if (expected === null) {
+      expect(row.personalUsed).toBeNull();
+      expect((await read()).windows[0].me).toBeNull();
+    }
+    expect(ledger.get(slot)).toEqual(cache);
+  },
+);
+
 it("keeps the member total across devices separate from the local token count on the rail", async () => {
   const { bb, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", device: 50 });

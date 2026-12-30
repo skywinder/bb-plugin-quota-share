@@ -704,6 +704,7 @@ async function sharedBands(agent = false, solo = false, idle = false, reset = en
       if (route === "/v1/hermes/invite") return hub.hermes.invite(token, body);
       if (route === "/v1/hermes/revoke") return hub.hermes.revoke(token, body);
       if (route === "/v1/hermes/period") return hub.hermes.period(token, body);
+      if (route === "/v1/member") return hub.addMember(token, body);
       packets.push(body);
       return hub.sync(token, body);
     },
@@ -1159,6 +1160,74 @@ it.each([
     const members = hub.usage(["codex", "Weekly limit", end], Date.now()).members;
     expect(members.some((m: { member: string }) => m.member === member)).toBe(eligible);
     expect(members.find((m: { member: string }) => m.member === "owner").cap).toBe(eligible ? 2 : 100);
+  },
+);
+
+it.each(["zero", "new poll", "offline", "deferred", "outdated", "no receipt", "changed in flight"])(
+  "requires an acknowledged linked period before transferring a solo quota (%s)",
+  async (state) => {
+    const { ledger, peer, owner, hub, poll, packets } = await withHermes(true, true);
+    const token = "J".repeat(43);
+    const { id } = hub.hermes.join({ invite: hub.hermes.invite(owner, { name: "Idle" }).code, token });
+    hub.hermes.upload(token, { events: [] });
+    await peer.sync();
+    peer.bindHermes(id, key);
+    let checkedAt = now + 1;
+    poll(checkedAt, end, 0);
+    const append = ledger.desktop.append.bind(ledger.desktop);
+    vi.spyOn(ledger.desktop, "append").mockImplementation((...args) => {
+      const local = append(...args);
+      return local && { ...local, status: "ready", checkedAt };
+    });
+    await peer.sync();
+    const members = () => hub.usage(["codex", "Weekly limit", end], Date.now()).members;
+    expect(members()).toMatchObject([{ member: "owner", cap: 100, used: 0 }]);
+    expect(ledger.list<SharedWindow>("hubwin:")[0].remoteUsage?.memberZeroConfirmed).toBe(true);
+    const add = vi.spyOn(hub, "addMember");
+    const advance = () => {
+      poll(now + 2, end, 6);
+      if (state !== "deferred") checkedAt = now + 2;
+    };
+    if (state !== "zero" && state !== "changed in flight") advance();
+    if (state === "deferred") {
+      // Success in another pool is not a receipt for this one.
+      const other = { provider: "claude-code", account: "second", host: "local" };
+      hub.plan("other", { owner: { cap: 100, devices: { mac: 100 } } });
+      ledger.limits({ ...other, at: now, windows: [{ label: "7d", end, used: 0 }] });
+      ledger.configure(subKey(other), { ...DEFAULT_POLICY, pool: "other" });
+      vi.spyOn(ledger.desktop, "refresh").mockResolvedValueOnce(undefined);
+    }
+    if (state === "outdated") ledger.set("seq", 0);
+    const sync = hub.sync.bind(hub);
+    vi.spyOn(hub, "sync").mockImplementationOnce((...args: unknown[]) => {
+      if (state === "offline") throw Error("offline");
+      const result = sync(...args);
+      if (state === "no receipt") delete result.receipt;
+      if (state === "changed in flight") advance();
+      return result;
+    });
+    const action = peer.addPerson("New", 98, ["codex"]);
+    if (state === "zero" || state === "new poll") {
+      await action;
+      expect(add).toHaveBeenCalledOnce();
+      expect(packets.at(-1)).toMatchObject({
+        records: [{ used: state === "zero" ? 0 : null }],
+        reports: [{ meter: state === "zero" ? 0 : 6 }],
+      });
+    } else {
+      await expect(action).rejects.toThrow(/Refresh/);
+      expect(add).not.toHaveBeenCalled();
+      if (state === "deferred") {
+        expect(packets.at(-1)).toMatchObject({ records: [{ pool: "other" }] });
+        expect(peer.connection()?.receipt?.accepted).toBe(1);
+      }
+      if (state === "outdated") expect(peer.connection()?.receipt?.outdated).toBe(1);
+    }
+    const current = members();
+    expect(current).toHaveLength(state === "zero" ? 2 : 1);
+    expect(current.find((m: { member: string }) => m.member === "owner").cap).toBe(
+      state === "zero" ? 2 : 100,
+    );
   },
 );
 

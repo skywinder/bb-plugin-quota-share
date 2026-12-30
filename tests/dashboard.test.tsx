@@ -96,6 +96,24 @@ const pooled: QuotaWindow = {
 const plan = { pool: "codex", caps: { owner: 50, friend: 15 } };
 
 describe("usage", () => {
+  it("distinguishes an unknown member total from a measured zero in Last reports", () => {
+    const reports = plain(
+      render({
+        hub,
+        windows: [
+          {
+            ...pooled,
+            members: [
+              { ...member, used: null, tokens: 0 },
+              { ...friend, used: 0, tokens: 0 },
+            ],
+          },
+        ],
+      }),
+    ).split("Last reports")[1];
+    expect(reports).toContain("Me · quota 50% Pending ·");
+    expect(reports).toContain("friend · quota 15% 0% ·");
+  });
   it("uses the current bar's personal reading, never the quota, total used or a stale percentage", () => {
     const row = { ...session, portion: 6, weighted: 2 };
     const w = { ...sample, models: [row], sessions: [row] };

@@ -376,11 +376,12 @@ function failure(error: unknown) {
 
 // Names given on this BB and the color slots, kept per Hub across reconnects.
 type Labels = { names: Record<string, string>; slots: Record<string, number> };
+type AdmissionCheck = (token: string, pool: string, cap: number) => boolean;
 const PALETTE = 5;
 
 export class Peer {
   private retriedScan = 0;
-  private pending?: Promise<void>;
+  private pending?: Promise<AdmissionCheck | void>;
   private epoch = 0;
   // A user can replace a secret through BB settings between heartbeats.
   // Only the exact key verified in this process gets an accepted badge.
@@ -567,7 +568,13 @@ export class Peer {
     this.ledger.set("people:" + c.url, { names: rest, slots });
   }
   // The Hub sends quotas and the admin flag only to a device allowed to use them.
-  private async manage<T>(path: string, payload: unknown, reply: z.ZodType<T>, failure: string) {
+  private async manage<T>(
+    path: string,
+    payload: unknown,
+    reply: z.ZodType<T>,
+    failure: string,
+    ready?: (token: string) => boolean,
+  ) {
     const epoch = this.epoch;
     if (this.pending) await this.pending;
     const c = this.connection();
@@ -577,9 +584,11 @@ export class Peer {
         ? c?.catalogV1
         : c?.quotas;
     if (!c || !allowed || epoch !== this.epoch) throw Error("Refresh the Hub connection and try again.");
+    const token = await this.secrets.read().catch(() => null);
+    if (!token || epoch !== this.epoch) throw Error(failure);
+    if (ready && !ready(token))
+      throw Error("Refresh usage and wait for the Hub to confirm the current periods before adding someone.");
     try {
-      const token = await this.secrets.read();
-      if (!token || epoch !== this.epoch) throw Error();
       const result = reply.parse(await this.request(c.url, path, payload, token));
       if (epoch !== this.epoch) throw Error();
       return { c, result };
@@ -681,11 +690,19 @@ export class Peer {
   }
   async addPerson(name: string, cap: number, pools: string[]) {
     this.requireAdmin();
+    // The Hub can still consider the previous upload fresh after a new
+    // provider poll or an upgrade. Wait for the affected periods, then
+    // check again just before sending the membership change.
+    const pool = this.connection()?.hermesQuota?.pool;
+    const linked = !!pool && pools.includes(pool);
+    const check = linked ? await this.exchange() : undefined;
+    if (linked) this.requireAdmin();
     await this.manage(
       "/v1/member",
       { name, cap, pools },
       identity,
       "The Hub didn’t add this person. Check the name and quota, then try again.",
+      linked ? (token) => !!check && check(token, pool, cap) : undefined,
     );
   }
   async removePerson(member: string) {
@@ -916,9 +933,12 @@ export class Peer {
     if (epoch === this.epoch)
       this.ledger.set("connection", { ...this.connection(), probe: { at: Date.now(), error } });
   }
-  sync(): Promise<void> {
+  async sync(): Promise<void> {
+    await this.exchange();
+  }
+  private exchange(): Promise<AdmissionCheck | void> {
     if (this.connection()?.withdrawing) return Promise.resolve();
-    if (this.pending && this.pendingEpoch !== this.epoch) return this.pending.then(() => this.sync());
+    if (this.pending && this.pendingEpoch !== this.epoch) return this.pending.then(() => this.exchange());
     if (!this.pending) {
       this.pendingEpoch = this.epoch;
       this.pending = this.perform().finally(() => {
@@ -1003,7 +1023,7 @@ export class Peer {
     if (changed) c.reportsEnabled ??= true;
     return changed;
   }
-  private async perform(retryMatch = true): Promise<void> {
+  private async perform(retryMatch = true): Promise<AdmissionCheck | void> {
     const c = this.connection();
     if (!c) return;
     const epoch = this.epoch;
@@ -1204,12 +1224,17 @@ export class Peer {
                 if (units == null) unpriced = true;
                 else cost += units;
               }
-              remote.set(key, { tokens, unpriced, awaitingCalibration: !apps });
               // An empty remote interval cannot authorize giving away the
               // owner's quota. Keep known local points as a subtotal. For
               // an idle Mac the Hub checks used directly, so withhold the
               // zero sentinel unless the provider also confirms zero.
               const idle = !tokens && !w.tokens && w.total === 0 && checkedIn && !partial;
+              remote.set(key, {
+                tokens,
+                unpriced,
+                awaitingCalibration: !apps,
+                ...(idle && { memberZeroConfirmed: true }),
+              });
               partial ||= unpriced || (!tokens && !idle);
               if (apps && points != null && w.weighted) {
                 // Only price the known subset. An unknown model isn't a
@@ -1292,6 +1317,7 @@ export class Peer {
           });
       }
       let raw;
+      let reportsSent = packet.reports;
       try {
         raw = await this.request(c.url, "/v1/sync", packet, token);
       } catch (e) {
@@ -1302,6 +1328,7 @@ export class Peer {
           packet.records.some((r) => r.match)
         )
           throw e;
+        reportsSent = undefined;
         raw = await this.request(
           c.url,
           "/v1/sync",
@@ -1393,6 +1420,11 @@ export class Peer {
           const { meter, preview, ...matched } = sw;
           const apps = breakdown.get(key);
           const remoteUsage = remote.get(key);
+          if (
+            remoteUsage?.memberZeroConfirmed &&
+            (!reportsSent || !result.receipt?.accepted || rejected.has(key) || sw.meter !== 0)
+          )
+            delete remoteUsage.memberZeroConfirmed;
           // The roster can change between fetching the period and getting
           // the receipt, including in the sync immediately after Disconnect.
           if (apps?.hermes === 0) {
@@ -1529,7 +1561,37 @@ export class Peer {
       })();
       // Send the current window and receive the assigned cap in the same
       // action, even if BB first discovered the account after joining.
-      if (matchedInvite && retryMatch && epoch === this.epoch) await this.perform(false);
+      if (matchedInvite && retryMatch && epoch === this.epoch) return this.perform(false);
+
+      // A successful heartbeat alone says nothing about a deferred, skipped
+      // or rejected window. Only this exchange can authorize the next action.
+      const binding = c.hermesQuota;
+      if (!binding || !result.admin || !result.weightedV1 || !result.receipt) return;
+      return (key, pool, cap) => {
+        if (key !== token || pool !== binding.pool || epoch !== this.epoch || this.pending) return false;
+        const reducesQuota = (members: SharedWindow["members"]) =>
+          members.reduce((sum, m) => sum + m.cap, cap) > 100 + 1e-9;
+        const accepted = new Map<string, Report>();
+        for (const sw of result.windows) {
+          if (sw.pool !== pool || !reducesQuota(sw.members)) continue;
+          const id = windowKey(pool, sw.window, sw.end);
+          const report = reportsSent?.find((r) => windowKey(r.pool, r.window, r.end) === id);
+          if (
+            !report ||
+            !result.receipt?.accepted ||
+            rejected.has(id) ||
+            !remote.has(id) ||
+            (sw.members.length === 1 && sw.meter !== report.meter)
+          )
+            return false;
+          accepted.set(id, report);
+        }
+        return this.ledger.windows(Date.now(), c.member, binding.subscription).every((w) => {
+          if (w.policy.pool !== pool || !w.end || (w.shared && !reducesQuota(w.members))) return true;
+          const report = accepted.get(windowKey(pool, wireLabel(w), w.end));
+          return !!report && report.at === w.asOf && report.meter === w.total && !w.stale;
+        });
+      };
     } catch (e) {
       if (this.epoch === epoch)
         this.ledger.set("connection", {

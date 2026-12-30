@@ -461,13 +461,28 @@ export const rpcContract = defineRpcContract({
 function checkedHermes<T extends QuotaWindow>(w: T, hub: Dashboard["hub"], appsAt?: number): T {
   const binding = hub?.hermesQuota;
   const saved = w.savedSplit;
+  const linked = binding && binding.subscription === w.subscription && binding.pool === w.policy.pool;
+  // An idle Mac in 0.11.13 could also leave a *member* zero without
+  // an app breakdown. The provider can confirm it, an empty period cannot.
+  const [owner] = w.members;
+  if (
+    w.total !== 0 &&
+    (w.remoteUsage?.tokens === 0 || (linked && !w.remoteUsage)) &&
+    w.members.length === 1 &&
+    owner.member === hub?.member &&
+    owner.tokens === 0 &&
+    owner.used === 0
+  ) {
+    w = {
+      ...w,
+      members: [{ ...owner, used: null, ...(w.remoteUsage?.memberZeroConfirmed && { previousShare: 0 }) }],
+      personalUsed: w.personalUsed === 0 ? null : w.personalUsed,
+    };
+  }
   if (w.apps?.hermes !== 0 && w.remoteUsage?.estimate !== 0 && saved?.apps?.hermes !== 0) return w;
   // A failed period read followed by loss of admin rights can remove
   // the binding while leaving an older split in the ledger.
-  const agent =
-    binding && binding.subscription === w.subscription && binding.pool === w.policy.pool
-      ? hub?.hermes?.find((h) => h.id === binding.id)
-      : undefined;
+  const agent = linked ? hub?.hermes?.find((h) => h.id === binding.id) : undefined;
   const view = { ...w };
   // Compare with the actual cached sample. A newer /sync or provider poll
   // can move forward even when /hermes/period fails.

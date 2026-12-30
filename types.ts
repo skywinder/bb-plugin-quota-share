@@ -81,6 +81,9 @@ export type RemoteUsage = {
   estimate?: number;
   // Local evidence from the period request, independent of later syncs.
   zeroConfirmed?: true;
+  // The provider confirmed an idle member, even though the agent's
+  // individual share was unknown. Keep it only as a dated report.
+  memberZeroConfirmed?: true;
   tokens: number;
   unpriced: boolean;
   awaitingCalibration: boolean;

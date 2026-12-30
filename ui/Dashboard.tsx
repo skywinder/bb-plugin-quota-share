@@ -267,6 +267,9 @@ function Details({
                   {m.previousShare != null && (
                     <small>Previous share {percent(m.previousShare, true)} · </small>
                   )}
+                  {m.used === null && m.independent == null && m.previousShare == null && (
+                    <small>Pending · </small>
+                  )}
                   {m.used !== null && (
                     <strong>
                       {percent(m.used, w.source !== "budget")}
