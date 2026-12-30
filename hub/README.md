@@ -2,9 +2,9 @@
 
 Hub lets a trusted group compare usage and divide a quota across computers. Each BB installation connects outbound to the same HTTPS address. Participants can use separate networks. Nobody needs access to another person's BB, SSH, or provider credentials.
 
-Hub is optional. Set up [local tracking](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
+Hub is optional. Set up [local tracking](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.18/docs/GUIDE.md) first. Use accounts and seats permitted by your provider. Hub receives usage statistics and any subscription labels you explicitly share.
 
-Hub 0.11.16 and later keep a valid independent percentage visible when another report has no price or rate. A device can see its own fresh estimate while waiting for a matching peer. These estimates do not affect grants or pauses. Keep the existing volume and pairings when upgrading. Older clients can continue uploading. Update each BB client to Quota Share 0.11.17 to use the same normalized estimates. An existing 0.11.16 Hub needs no changes.
+Hub 0.11.16 and later keep a valid independent percentage visible when another report has no price or rate. A device can see its own fresh estimate while waiting for a matching peer. These estimates do not affect grants or pauses. Keep the existing volume and pairings when upgrading. Older clients can continue uploading. Update each BB client to Quota Share 0.11.18 to use the same normalized estimates. An existing 0.11.16 Hub needs no changes.
 
 ## Upgrade to 0.11.6
 

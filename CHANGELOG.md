@@ -1,17 +1,20 @@
 # Changelog
 
-## 0.11.18 — Branch build
+## 0.11.18 — 2026-12-31
 
 - Quota Share groups local automatic usage updates from the same page. In a test with three quota windows, 30 updates took 3 full recalculations instead of 34. Fixed budgets and saved rates still trigger a check for each event.
 - The dashboard skips duplicate refreshes and reuses open history while the data is unchanged. The next 30-second check picks up events from a host whose clock is slightly ahead.
+- When a full Codex breakdown is unavailable, the Hub administrator can see **Hermes (partial)** as a separate percentage based on verified Mac intervals. This estimate stays outside the shared bar, uploads and pause decisions.
 - The plugin no longer writes a second record per turn or offers a preview of activity before installation. The 7-day and 30-day history views and BB Provider Usage remain available.
 - Saved manual rates still apply. You can cancel an unfinished measurement in Settings. Starting and finishing new manual measurements are no longer supported.
 
 ### Upgrade
 
-Build this branch with `npm ci` and `npm run release:local`. Extract `release/Quota-Share-0.11.18.zip` to a permanent folder and run `bb plugin install "$PWD"` inside `bb-plugin-quota-share-peers`. Keep the existing installation to preserve history, settings and pairing. Reopen the panel after updating. No Hub or Hermes upgrade is required.
+For a Git install, run `bb plugin update quota-share-peers --range '^0.11.18'`. For a local install, extract `Quota-Share-0.11.18.zip` to a permanent folder and run `bb plugin install "$PWD"` inside `bb-plugin-quota-share-peers`. Keep the existing installation to preserve history, settings and pairing.
 
-[Compare 0.11.17 with the 0.11.18 branch](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.17...release/0.11.18)
+Check `bb plugin list` for `quota-share-peers@0.11.18` and reopen the panel. An existing 0.11.16 Hub and Hermes installation need no changes. If you still use Astra, follow the [one-time migration guide](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.18/docs/GUIDE.md#move-from-astra) first.
+
+[Compare 0.11.17 with 0.11.18](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.17...v0.11.18)
 
 ## 0.11.17 — 2026-12-31
 
