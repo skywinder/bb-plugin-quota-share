@@ -740,6 +740,22 @@ it("keeps an estimate marker on small nonzero plan shares in both rail modes", (
   }
 });
 
+it.each([false, true])("keeps only dated labels without a current meter (folded %s)", (folded) => {
+  const row = {
+    ...disputed, me: null, previous: { at: now - 30000 }, total: null, hermesTokens: 0,
+    peers: [{ ...peer(1, null), tokens: 10000, previousUsed: 17 }, { ...peer(2, null), cap: 20 }],
+  };
+  for (const w of [row, { ...row, total: 49, stale: true }, { ...row, asOf: null }]) {
+    const html = render([w], folded);
+    expect(text(html)).toMatch(/P1 ≈17% · Last reading \d\d:\d\d/);
+    expect(text(html)).toContain("P2 Waiting · cap 20%");
+    expect(html).not.toMatch(/Me 0%|Pending|Recorded activity|Plan by activity|of recorded activity/);
+    const mine = render([{ ...w, previous: { ...w.previous, me: 6 }, peers: [] }], folded);
+    expect(text(mine)).toMatch(/Me ≈6% · Last reading \d\d:\d\d/);
+    expect(render([{ ...w, end: now }], folded)).not.toContain("Last reading");
+  }
+});
+
 it("keeps dated plan estimates and waiting caps apart from recorded activity", () => {
   const row = {
     ...disputed, me: null, previous: { at: now - 30000, me: 5 }, hermesTokens: 0,

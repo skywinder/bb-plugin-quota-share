@@ -544,6 +544,18 @@ function planLegend(w: CompactWindow, now: number, activity?: ActivityPart[]) {
         : status;
     return value ? [{ color, name, value }] : [];
   };
+  // A missing meter prevents attribution, but not an in-period dated
+  // label for a seat whose previous percentage is still usable.
+  if (previous && (w.total == null || old(w, now))) {
+    return [
+      ...item("aq-me", self, null, previous.me),
+      ...item("aq-source-2", "Hermes", null, previous.hermes),
+      ...(w.peers ?? []).flatMap((p) => item(
+        p.color, p.name, null, p.newActivity ? undefined : p.previousUsed,
+        p.newActivity ? "New activity" : p.tokens == null ? waiting(p.cap) : undefined,
+      )),
+    ];
+  }
   if (activity) {
     // Zero counters have no segment. Only an explicit zero is a price.
     return [
@@ -630,7 +642,8 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     ? "warn"
                     : "good";
               const plan = w.source !== "budget" && value != null;
-              const shared = "me" in w && w.shared && !stale && (plan || (!folded && !!w.peers?.length));
+              const shared = "me" in w && w.shared && !expired(w, now) &&
+                (!!w.previous || (!stale && (plan || (!folded && !!w.peers?.length))));
               const bar = barBreakdown(w, now, "me" in w ? w : { me: amount(w), apps: w.apps });
               const separate = ("separateEstimates" in w && w.separateEstimates) || ("previous" in w && !!w.previous);
               const recorded = separate ? bar.activity : undefined;
