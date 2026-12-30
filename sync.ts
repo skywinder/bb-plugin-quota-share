@@ -289,7 +289,7 @@ export function savedSplit(sw: SharedWindow, member: string) {
 }
 
 function uploadView(ledger: Ledger, w: LocalWindow) {
-  return withInsights(ledger, w, false, undefined, undefined, true);
+  return withInsights(ledger, w, false, undefined, true);
 }
 type TokenStore = {
   read(): Promise<string>;
@@ -590,8 +590,7 @@ export class Peer {
   }
   // Keep the five standard slots across reconnects. Extra members get
   // distinct slots too, without moving anyone who is still present.
-  people(members: Iterable<string>): Person[] {
-    const c = this.connection();
+  people(members: Iterable<string>, c = this.connection()): Person[] {
     if (!c) return [];
     const present = new Set(
       [
@@ -896,7 +895,7 @@ export class Peer {
       !w.sessions.some((r) => r.last > w.asOf!)
     )
       return w;
-    const atPoll = this.ledger.windows(w.asOf, member, w.subscription).find((x) => x.id === w.id);
+    const atPoll = this.ledger.windows(w.asOf, member, w.subscription, w.id)[0];
     if (!atPoll || atPoll.tokens < (this.ledger.get<number>("tokensSynced:" + w.id) ?? 0)) return w;
     if (w.mac?.checkedAt && w.mac.checkedAt !== atPoll.mac?.checkedAt) return w;
     const reading = uploadView(this.ledger, atPoll);

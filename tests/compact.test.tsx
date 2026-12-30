@@ -25,10 +25,8 @@ const codex: CompactWindow = {
   asOf: now,
   stale: false,
   total: 97,
-  used: 71.94,
   personalUsed: 71.94,
   cap: 50,
-  allowance: 50,
   source: "automatic",
   blocked: true,
   shared: false,
@@ -37,7 +35,6 @@ const codex: CompactWindow = {
   others: null,
   me: null,
   partial: true,
-  tokens: 78000000,
   budgetWeighted: false,
 };
 const other = {
@@ -45,7 +42,6 @@ const other = {
   provider: "antigravity-plus",
   subscription: "another",
   total: 0,
-  used: null,
   personalUsed: null,
   source: "unknown" as const,
   blocked: false,
@@ -94,7 +90,7 @@ it("shows apps within my quota and never stacks them on top of my total", () => 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 it("shows the dated Hermes estimate or a confirmed zero and omits a missing estimate", () => {
-  const w = { ...codex, shared: true, total: 20, me: 12, others: 8, hermesTokens: 0 };
+  const w = { ...codex, shared: true, total: 20, me: 12, others: 8 };
   expect(text(render([w]))).not.toMatch(/Hermes|Pending/);
   expect(text(render([{ ...w, hermesEstimate: 0 }]))).toContain("Hermes 0%");
   const history = { ...w, previous: { at: now - 10000, hermes: 0.75 } };
@@ -108,7 +104,7 @@ it("keeps guest agents outside my quota and omits them when folded", () => {
   const snapshot = {
     ...data([codex]),
     guestsCurrent: true,
-    guests: [{ name: "Lab", hue: 23, tokens: 12400, requests: 2, lastSeen: now }],
+    guests: [{ name: "Lab", hue: 23, requests: 2, lastSeen: now }],
   };
   const html = renderToStaticMarkup(<Mini data={snapshot} open={() => {}} />);
   expect(text(html)).toContain("Hermes · 7d Lab Active");
@@ -123,7 +119,7 @@ it("separates an idle Hermes heartbeat from a missing heartbeat, an outage and a
         data={{
           ...data([]),
           guestsCurrent,
-          guests: [{ name: "Lab", hue: 23, tokens: 0, requests, lastSeen }],
+          guests: [{ name: "Lab", hue: 23, requests, lastSeen }],
         }}
         open={() => {}}
         failed={failed}
@@ -217,19 +213,17 @@ it("keeps the BB rail and meter hovers short without discarding accessible detai
     total: 99,
     personalUsed: 82.6,
     cap: 85,
-    allowance: 85,
     blocked: false,
     warning: true,
-    tokens: 903395468,
   };
   const label = "Codex 7d · Mine ≈82.6% · Plan 99%";
   expect(badge(data([w]))).toMatchObject({ label, tone: "warning" });
   expect(render([w])).toContain('title="' + label + '"');
-  expect(render([w])).not.toContain("903,395,468");
+  expect(render([w])).not.toMatch(/tokens/i);
   const mini = renderToStaticMarkup(<Mini data={data([w])} open={() => {}} />);
   for (const [, value] of mini.matchAll(/title="([^"]*)"/g)) {
     expect(value.length).toBeLessThan(48);
-    expect(value).not.toMatch(/Checked|903,395,468|confidence|of my cap|Weekly limit/);
+    expect(value).not.toMatch(/Checked|tokens|confidence|of my cap|Weekly limit/);
   }
 });
 
@@ -334,17 +328,15 @@ const disputed: CompactWindow = {
   split: "waiting",
   total: 40,
   me: 36,
-  tokens: 60000,
-  hermesTokens: 10000,
-  peers: [{ ...peer(1, 15), tokens: 30000 }, peer(2, null)],
+  peers: [{ ...peer(1, 15), reported: true }, peer(2, null)],
 };
 
 it.each([true, false])("keeps one normalized price in the badge, legend and bar (folded %s)", (folded) => {
   for (const tokenReportState of [undefined, "invalid", "delayed"] as const) {
     const row = {
-      ...disputed, total: 80, me: 72, blocked: false, normalized: true, ownPartialEstimate: true,
+      ...disputed, total: 80, me: 72, blocked: false, normalized: true,
       localEstimate: 80, partialLocal: true, tokenReportState, previous: { at: now - 50000, hermes: 0.6 },
-      peers: [{ ...peer(1, 8), tokens: 1000 }],
+      peers: [{ ...peer(1, 8), reported: true }],
     };
     const html = render([row], folded);
     expect(html).toContain('class="aq-me" title="Me ≈72%" style="width:72%"');
@@ -362,8 +354,8 @@ it.each([true, false])("keeps one normalized price in the badge, legend and bar 
 it("keeps zero, unpriced and absent peer reports distinct in the legend", () => {
   const peers = [
     ...disputed.peers!,
-    { ...peer(3, 0), tokens: 0 },
-    { ...peer(4, null), tokens: 0 },
+    { ...peer(3, 0), reported: true },
+    { ...peer(4, null), reported: true },
   ];
   for (const folded of [true, false]) {
     const html = render([{ ...disputed, me: 25, peers }], folded);
@@ -375,8 +367,8 @@ it("keeps zero, unpriced and absent peer reports distinct in the legend", () => 
 });
 
 it("omits unpriced local and Hermes estimates and keeps their measured zeros", () => {
-  const peers = [1, 2].map((i) => ({ ...peer(i, null), tokens: 40000 }));
-  const row = { ...disputed, tokens: 0, me: null, hermesTokens: 0, peers };
+  const peers = [1, 2].map((i) => ({ ...peer(i, null), reported: true }));
+  const row = { ...disputed, me: null, peers };
   expect(text(render([row]))).not.toMatch(/P1|P2|20%/);
   expect(text(render([row]))).not.toMatch(/Hermes|Pending/);
   expect(text(render([{ ...row, me: 0, hermesEstimate: 0 }]))).toContain("Me 0% Hermes 0%");
@@ -389,8 +381,7 @@ it("keeps priced participants and leaves incomplete shares unassigned", () => {
     total: 20,
     me: 15,
     invitedCap: 85,
-    hermesTokens: 0,
-    peers: [{ ...peer(1, null), tokens: 40000, cap: 15 }],
+    peers: [{ ...peer(1, null), reported: true, cap: 15 }],
   };
   for (const folded of [true, false]) {
     const html = render([row], folded);
@@ -405,7 +396,7 @@ it("keeps priced participants and leaves incomplete shares unassigned", () => {
 });
 
 it("uses the same extra colors for bar segments and member dots", () => {
-  const peers = Array.from({ length: 8 }, (_, i) => ({ ...peer(i, 0.5), tokens: 10000 }));
+  const peers = Array.from({ length: 8 }, (_, i) => ({ ...peer(i, 0.5), reported: true }));
   const html = render([{ ...disputed, peers }]);
   for (const color of [6, 7]) {
     const tint = html.match(new RegExp('class="aq-p' + color + '"[^>]*background:([^"]+)'))?.[1];
@@ -436,16 +427,16 @@ it("keeps a partial split with a valid sum when the app subtotals do not agree",
   expect(html).toContain('class="aq-unknown" style="width:5%"');
 });
 
-it("marks delayed token reports and excludes reports outside the period", () => {
+it("marks delayed reports and excludes reports outside the period", () => {
   const delayed = render([{ ...disputed, tokenReportState: "delayed" }], true);
   expect(text(delayed)).toContain("Reports delayed");
   expect(delayed).not.toContain("Plan by activity");
   expect(render([{ ...disputed, tokenReportState: "invalid" }])).not.toContain("Plan by activity");
 });
 
-it("never repaints valid, dated or unrelated readings from today's token ratios", () => {
+it("never repaints valid, dated or unrelated readings based on activity", () => {
   for (const change of [
-    { me: 20, others: 5, hermesTokens: 0 },
+    { me: 20, others: 5 },
     { savedAt: now - 10000, me: 20, latestTotal: 50 },
     { stale: true },
     { end: now },
@@ -455,7 +446,7 @@ it("never repaints valid, dated or unrelated readings from today's token ratios"
     { shared: false },
     { source: "budget" as const },
     { split: "incompatible" as const },
-    { peers: [], hermesTokens: 0 },
+    { peers: [] },
   ]) {
     expect(render([{ ...disputed, ...change }])).not.toContain("Plan by activity");
   }
@@ -468,7 +459,6 @@ it("keeps the shared legend visible with no report and separates my local share 
     partial: false,
     shared: true,
     source: "unknown",
-    used: null,
     personalUsed: null,
     cap: 85,
     total: 6,
@@ -548,9 +538,8 @@ it("does not round a 1999:1 plan split to the entire plan", () => {
     ...codex,
     total: 100,
     shared: true,
-    tokens: 1999,
     me: 99.95,
-    peers: [{ ...peer(1, 0.05), tokens: 1 }],
+    peers: [{ ...peer(1, 0.05), reported: true }],
   };
   expect(text(render([row]))).toContain("Me ≈&lt;100% P1 ≈&lt;0.1%");
   const nav = badge(data([row]));
@@ -565,10 +554,9 @@ it("keeps the measured Hermes estimate when the rest are unpriced", () => {
     ...codex,
     shared: true,
     me: null,
-    hermesTokens: 17000000,
     hermesEstimate: 1.15,
     split: "waiting" as const,
-    peers: [{ ...peer(1, null), tokens: 66000000, cap: 15 }, peer(2, null)],
+    peers: [{ ...peer(1, null), reported: true, cap: 15 }, peer(2, null)],
   };
   for (const folded of [false, true]) {
     const html = render([w], folded);
@@ -588,7 +576,7 @@ it("keeps separate calibrated device, Hermes and member percentages even when fo
     total: 24,
     others: 1.5,
     apps: { bb: 17, desktop: 1.5, hermes: 1.25 },
-    peers: [{ ...peer(1, 2.75), tokens: 2000000 }],
+    peers: [{ ...peer(1, 2.75), reported: true }],
     split: "waiting" as const,
   };
   for (const folded of [false, true]) {
@@ -600,14 +588,12 @@ it("keeps separate calibrated device, Hermes and member percentages even when fo
   }
 });
 
-it("does not invent a 30% price for each of two equally active seats", () => {
+it("does not divide the plan total among unpriced participants", () => {
   const w = {
     ...disputed,
     total: 60,
     me: null,
-    hermesTokens: 0,
-    tokens: 40_000,
-    peers: [{ ...peer(0, null), tokens: 40_000 }],
+    peers: [{ ...peer(0, null), reported: true }],
   };
   const html = render([w]);
   expect(html).toContain('class="aq-unknown" style="width:60%"');
@@ -620,7 +606,6 @@ it("marks new activity separately from a dated zero, even folded", () => {
     savedAt: now - 10_000,
     me: 12,
     others: 28,
-    hermesTokens: 0,
     peers: [{ ...peer(0, 0), newActivity: true }],
   };
   for (const folded of [false, true]) {
@@ -638,9 +623,7 @@ it("shows Sky and Avd against the whole plan in the compact legend, tooltips and
     total: 12,
     selfName: "Sky",
     me: 10,
-    tokens: 50_000,
-    hermesTokens: 0,
-    peers: [{ name: "Avd", color: 1, used: 2, tokens: 10_000, cap: 15 }],
+    peers: [{ name: "Avd", color: 1, used: 2, reported: true, cap: 15 }],
   };
   for (const folded of [false, true]) {
     const html = render([row], folded);
@@ -664,9 +647,7 @@ it("keeps an estimate marker on small nonzero plan shares in both rail modes", (
     ...disputed,
     total: 5,
     me: 4.95,
-    tokens: 99_000,
-    hermesTokens: 0,
-    peers: [{ ...peer(1, 0.05), tokens: 1000 }],
+    peers: [{ ...peer(1, 0.05), reported: true }],
   };
   for (const folded of [false, true]) {
     const html = render([row], folded);
@@ -679,8 +660,8 @@ it("keeps an estimate marker on small nonzero plan shares in both rail modes", (
 
 it.each([false, true])("keeps only dated labels without a current meter (folded %s)", (folded) => {
   const row = {
-    ...disputed, me: null, previous: { at: now - 30000 }, total: null, hermesTokens: 0,
-    peers: [{ ...peer(1, null), tokens: 10000, previousUsed: 17 }, { ...peer(2, null), cap: 20 }],
+    ...disputed, me: null, previous: { at: now - 30000 }, total: null,
+    peers: [{ ...peer(1, null), reported: true, previousUsed: 17 }, { ...peer(2, null), cap: 20 }],
   };
   for (const w of [row, { ...row, total: 49, stale: true }, { ...row, asOf: null }]) {
     const html = render([w], folded);
@@ -697,9 +678,9 @@ it.each([false, true])("keeps only dated labels without a current meter (folded 
 
 it("keeps dated plan estimates and waiting caps apart from recorded activity", () => {
   const row = {
-    ...disputed, me: null, previous: { at: now - 30000, me: 5 }, hermesTokens: 0,
+    ...disputed, me: null, previous: { at: now - 30000, me: 5 },
     peers: [
-      { ...peer(1, null), tokens: 10000, previousUsed: 11 },
+      { ...peer(1, null), reported: true, previousUsed: 11 },
       { ...peer(2, null), cap: 20, previousUsed: 8 },
     ],
   };

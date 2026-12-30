@@ -214,7 +214,6 @@ Object.assign(local, {
   used: 8,
   personalUsed: 8,
   estimate: { method: "plan", reliable: false, samples: 1, points: 1 },
-  forecast: { perHour: 53 / 24, projected: 371, exhaustion: now + (47 * day) / 53 },
 });
 for (const w of scenario.windows) {
   for (const r of [...w.models, ...w.sessions]) r.weighted = weightedUnits(r);
@@ -358,7 +357,7 @@ function Preview() {
           paused: a.type === "continue" ? [] : d.paused,
           windows: d.windows.map((w) => {
             if (a.type === "calibrate" && a.id === w.id)
-              return { ...w, calibrating: a.mode === "start" };
+              return { ...w, calibrating: false };
             if (a.type === "save" && w.subscription === a.subscription) {
               if (w.id === "mac") return macWindow(a.policy);
               const cap = a.policy.personal,

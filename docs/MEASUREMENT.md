@@ -71,9 +71,7 @@ All devices in the same pool need matching weights, units and budgets.
 
 ### Manual calibration
 
-Saved measurements keep working. New ones can no longer be started from the interface. A measurement left in progress shows **Cancel it** in Settings.
-
-The plugin rejects measurements with gaps, unassigned activity or conflicting records. It stores the sum of measured units and provider percentage changes per subscription, window label and model. Changes to token weights or units invalidate earlier measurements.
+Saved measurements keep working until you reset the rules or change the weights or units. New manual measurements are no longer supported. A measurement left in progress shows **Cancel it** in Settings.
 
 ### Automatic estimates
 

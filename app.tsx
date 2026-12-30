@@ -21,26 +21,26 @@ const path = "quota-share-peers";
 const offline = "BB offline.";
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 
-function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {
+function useSnapshot<T extends { revision?: number }>(read: (rpc: Rpc) => Promise<T>) {
   const rpc = useRpc<typeof rpcContract>();
   const readRef = useRef(() => read(rpc));
   readRef.current = () => read(rpc);
-  const [value, setValue] = useState<{ key: string; data: T }>();
+  const [data, setData] = useState<T>();
   const [failed, setFailed] = useState(false);
   const version = useRef(0);
   const reload = useCallback(async () => {
     const request = ++version.current;
     await readRef.current().then(
-      (data) => {
+      (result) => {
         if (version.current !== request) return;
-        setValue({ key, data });
+        setData(result);
         setFailed(false);
       },
       () => {
         if (version.current === request) setFailed(true);
       },
     );
-  }, [key]);
+  }, []);
   useEffect(() => {
     reload();
     // Polling also repairs a missed signal after a BB reconnect.
@@ -50,7 +50,12 @@ function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {
       clearInterval(interval);
     };
   }, [reload]);
-  useRealtime("quota-changed", reload);
+  useRealtime("quota-changed", (event) => {
+    // An action may have reloaded this very snapshot before the debounced event.
+    const current = event && typeof event === "object" && "revision" in event && event.revision;
+    if (!failed && data?.revision != null && current === data.revision) return;
+    void reload();
+  });
 
   const act: Act = async (action) => {
     try {
@@ -60,8 +65,10 @@ function useSnapshot<T>(key: string, read: (rpc: Rpc) => Promise<T>) {
       await reload();
     }
   };
-  return { data: value?.key === key ? value.data : undefined, failed, reload, act };
+  return { rpc, data, failed, reload, act };
 }
+
+const useCompact = () => useSnapshot<CompactSnapshot>((rpc) => rpc.call("compact"));
 
 function Status({ failed, reload }: { failed: boolean; reload: () => void }) {
   return (
@@ -99,12 +106,7 @@ function PluginSettings() {
 
 function QuotaShare({ settings = false, detailId }: { settings?: boolean; detailId?: string }) {
   const nav = useBbNavigate();
-  const snap = useSnapshot<Dashboard>("dashboard", (rpc) => rpc.call("dashboard"));
-  const rpc = useRpc<typeof rpcContract>();
-  const readHistory = useCallback(
-    (subscription: string, period: "7d" | "30d") => rpc.call("history", { subscription, period }),
-    [rpc],
-  );
+  const { rpc, ...snap } = useSnapshot<Dashboard>((rpc) => rpc.call("dashboard"));
   // A missed poll must not drop an unsaved quota or a one-time link.
   if (!snap.data) return <Status {...snap} />;
   const data = snap.failed ? { ...snap.data, error: offline } : snap.data;
@@ -113,7 +115,7 @@ function QuotaShare({ settings = false, detailId }: { settings?: boolean; detail
       settings={settings}
       openSettings={() => nav.experimental_toSettings()}
       detailId={detailId}
-      loadHistory={readHistory}
+      loadHistory={(subscription, period) => rpc.call("history", { subscription, period })}
       inviteHermes={async (name) => {
         const result = await rpc.call("inviteHermes", { name });
         await snap.reload();
@@ -124,7 +126,6 @@ function QuotaShare({ settings = false, detailId }: { settings?: boolean; detail
         await snap.reload();
       }}
       issueInvite={(target) => rpc.call("issueInvite", target)}
-      preview={(subscription, windowId) => rpc.call("preview", { subscription, windowId })}
       offer={async (input) => {
         try {
           return await rpc.call("offer", input);
@@ -153,7 +154,7 @@ function subscribe(fn: () => void) {
   };
 }
 function useNavBadge() {
-  const { data, failed } = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
+  const { data, failed } = useCompact();
   useEffect(() => {
     levels =
       !data || failed
@@ -301,7 +302,7 @@ function writeFlag(key: string, value: boolean) {
 }
 function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const nav = useBbNavigate();
-  const snap = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
+  const snap = useCompact();
   if (!snap.data) return <Status {...snap} />;
   return (
     <div className="aqs" lang="en" style={{ width: "100%", minWidth: 0 }}>
@@ -331,7 +332,7 @@ function ProviderUsageOverlay() {
 
 function ProviderUsageSummaries({ mounts }: { mounts: ProviderUsageMount[] }) {
   const nav = useBbNavigate();
-  const snap = useSnapshot<CompactSnapshot>("compact", (rpc) => rpc.call("compact"));
+  const snap = useCompact();
   return mounts.map(({ surface, element }) => {
     const key = path + ".provider-usage." + surface + ".folded";
     return createPortal(

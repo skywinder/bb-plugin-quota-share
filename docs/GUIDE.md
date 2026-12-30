@@ -170,8 +170,6 @@ Someone using the subscription without a reporting device may contribute to **Ot
 
 Open **Usage → Details → History** and choose 7 or 30 days. Search by thread title or model, then select a bar for the day's usage. Switch back to **Current period** to see the active window instead of the historical breakdown.
 
-The optional BB history preview looks back up to eight days, bounded by the selected window and model. BB may have already removed some records. Because past account identity is uncertain, preview events do not affect limits, sync or auto-stop. Separately verified Codex steps may already be in the Mac total. Never add a history preview to current usage.
-
 ## Track a Hermes profile
 
 Update the Hub first. As its administrator, open **Settings → Hermes** and create a private link for each profile. Send the link directly to the owner. They have 15 minutes to [install and pair](https://github.com/skywinder/bb-plugin-quota-share/blob/v0.11.17/hermes/astra-quota-share/README.md). Keep the link out of AI prompts. Opening the page or downloading the package does not consume the invitation.
@@ -184,7 +182,7 @@ To include one remote agent in your share, enable calibrated reporting for a sha
 
 ## Updating a shared installation
 
-Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows `quota-share-peers@0.11.17` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
+Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows the expected version of `quota-share-peers` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 

@@ -41,7 +41,10 @@ test("compiled local plugin separates family limits, provider sessions and stops
   });
   t.after(() => harness.lifecycle.dispose());
   await plugin(bb);
-  const run = (type, options = {}) => harness.callRpc("action", { type, ...options });
+  const run = async (type, options = {}) => {
+    assert.equal(await harness.callRpc("action", { type, ...options }), null);
+    return harness.callRpc("dashboard");
+  };
   const thread = {
     id: "test-thread",
     providerId,
@@ -95,15 +98,9 @@ test("compiled local plugin separates family limits, provider sessions and stops
   assert.equal(analytics.tokens, 900);
   assert.equal(analytics.days.length, 7);
   assert.equal(analytics.sessions.length, 3);
-  const details = await harness.callRpc("thread", { threadId: thread.id });
-  assert.equal(details.periods.length, 3);
-  assert.equal(details.turnCount, 3);
-  assert.equal(
-    details.turns.reduce((n, x) => n + x.tokens, 0),
-    900,
-  );
-  assert.equal(details.unlinkedTokens, 0);
-  assert.ok(Math.abs(details.periods[0].portion - d.windows[0].used) < 1e-10);
+  assert.ok(analytics.sessions.every((s) => s.threadId === thread.id));
+  const portions = d.windows[0].sessions.reduce((sum, session) => sum + session.portion, 0);
+  assert.ok(Math.abs(portions - d.windows[0].used) < 1e-10);
   const [w] = d.windows;
   const saved = await run("save", {
     subscription: w.subscription,
@@ -135,7 +132,7 @@ test("compiled local plugin separates family limits, provider sessions and stops
     (await run("refresh")).windows.map((w) => w.tokens),
     [800, 100, 800],
   );
-  assert.equal((await harness.callRpc("thread", { threadId: thread.id })).tokens, 900);
+  assert.equal((await harness.callRpc("history", { subscription: w.subscription, period: "7d" })).tokens, 900);
   const weighted = {
     ...w.policy,
     unit: "weighted",
@@ -153,7 +150,5 @@ test("compiled local plugin separates family limits, provider sessions and stops
   assert.equal((await dispatch(model)).action, "proceed");
   await run("save", { subscription: w.subscription, policy: { ...weighted, action: "reject" } });
   assert.equal((await dispatch(model)).action, "reject");
-  const earlier = await harness.callRpc("preview", { subscription: w.subscription, windowId: w.id });
-  assert.equal(earlier.tokens, 0);
   assert.equal((await run("refresh")).windows[0].tokens, 800);
 });

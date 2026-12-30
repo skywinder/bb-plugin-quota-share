@@ -4,7 +4,6 @@ import type Database from "better-sqlite3";
 import type { Limits, Policy, QuotaWindow, Session, SharedWindow, Stat, UsageEvent } from "./types.js";
 import { weightedUnits, weightSignature } from "./weights.js";
 import { matchesModel } from "./collector.js";
-import { initTurns, linkTurn, threadTurns } from "./turns.js";
 
 export const DEFAULT_POLICY: Policy = {
   pool: "",
@@ -31,13 +30,6 @@ type Subscription = Meta & {
   active: boolean;
   weightRevision?: number;
   planLabel?: string | null;
-};
-type Sample = {
-  at: number;
-  used: number;
-  end: number;
-  since: number;
-  otherTokens?: number;
 };
 type Rate = { tokens: number; pp: number; at: number };
 export type LocalWindow = QuotaWindow & {
@@ -149,6 +141,9 @@ const query =
 const group = " GROUP BY threadId,session,model ORDER BY last DESC";
 
 export class Ledger {
+  // Invalidate open history views on new events and changes in attribution.
+  historyRevision = Date.now();
+  nextEventAt = Infinity;
   readonly desktop: DesktopUsage;
   constructor(
     readonly db: Database.Database,
@@ -167,7 +162,17 @@ export class Ledger {
     if (!db.prepare("SELECT 1 FROM pragma_table_info('aq_events') WHERE name='session'").get()) {
       db.exec("ALTER TABLE aq_events ADD COLUMN session TEXT NOT NULL DEFAULT ''");
     }
-    initTurns(db);
+    this.findNextEvent(Date.now());
+  }
+  // A host clock can run ahead. Seek by (sub, at) on startup and only
+  // when a previously excluded event becomes visible.
+  findNextEvent(now: number) {
+    const next = this.db.prepare("SELECT at FROM aq_events WHERE sub=? AND at>? ORDER BY at LIMIT 1").pluck();
+    this.nextEventAt = Infinity;
+    for (const { key } of this.subscriptions()) {
+      const at = next.get(key, now) as number | undefined;
+      if (at !== undefined) this.nextEventAt = Math.min(this.nextEventAt, at);
+    }
   }
   get<T>(k: string): T | undefined {
     const row = this.db.prepare("SELECT v FROM aq_state WHERE k=?").get(k) as { v: string } | undefined;
@@ -235,7 +240,8 @@ export class Ledger {
           e.session ?? "",
         ).changes;
       if (!inserted) return false;
-      linkTurn(this.db, e);
+      this.historyRevision++;
+      if (sub && e.at > Date.now()) this.nextEventAt = Math.min(this.nextEventAt, e.at);
       // Keep the 0.1 event schema intact so downgrading still allows inserts.
       if (e.incomplete) {
         const affected = e.gapAccount !== undefined ? subKey({ ...e, account: e.gapAccount }) : sub;
@@ -257,14 +263,6 @@ export class Ledger {
         n: number;
       }
     ).n;
-  }
-  thread(threadId: string, summaryOnly = false) {
-    const models = summarize(this.db.prepare(query + "WHERE threadId=?" + group).all(threadId) as Session[]);
-    return {
-      models,
-      tokens: models.reduce((sum, m) => sum + m.tokens, 0),
-      ...(!summaryOnly && threadTurns(this.db, threadId)),
-    };
   }
   limits(event: Limits) {
     const s = this.find(subKey(event)) ?? this.init(event);
@@ -377,78 +375,15 @@ export class Ledger {
   private rateKey(s: Subscription, label: string, model: string) {
     return "rate:" + hash(s.key, label, model, ...(s.weightRevision ? [s.weightRevision] : []));
   }
-  calibrate(id: string, mode: "start" | "finish" | "cancel", now = Date.now()) {
-    const key = "sample:" + id;
-    if (mode === "cancel") {
-      this.set(key, undefined);
-      return;
-    }
-    const w = this.windows(now).find((x) => x.id === id);
-    if (!w || w.end === null || w.total === null || w.stale || !this.find(w.subscription)?.active)
-      throw Error("Calibration needs a current plan reading and reset time.");
-    if (w.policy.includeDesktop) throw Error("Manual calibration requires BB only.");
-    if (w.budget) throw Error("Clear this period’s budget before calibrating.");
-    // The user confirms exclusive use. Also reject intervals where Hub
-    // actually observed another participant or device working.
-    const sw = w.policy.pool
-      ? this.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end))
-      : undefined;
-    const sent = this.get<number>("tokensSynced:" + w.id);
-    const otherTokens =
-      sw && sent !== undefined ? sw.members.reduce((sum, m) => sum + m.tokens, 0) - sent : undefined;
-    const unassignedSince = (since: number) =>
-      (
-        this.db.prepare("SELECT count(*) n FROM aq_events WHERE sub IS NULL AND rowid>?").get(since) as {
-          n: number;
-        }
-      ).n;
-    if (mode === "start") {
-      if (w.sessions.some((row) => row.last > w.asOf!)) throw Error("Refresh usage after the last response.");
-      const since = (this.db.prepare("SELECT COALESCE(MAX(rowid),0) n FROM aq_events").get() as { n: number })
-        .n;
-      this.set(key, { at: now, used: w.total, end: w.end, since, otherTokens });
-      return;
-    }
-    const sample = this.get<Sample>(key);
-    if (!sample || sample.end !== w.end || !w.asOf || w.asOf <= sample.at || w.total - sample.used < 0.1)
-      throw Error("Wait for usage to change, then try again.");
-    if (otherTokens !== sample.otherTokens || unassignedSince(sample.since) > 0) {
-      this.set(key, undefined);
-      throw Error("Calibration canceled. Usage from another device or an unknown source.");
-    }
-    const events = this.db
-      .prepare(
-        "SELECT e.model,e.tokens,e.at,e.input,e.output,e.cacheRead,e.cacheWrite,g.id AS gap FROM aq_events e LEFT JOIN aq_gaps g ON g.id=e.id WHERE e.sub=? AND e.rowid>?",
-      )
-      .all(w.subscription, sample.since) as (Categories & {
-      model: string;
-      at: number;
-      gap: string | null;
-    })[];
-    if (events.some((r) => r.gap || r.at < sample.at || r.model === "unknown")) {
-      this.set(key, undefined);
-      throw Error("Calibration canceled. Session data has gaps or conflicts.");
-    }
-    const relevant = events.filter((r) => matches(r.model, w.group) && r.tokens > 0);
-    const models = new Set(relevant.map((r) => r.model));
-    if (models.size !== 1 || models.has("unknown")) throw Error("Use one known model during calibration.");
-    if (relevant.some((r) => r.at > w.asOf!)) throw Error("Refresh usage after the last response.");
-    const model = relevant[0].model,
-      rate = this.rateKey(this.find(w.subscription)!, w.label, model);
-    const old = this.get<Rate>(rate);
-    const measured = relevant.reduce((n, r) => n + (units(r, w.policy) ?? NaN), 0);
-    if (!Number.isFinite(measured) || measured <= 0) throw Error("Missing model weights or usage.");
-    this.set(rate, {
-      tokens: measured + (old?.tokens ?? 0),
-      pp: (old?.pp ?? 0) + w.total - sample.used,
-      at: now,
-    });
-    this.set(key, undefined);
+  // A measurement started by a previous version can still be dismissed.
+  cancelCalibration(id: string) {
+    this.set("sample:" + id, undefined);
   }
-  windows(now = Date.now(), member?: string, onlySubscription?: string): LocalWindow[] {
+  windows(now = Date.now(), member?: string, onlySubscription?: string, onlyWindow?: string): LocalWindow[] {
     const result: LocalWindow[] = [];
-    for (const s of this.subscriptions()) {
-      if (onlySubscription && s.key !== onlySubscription) continue;
+    const subscriptions = onlySubscription ? [this.find(onlySubscription)] : this.subscriptions();
+    for (const s of subscriptions) {
+      if (!s) continue;
       // Wait for an authoritative reset before sharing the next period. A
       // fallback calendar month here would charge previous periods again.
       const periods: Period[] = s.periods.length
@@ -460,6 +395,7 @@ export class Ledger {
         const label = p.model && !p.label.includes(p.model) ? p.label + " · " + p.model : p.label;
         const policy = s.policy;
         const id = periodId(s.key, p);
+        if (onlyWindow && id !== onlyWindow) continue;
         const family = scope(p);
         const budgetKey = hash(p.label, p.model);
         const budget = policy.budgets?.[budgetKey] ?? policy.budget;
@@ -501,7 +437,7 @@ export class Ledger {
           tokens = models.reduce((n, r) => n + r.tokens, 0);
         const contributions: Record<string, number | null> = Object.create(null);
         for (const m of models) {
-          const rate = !mac?.checkedAt && this.get<Rate>(this.rateKey(s, label, m.model));
+          const rate = !budget && !mac?.checkedAt && this.get<Rate>(this.rateKey(s, label, m.model));
           const amount = budget && policy.unit !== "weighted" ? m.tokens : units(m, policy);
           contributions[m.model] =
             amount === null
@@ -515,7 +451,7 @@ export class Ledger {
         const known = Object.values(contributions).every((x) => x !== null);
         const minimum = Object.values(contributions).reduce<number>((n, v) => n + (v ?? 0), 0);
         const used = known ? minimum : null;
-        const synced = this.get<number | null>("synced:" + id);
+        const synced = sw && this.get<number | null>("synced:" + id);
         const personalUsed = !sw
           ? used
           : me?.used == null || used === null || synced == null

@@ -74,6 +74,7 @@ it("prints only local quota fields and never mutates history", async () => {
     cap: 50,
     tokens: 20,
   });
+  expect(parsed.windows[0].forecast).toMatchObject({ perHour: expect.any(Number), projected: expect.any(Number) });
   expect(parsed.windows[0].models).toContainEqual({
     model: "gpt-6.3-astra",
     tokens: 10,

@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
-import { Ledger, DEFAULT_POLICY, subKey, windowKey, windowStart } from "../ledger.js";
+import { Ledger, DEFAULT_POLICY, subKey, windowStart } from "../ledger.js";
 import type { UsageEvent } from "../types.js";
 
 const dbs: Database.Database[] = [];
@@ -15,6 +15,9 @@ afterEach(() => {
 const now = Date.UTC(2030, 0, 1, 12, 0),
   end = now + 3_600_000;
 const meta = { host: "local", provider: "codex", account: "account1" };
+// Rate keys produced by 0.11.17 for the 5h gpt-x window with these account details.
+const legacyRate = "rate:6f748ac6b07eb4f9c5c37bdad5536e8e";
+const legacyWeightedRate = "rate:26aecad5784f7f18923ed283a8f473f7";
 function event(id: string, tokens: number, more: Partial<UsageEvent> = {}): UsageEvent {
   return {
     ...meta,
@@ -50,7 +53,6 @@ describe("period ledger", () => {
     const restarted = new Ledger(l.db);
     expect(restarted.ingest(event("1", 100))).toBe(false);
     expect(restarted.windows(now).map((w) => w.tokens)).toEqual([100, 180]);
-    expect(restarted.thread("my-thread").tokens).toBe(230);
     expect(restarted.unassigned()).toBe(50);
     l.limits({ ...meta, account: "account2", at: now + 1, windows: [{ label: "5h", used: 6, end }] });
     l.ingest(event("4", 34, { account: "account2" }));
@@ -67,10 +69,7 @@ describe("period ledger", () => {
   it("a provider increment on another machine cannot establish a rate", () => {
     const l = db();
     observe(l, 45);
-    const id = l.windows(now)[0].id;
-    l.calibrate(id, "start", now);
     observe(l, 60, now + 10);
-    expect(() => l.calibrate(id, "finish", now + 12)).toThrow();
     expect(l.windows(now + 12)[0].used).toBe(0);
     l.ingest(event("1", 20, { at: now + 15 }));
     expect(l.windows(now + 20)[0]).toMatchObject({ used: null, source: "unknown", blocked: false });
@@ -78,11 +77,9 @@ describe("period ledger", () => {
   it("applies confirmed calibration per window, never divides raw tokens by total subscription use", () => {
     const l = db();
     observe(l, 36);
-    const id = l.windows(now)[0].id;
-    l.calibrate(id, "start", now);
+    l.set(legacyRate, { tokens: 200_000, pp: 4, at: now });
     l.ingest(event("one", 200_000, { at: now + 1 }));
     observe(l, 40, now + 5);
-    l.calibrate(id, "finish", now + 6);
     l.ingest(event("two", 1_000_000, { at: now + 9 }));
     observe(l, 60, now + 12);
     expect(l.windows(now + 12)[0]).toMatchObject({
@@ -123,15 +120,9 @@ describe("period ledger", () => {
     expect(l.windows(end + 10)[0].tokens).toBe(76);
     expect(windowStart("Monthly", Date.UTC(2032, 2, 31), now)).toBe(Date.UTC(2032, 1, 29));
   });
-  it("rejects mixed-model calibration and duplicate pool mappings", () => {
+  it("rejects duplicate pool mappings", () => {
     const l = db();
     observe(l, 40);
-    const w = l.windows(now)[0];
-    l.calibrate(w.id, "start", now);
-    l.ingest(event("1", 80));
-    l.ingest(event("2", 400, { model: "other" }));
-    observe(l, 42, now + 500);
-    expect(() => l.calibrate(w.id, "finish", now + 501)).toThrow();
     const other = { ...meta, provider: "claude-code" };
     l.limits({ ...other, at: now, windows: [] });
     l.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "alpha" });
@@ -148,7 +139,8 @@ it("splits provider sessions within a single BB thread and reconciles the totals
   const w = l.windows(now)[0];
   expect(w.sessions).toHaveLength(3);
   expect(w.models).toHaveLength(2);
-  expect(w.sessions.reduce((n, row) => n + row.tokens, 0)).toEqual(l.thread("my-thread").tokens);
+  expect(w.sessions.every((row) => row.threadId === "my-thread")).toBe(true);
+  expect(w.sessions.reduce((n, row) => n + row.tokens, 0)).toBe(800);
   expect(w.models[0].tokens).toBe(700);
 });
 it("a reset with no connection never charges the previous period to a new local month", () => {
@@ -184,41 +176,40 @@ it("a falling counter alone is not a reset, and undated sessions age out", () =>
 it("does not lift a triggered threshold when an uncalibrated model appears", () => {
   const l = db();
   observe(l, 1);
-  const id = l.windows(now)[0].id;
-  l.calibrate(id, "start", now);
+  l.set(legacyRate, { tokens: 100, pp: 5, at: now });
   l.ingest(event("a", 100, { at: now + 1 }));
   observe(l, 6, now + 2);
-  l.calibrate(id, "finish", now + 3);
   l.ingest(event("b", 910, { at: now + 4 }));
   expect(l.windows(now + 4)[0].blocked).toBe(true);
   l.ingest(event("c", 55, { at: now + 5, model: "unmeasured" }));
   expect(l.windows(now + 6)[0]).toMatchObject({ used: null, blocked: true });
 });
-it("rejects a calibration when another device reports activity in the same period", () => {
+it("cancels a legacy sample after restart without changing its saved rate", () => {
   const l = db();
   observe(l, 10);
-  l.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "codex" });
-  const w = l.windows(now)[0],
-    slot = "hubwin:" + windowKey("codex", w.label, end);
-  l.set(slot, {
-    members: [
-      { member: "me", tokens: 0 },
-      { member: "other", tokens: 50 },
-    ],
-  });
-  l.set("tokensSynced:" + w.id, 0);
-  l.calibrate(w.id, "start", now);
-  l.ingest(event("mine", 100, { at: now + 1 }));
-  observe(l, 12, now + 2);
-  l.set(slot, {
-    members: [
-      { member: "me", tokens: 100 },
-      { member: "other", tokens: 70 },
-    ],
-  });
-  l.set("tokensSynced:" + w.id, 100);
-  expect(() => l.calibrate(w.id, "finish", now + 3)).toThrow(/another device/);
-  expect(l.windows(now + 4)[0]).toMatchObject({ calibrating: false, used: null });
+  const { id } = l.windows(now)[0];
+  l.set(legacyRate, { tokens: 100, pp: 5, at: now });
+  l.set("sample:" + id, { at: now, used: 10, end, since: 0 });
+  l.ingest(event("one", 100));
+  const restarted = new Ledger(l.db);
+  expect(restarted.windows(now)[0]).toMatchObject({ calibrating: true, used: 5 });
+  restarted.cancelCalibration(id);
+  expect(new Ledger(l.db).windows(now)[0]).toMatchObject({ calibrating: false, used: 5, source: "calibrated" });
+});
+
+it("leaves the legacy turn table untouched and skips it on new installations", () => {
+  const l = db();
+  expect(l.db.prepare("SELECT 1 FROM sqlite_master WHERE name='aq_turns'").get()).toBeUndefined();
+  l.db.exec("CREATE TABLE aq_turns (eventId TEXT PRIMARY KEY, turnKey TEXT NOT NULL)");
+  l.db
+    .prepare("INSERT INTO aq_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run("legacy", now, null, "thread", "", "first", 10, 0, 0, 0, 0, 10, "");
+  l.db.prepare("INSERT INTO aq_turns VALUES(?,?)").run("legacy", "old-key");
+  const updated = new Ledger(l.db);
+  updated.ingest(event("new", 100, { turnId: "new-turn" }));
+  expect(updated.unassigned()).toBe(10);
+  expect(updated.windows(now)[0].tokens).toBe(100);
+  expect(l.db.prepare("SELECT * FROM aq_turns").all()).toEqual([{ eventId: "legacy", turnKey: "old-key" }]);
 });
 
 it("reclassifies old Antigravity labels without touching the ledger, explicit scope wins", () => {
@@ -242,10 +233,9 @@ it("reclassifies old Antigravity labels without touching the ledger, explicit sc
   expect(rows.map((w) => w.tokens)).toEqual([800, 120, 100, 920]);
   expect(rows.map((w) => w.blocked)).toEqual([true, false, false, true]);
   expect(rows.map((w) => w.group)).toEqual(["gemini", "claude/gpt", "claude", undefined]);
-  expect(reload.thread("my-thread").tokens).toBe(920);
 });
 
-it("slides undated 5h periods even without a poll and refuses their calibration", () => {
+it("slides undated 5h periods even without a poll", () => {
   const l = db();
   const limits = (at: number, used: number) =>
     l.limits({ ...meta, at, windows: [{ label: "5h", used, end: null }] });
@@ -258,7 +248,6 @@ it("slides undated 5h periods even without a poll and refuses their calibration"
   l.ingest(event("recent", 7, { at: now + 4 * hour }));
   const w = l.windows(now + 6 * hour)[0];
   expect(w).toMatchObject({ blocked: false, tokens: 7, start: now + hour });
-  expect(() => l.calibrate(w.id, "start", now + 6 * hour)).toThrow();
 });
 
 it("preserves individual token budgets across resets and keeps the raw counters unweighted", () => {
@@ -300,11 +289,9 @@ it("weights calibration by input, output and caches without double counting reas
   observe(l, 10);
   const weights = { input: 1, cacheRead: 0.1, cacheWrite: 2, output: 4 };
   l.configure(subKey(meta), { ...DEFAULT_POLICY, weights });
-  const w = l.windows(now)[0];
-  l.calibrate(w.id, "start", now);
+  l.set(legacyWeightedRate, { tokens: 10, pp: 1, at: now });
   l.ingest(event("1", 100, { at: now + 1, input: 0, cacheRead: 100 }));
   observe(l, 11, now + 2);
-  l.calibrate(w.id, "finish", now + 3);
   l.ingest(event("2", 10, { at: now + 4, input: 2, cacheWrite: 4, output: 4, reasoning: 3 }));
   expect(l.windows(now + 4)[0].used).toBeCloseTo(3.6);
   expect(l.windows(now + 4)[0].tokens).toBe(110);
@@ -314,24 +301,16 @@ it("weights calibration by input, output and caches without double counting reas
   expect(l.windows(now + 4)[0].used).toBeNull();
 });
 
-it("excludes incomplete first snapshots from calibration, permits a later clean measurement", () => {
+it("preserves incomplete first snapshots across a restart", () => {
   const l = db();
   observe(l, 10);
-  const id = l.windows(now)[0].id;
-  l.calibrate(id, "start", now);
   l.ingest(event("1", 20, { at: now + 1, incomplete: true }));
   observe(l, 11, now + 2);
-  expect(() => l.calibrate(id, "finish", now + 3)).toThrow(/gaps/);
   expect(new Ledger(l.db).windows(now + 3)[0]).toMatchObject({
     incomplete: true,
     used: null,
     calibrating: false,
   });
-  l.calibrate(id, "start", now + 4);
-  l.ingest(event("2", 60, { at: now + 5 }));
-  observe(l, 14, now + 6);
-  l.calibrate(id, "finish", now + 7);
-  expect(l.windows(now + 7)[0].used).toBe(4);
 });
 
 it("deactivates a signed-out anonymous plan, ends calibration and preserves its events", () => {
@@ -340,7 +319,7 @@ it("deactivates a signed-out anonymous plan, ends calibration and preserves its 
   l.limits({ ...anon, at: now, windows: [{ label: "5h", used: 40, end }] });
   l.ingest(event("1", 70, { account: null }));
   const w = l.windows(now)[0];
-  l.calibrate(w.id, "start", now);
+  l.set("sample:" + w.id, { at: now, used: 40, end, since: 1 });
   l.limits({ ...anon, at: now + 1, inactive: true, windows: [] });
   expect(l.windows(now + 1)[0]).toMatchObject({ stale: true, calibrating: false, tokens: 70 });
   l.configure(w.subscription, { ...DEFAULT_POLICY, budget: 100 });
@@ -358,16 +337,6 @@ it.each(["5-hour limit", "5‑hour limit", "5 hours", "5h"])(
     expect(l.windows(now + 21600_000)[0]).toMatchObject({ tokens: 0, blocked: false });
   },
 );
-it("requires a new provider reading before beginning a sample after recent work", () => {
-  const l = db();
-  observe(l, 10);
-  l.ingest(event("new", 100, { at: now + 1 }));
-  const w = l.windows(now + 2)[0];
-  expect(() => l.calibrate(w.id, "start", now + 2)).toThrow(/last response/);
-  observe(l, 11, now + 3);
-  l.calibrate(w.id, "start", now + 4);
-  expect(l.windows(now + 4)[0].calibrating).toBe(true);
-});
 it("marks scoped counters incomplete for unknown model or an unassigned gap", () => {
   for (const ambiguous of [false, true]) {
     const l = db();

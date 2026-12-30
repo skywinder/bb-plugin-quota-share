@@ -92,12 +92,12 @@ it("stops a running thread and scopes a user override to a single turn", async (
   await g.onUsage({ ...event, at: 0, turnId: "one" });
   expect(stop).toHaveBeenCalledOnce();
 });
-it("runs the plugin in BB's fake host with typed dashboard, action and thread RPCs", async () => {
+it("runs the plugin in BB's fake host with typed dashboard and action RPCs", async () => {
   const { bb, harness } = setup();
   await plugin(bb);
   const d = (await harness.callRpc("dashboard")) as Dashboard;
   expect(d.windows[0]).toMatchObject({ blocked: true, used: 50, cap: 50 });
-  expect(await harness.callRpc("thread", { threadId })).toMatchObject({ tokens: 500 });
+  expect(d.windows[0].sessions).toMatchObject([{ threadId, tokens: 500 }]);
   const run = harness.registrations.hooks["message.dispatch"]!;
   expect((await run(request())).action).toBe("wait");
   const change = {
@@ -110,6 +110,21 @@ it("runs the plugin in BB's fake host with typed dashboard, action and thread RP
   await expect(
     harness.callRpc("action", { ...change, policy: { ...change.policy, personal: 101 } }),
   ).rejects.toThrow();
+});
+
+it("accepts cancellation of a saved measurement and rejects new manual calibrations", async () => {
+  const { bb, harness, l } = setup();
+  l.configure(subKey(meta), DEFAULT_POLICY);
+  const [{ id, end }] = l.windows();
+  l.set("sample:" + id, { at: now, used: 82, end, since: 1 });
+  await plugin(bb);
+  const measure = (mode: string) => harness.callRpc("action", { type: "calibrate", id, mode });
+  await expect(measure("start")).rejects.toThrow();
+  await expect(measure("finish")).rejects.toThrow();
+  expect(l.windows()[0].calibrating).toBe(true);
+  await measure("cancel");
+  const dashboard = (await harness.callRpc("dashboard")) as Dashboard;
+  expect(dashboard.windows[0].calibrating).toBe(false);
 });
 
 it("restores a pause on restart without carrying over approval to a later dispatch", async () => {
@@ -355,12 +370,14 @@ it("uses the persisted dispatch policy in BB and refuses invalid policy names", 
   const { bb, harness } = setup();
   await plugin(bb);
   const run = harness.registrations.hooks["message.dispatch"]!;
-  const save = (action: string) =>
-    harness.callRpc("action", {
+  const save = async (action: string) => {
+    await harness.callRpc("action", {
       type: "save",
       subscription: subKey(meta),
       policy: { ...DEFAULT_POLICY, budget: 1000, action },
-    }) as Promise<Dashboard>;
+    });
+    return harness.callRpc("dashboard") as Promise<Dashboard>;
+  };
   expect((await run(request())).action).toBe("wait");
   const reject = await save("reject");
   expect(reject.paused).toEqual([]);

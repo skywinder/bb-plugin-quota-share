@@ -44,7 +44,7 @@ it("forecasts only whole dated subscriptions and never gates on their usage", ()
   const { ledger, window } = fixture();
   const w = window();
   const r = withInsights(ledger, w);
-  expect(r.forecast).toEqual({ perHour: 75 / 84, projected: 150, exhaustion: now + 28 * hour });
+  expect(forecast(r)).toEqual({ perHour: 75 / 84, projected: 150, exhaustion: now + 28 * hour });
   expect(r.blocked).toBe(false);
   expect(r.warning).toBe(false);
   for (const bad of [

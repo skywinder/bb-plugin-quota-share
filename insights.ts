@@ -1,12 +1,11 @@
 import type { QuotaWindow, SharedWindow, Stat } from "./types.js";
 import { STALE_MS, units, type Ledger, type LocalWindow } from "./ledger.js";
 import { sessionKey } from "./desktop.js";
-import { personalForecast } from "./personal.js";
 import { autoEstimate, bandShare, localReading, weightedUnits } from "./estimate.js";
 
 // A linear projection of provider-wide consumption. Only the provider's clock
 // and a dated, recognizable window are suitable for this calculation.
-export function forecast(w: QuotaWindow): QuotaWindow["forecast"] {
+export function forecast(w: QuotaWindow) {
   if (
     w.stale ||
     w.approximateStart ||
@@ -261,7 +260,7 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
     !w.incomplete &&
     w.sessions.some((s) => s.last > w.asOf!)
   ) {
-    const poll = ledger.windows(w.asOf, member, w.subscription).find((p) => p.id === w.id);
+    const poll = ledger.windows(w.asOf, member, w.subscription, w.id)[0];
     if (poll?.reportApps && poll.waitingAlone && poll.total === w.total) {
       const aligned = withInsights(ledger, poll);
       if (aligned.apps && aligned.localEstimate != null)
@@ -287,7 +286,7 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
     !w.sessions.some((s) => s.last > w.asOf!)
   )
     return cached;
-  const poll = ledger.windows(w.asOf, member, w.subscription).find((p) => p.id === w.id);
+  const poll = ledger.windows(w.asOf, member, w.subscription, w.id)[0];
   if (!poll || poll.reported == null) return w;
   return displayAtPoll(w, withInsights(ledger, poll));
 }
@@ -382,7 +381,7 @@ export function modelPanel(
   const poll =
     w.tokens === owner.tokens && !w.sessions.some((s) => s.last > at)
       ? w
-      : ledger.windows(at, member, w.subscription).find((p) => p.id === w.id);
+      : ledger.windows(at, member, w.subscription, w.id)[0];
   if (
     !poll ||
     poll.tokens !== owner.tokens ||
@@ -419,7 +418,6 @@ export function withInsights(
   w: LocalWindow,
   learn = false,
   previous?: LocalWindow,
-  since?: number,
   forUpload = false,
 ): LocalWindow {
   // Never replace a manual rate, even one covering only part of the traffic.
@@ -538,9 +536,7 @@ export function withInsights(
       };
     }
   }
-  // Live BB rejects own properties set to undefined, even for optional fields.
-  const projection = forecast(w);
-  let info: LocalWindow = { ...w, ...(projection && { forecast: projection }) };
+  let info: LocalWindow = { ...w };
   // Only a complete, dated zero report with a known rate is comparable.
   if (
     estimate &&
@@ -643,8 +639,6 @@ export function withInsights(
     info.warning ||= info.blocked;
     info.blocked = false;
   }
-  const personal = personalForecast(info, w.mac?.checkedAt ? w.start : since);
-  if (personal) info.personalForecast = personal;
   // Portion is in points of the *whole* window, never of a thread's own total.
   const amounts = estimate?.byModel ?? w.contributions;
   const relative = (r: Stat) =>
