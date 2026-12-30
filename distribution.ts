@@ -1,4 +1,4 @@
-import type { Dashboard, Member, Person, QuotaWindow } from "./types.js";
+import type { AppShares, Dashboard, Member, Person, QuotaWindow } from "./types.js";
 import { displayModel } from "./weights.js";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
@@ -45,6 +45,28 @@ function aligned(w: QuotaWindow, now: number, m?: Member) {
     w.asOf != null &&
     Math.abs(m.lastSeen - w.asOf) <= 120_000
   );
+}
+
+// The RPC and both renderers must agree on whether a saved component
+// is superseded by a current, fully reconciled app breakdown.
+export function matchesApps(me: number | null, apps: AppShares) {
+  return me != null && Math.abs(apps.bb + apps.desktop + (apps.hermes ?? 0) - me) < 1e-8;
+}
+
+export function separateHermes(me: number | null, apps?: AppShares) {
+  if (apps?.hermes != null && matchesApps(me, apps))
+    return { local: apps.bb + apps.desktop, hermes: apps.hermes };
+}
+
+export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number) {
+  const linked = separateHermes(me, apps);
+  if (linked) return linked;
+  // The member price may be newer than both parts of a cached app split.
+  if (me != null && apps && !matchesApps(me, apps)) return { local: me, hermes: null };
+  // A separately calibrated agent already counts toward its member's total.
+  if (hermesEstimate != null && (me == null || me >= hermesEstimate))
+    return { local: me == null ? null : me - hermesEstimate, hermes: hermesEstimate };
+  return { local: me, hermes: null };
 }
 
 export function hermesEstimate({ w, now, hub }: Props) {
@@ -400,7 +422,7 @@ export function previousEstimates(props: Props) {
     value === 0 && tokens > 0 ? undefined : value;
   const member = saved.shares[me];
   const apps = saved.apps;
-  const agent = apps?.hermes != null && Math.abs(member - apps.bb - apps.desktop - apps.hermes) < 1e-8
+  const agent = apps?.hermes != null && matchesApps(member, apps)
     ? apps.hermes : undefined;
   const localGrowth = Math.max(w.tokens, w.members[me].tokens) - (saved.counts?.[me] ?? 0);
   const agentGrowth = (w.remoteUsage?.tokens ?? 0) - (apps?.hermesTokens ?? 0);

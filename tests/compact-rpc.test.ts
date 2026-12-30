@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_POLICY, Ledger, STALE_MS, subKey, windowKey } from "../ledger.js";
 import plugin from "../server.js";
 import { Peer } from "../sync.js";
+import * as insights from "../insights.js";
 import type { CompactSnapshot, Dashboard } from "../types.js";
 import { UsageGrid } from "../ui/Compact.js";
 import { DashboardView } from "../ui/Dashboard.js";
@@ -1092,6 +1093,41 @@ it.each([false, true])("gives the compact row and dashboard identical conflict b
     expect(html).toContain("Separate estimates exceed the plan reading");
     expect(html).toContain('class="aq-unavailable" title="Usage attribution unavailable" style="width:78%"');
     expect(segments(html)).toBeNull();
+  }
+});
+
+it.each([10, 12])("resolves Hermes history after refreshing the member price to %s", async (independent) => {
+  const { bb, ledger, read, now, harness } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const [w] = ledger.windows(now);
+  const at = now - 50000;
+  ledger.set("connection", {
+    member: "owner", device: "mac", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { cap: 50, tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 50, deviceShare: 100, allowance: 50, version: 1, split: "waiting",
+    members: [{ ...seat, member: "owner", independent }, { ...seat, member: "guest" }],
+    savedSplit: { at, total: 40, shares: [7, 6], apps: { bb: 5, desktop: 0, hermes: 2 } },
+  });
+  vi.spyOn(insights, "modelPanel").mockImplementation((_ledger, current) => ({
+    ...current, warning: !!current.warning, modelEstimate: true, apps: { bb: 9, desktop: 0, hermes: 1 },
+    remoteUsage: { tokens: 100, awaitingCalibration: true, unpriced: false },
+  }));
+  await plugin(bb);
+  const row = (await read()).windows.find((r) => r.id === w.id)!;
+  expect(row.me).toBe(independent);
+  expect(row.previous?.hermes).toBe(independent === 10 ? undefined : 2);
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  for (const html of [
+    renderToStaticMarkup(createElement(DashboardView, {
+      data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+    })),
+    renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded: true })),
+  ]) {
+    const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(legend).toContain(independent === 10 ? "Hermes ≈1%" : "Hermes ≈2% · Last reading");
+    expect(legend).not.toContain(independent === 10 ? "Hermes ≈2%" : "Hermes ≈1%");
   }
 });
 

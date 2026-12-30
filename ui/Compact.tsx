@@ -1,7 +1,8 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
-import { estimateConflictLabel, recordedActivityShares } from "../distribution.js";
+import { estimateConflictLabel, matchesApps, planComponents, recordedActivityShares, separateHermes } from "../distribution.js";
+export { planComponents, separateHermes } from "../distribution.js";
 import { dateTime, percent, portionPercent, ratio } from "./format.js";
 import { agentStatus } from "./presence.js";
 
@@ -259,14 +260,9 @@ const appRows = (apps: AppShares) => [
 ];
 
 export function myParts(me: number | null, apps?: AppShares): Part[] {
-  if (me != null && apps && Math.abs(apps.bb + apps.desktop + (apps.hermes ?? 0) - me) < 1e-8)
+  if (apps && matchesApps(me, apps))
     return appRows(apps);
   return [{ value: me }];
-}
-
-export function separateHermes(me: number | null, apps?: AppShares) {
-  if (apps?.hermes != null && myParts(me, apps).length === 3)
-    return { local: apps.bb + apps.desktop, hermes: apps.hermes };
 }
 
 export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
@@ -300,17 +296,6 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
 }
 
 const meterTolerance = (total: number) => (total > 0 && Number.isInteger(total) ? 0.5 : 1e-6);
-
-export function planComponents(me: number | null, apps?: AppShares, hermesEstimate?: number) {
-  const linked = separateHermes(me, apps);
-  if (linked) return linked;
-  // The member price may be newer than both parts of a cached app split.
-  if (me != null && apps && myParts(me, apps).length === 1) return { local: me, hermes: null };
-  // A separately calibrated agent already counts toward its member's total.
-  if (hermesEstimate != null && (me == null || me >= hermesEstimate))
-    return { local: me == null ? null : me - hermesEstimate, hermes: hermesEstimate };
-  return { local: me, hermes: null };
-}
 
 type ActivityPart = { name: string; color: string | number; share: number; planPoints: number };
 const activityLabel = "Recorded activity";

@@ -31,7 +31,7 @@ import {
 } from "./sync.js";
 import { Guard } from "./guard.js";
 import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { activityReportState, hermesEstimate, panelUsage, previousEstimates, waitingPeers } from "./distribution.js";
+import { activityReportState, hermesEstimate, panelUsage, planComponents, previousEstimates, waitingPeers } from "./distribution.js";
 import { history } from "./history.js";
 import { previewBeforeInstall } from "./preinstall.js";
 import { registerCli } from "./cli.js";
@@ -684,8 +684,9 @@ export default async function plugin(bb: BbPluginApi) {
         const apps = saved ? saved.apps : w.apps;
         const hermes = saved ? undefined : hermesEstimate({ w, now, hub });
         const historical = !saved ? previousEstimates({ w, now, hub }) : undefined;
-        const previousMe = me == null ? historical?.me : undefined;
-        const previousHermes = apps?.hermes == null && hermes == null ? historical?.hermes : undefined;
+        const parts = planComponents(me, apps, hermes);
+        const previousMe = parts.local == null ? historical?.me : undefined;
+        const previousHermes = parts.hermes == null ? historical?.hermes : undefined;
         const people = [
           ...peers.map((p) => {
             const previousUsed = p.used == null ? historical?.peer(p.member) : undefined;
