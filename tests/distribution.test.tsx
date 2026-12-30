@@ -288,6 +288,10 @@ it("can replace a dated zero after new usage, while an unchanged counter keeps t
   expect(latePeer.d.peers[0]).toMatchObject({ newActivity: true });
   const unchanged = panelUsage(props({ ...waiting, members: delayed, savedSplit: heartbeat }));
   expect(unchanged.d.peers[0]).not.toHaveProperty("newActivity");
+  const live = { ...waiting, members: [members[0], { ...members[1], independent: 2 }] };
+  expect(render({ ...live, savedSplit: heartbeat })).toContain("guest 0% · Last reading");
+  for (const prior of [increased, savedSplit])
+    expect(render({ ...live, savedSplit: prior })).not.toContain("guest 0%");
 });
 
 it("shows Hub model previews across local gaps without inventing an authoritative remainder", () => {

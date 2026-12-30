@@ -391,7 +391,7 @@ export function previousEstimates(props: Props) {
       agent != null && ((member === agent && localGrowth > 0) || (agent === 0 && agentGrowth > 0)),
     peer(id: string) {
       const i = w.members.findIndex((m) => m.member === id);
-      return i < 0 ? undefined : visible(saved.shares[i], w.members[i].tokens);
+      return i < 0 ? undefined : visible(saved.shares[i], w.members[i].tokens - (saved.counts?.[i] ?? 0));
     },
   };
 }

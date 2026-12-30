@@ -11,6 +11,14 @@ const secret = () => randomBytes(32).toString('base64url')
 // CLI invitations retain their original format and can only pair an empty slot.
 const issuedDigest = (issuer, code) => digest(issuer + ':' + code)
 const FRESH = 120_000
+// A middle reading can match two polls that do not match each other.
+function alignedReports(reports) {
+  if (reports.length < 2) return true
+  const meters = reports.map(r => r.meter)
+  const times = reports.map(r => r.at)
+  return Math.max(...meters) - Math.min(...meters) <= 1 &&
+    Math.max(...times) - Math.min(...times) <= FRESH
+}
 const RESET_JITTER = 5_000
 const NEW_DEVICE = 'bb'
 const SYNC_BUCKET_MS = 5 * 60_000
@@ -884,10 +892,11 @@ export class Hub {
         const joint = comparable.length > 1
         const ceiling = Math.min(...comparable.map(r => r.meter))
         const matchingPrices = priced.filter(r => comparable.includes(r))
-        const samePriceScale = matchingPrices.every(r => r.scale === matchingPrices[0].scale)
+        const compatiblePrices = alignedReports(matchingPrices) &&
+          matchingPrices.every(r => r.scale === matchingPrices[0].scale)
         for (const m of usage.members) {
           const r = matchingPrices.find(r => r.member === m.member)
-          if (!r || !samePriceScale) continue
+          if (!r || !compatiblePrices) continue
           const matched = joint && r.points <= ceiling
           // The reporting device can display its own positive price up
           // to its own meter. Never merge incompatible priced reports.
@@ -897,7 +906,7 @@ export class Hub {
           m.independent = r.points
           if (r.partial) m.partialEstimate = true
         }
-        if (joint) {
+        if (joint && alignedReports(comparable)) {
           const sameScale = comparable.every(r => r.scale === anchor.scale)
           if (sameScale || !priced.length)
             this.modelPreview(key,usage.members,comparable,anchor.meter,sameScale)

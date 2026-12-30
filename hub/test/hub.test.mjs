@@ -1089,3 +1089,30 @@ test('a third missing price or an over-meter price cannot veto valid personal es
   assert.deepEqual(read('me','desktop').members.map(m=>m.independent),[undefined,3,undefined])
   assert.equal(hub.spent(['codex','7d',week.end],'me'),null)
 })
+
+for (const reversed of [false,true]) test('a middle poll cannot bridge incompatible prices, reversed='+reversed, t => {
+  const {hub,desktop,mac,advance}=setup(t)
+  hub.plan('codex',{me:{cap:40,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}},
+    visitor:{cap:30,devices:{bb:100}}})
+  const viewer=hub.join(hub.invite('visitor','bb')).token
+  advance(170000)
+  const send = (token,points,meter,offset,seq) => find(hub.sync(token,{
+    records:[record(points,100,seq)],
+    reports:[{...week,tokens:100,points,meter,at:start+offset,scale:'a'.repeat(16),partial:false}]
+  }))
+  for (const [seq,left,right,early,late,valid] of [
+    [1,49,51,85000,85000,false],
+    [2,50,50,0,170000,false],
+    [3,49,50,25000,145000,true],
+  ]) {
+    const pair=[[desktop,3,left,early],[mac,4,right,late]]
+    for (const args of reversed ? pair.reverse() : pair) {
+      send(...args,seq)
+      advance(100)
+    }
+    const row=send(viewer,null,50,85000,seq)
+    assert.equal(row.split,'waiting')
+    assert.deepEqual(row.members.map(m=>m.independent),valid?[4,3,undefined]:[undefined,undefined,undefined])
+    assert.deepEqual(row.members.map(m=>m.used),[null,null,null])
+  }
+})
