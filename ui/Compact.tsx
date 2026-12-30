@@ -388,10 +388,11 @@ export function UsageBar({
 
 const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
 
-export function HermesPreview({ value }: { value: number }) {
+export function HermesPreview({ value, at }: { value: number; at?: number }) {
   return (
     <span className="aq-stamp" title="Estimated from verified local intervals. Excluded from the bar and quota controls.">
       Hermes (partial) <strong>{portionPercent(value, true)}</strong> · separate estimate
+      {at != null && <> · as of {clock(at)} <SavedMark at={at} /></>}
     </span>
   );
 }
@@ -509,7 +510,10 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
               const shares = legend.map((p) =>
                 p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
               );
-              if (preview != null) shares.push("Hermes (partial) " + portionPercent(preview, true) + " · separate estimate");
+              const previewAt = shared ? w.partialHermesAt : undefined;
+              if (preview != null)
+                shares.push("Hermes (partial) " + portionPercent(preview, true) + " · separate estimate" +
+                  (previewAt == null ? "" : " · " + savedTitle(previewAt)));
               return (
                 <button
                   type="button"
@@ -575,7 +579,7 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                       )}
                     </span>
                   )}
-                  {preview != null && <HermesPreview value={preview} />}
+                  {preview != null && <HermesPreview value={preview} at={previewAt} />}
                   {status && <span className="aq-stamp">{status}</span>}
                 </button>
               );

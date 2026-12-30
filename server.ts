@@ -259,6 +259,7 @@ const compact = z.strictObject({
         hermesTokens: amount.optional(),
         hermesEstimate: amount.optional(),
         partialHermes: amount.max(100).optional(),
+        partialHermesAt: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
         peers: z
@@ -727,6 +728,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...(w.remoteUsage && { hermesTokens: w.remoteUsage.tokens }),
           ...(hermes != null && { hermesEstimate: hermes }),
           ...(partialHermes != null && { partialHermes }),
+          ...(d.partialHermesAt != null && { partialHermesAt: d.partialHermesAt }),
           ...(apps &&
             me != null && {
               apps: {

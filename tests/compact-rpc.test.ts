@@ -1102,7 +1102,7 @@ it.each([false, true])("normalizes the same bar on both panels across provider p
   }
 });
 
-it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s", async (local) => {
+it.each([[12, 0], [78, 0], [78, 60000]])("keeps Hermes separate from the Mac subtotal of %s during a %s ms lag", async (local, lag) => {
   const { bb, ledger, read, now, harness } = fixture();
   const subscription = subKey(meta);
   const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
@@ -1124,7 +1124,7 @@ it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s
     members: [{ ...seat, member: "owner", independent: local, partialEstimate: true }, { ...seat, member: "guest", independent: 1.5 }],
     remoteUsage: {
       tokens: 100, unpriced: false, awaitingCalibration: true,
-      preview: { start: w.start, at: now, total: w.total, local, hermes: 1.25 },
+      preview: { start: w.start, at: now - lag, total: w.total, local, hermes: 1.25 },
     },
     savedSplit: { at: now - 50000, total: 40, shares: [7, 6], apps: { bb: 5, desktop: 0, hermes: 2 } },
   });
@@ -1138,6 +1138,7 @@ it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s
   expect(row.me).toBeCloseTo(local * ratio);
   expect(row.peers![0].used).toBeCloseTo(1.5 * ratio);
   expect(!!row.normalized).toBe(local === 78);
+  expect(row.partialHermesAt).toBe(lag ? now - lag : undefined);
   expect(row.previous?.hermes).toBeUndefined();
   const data = await harness.callRpc("dashboard") as Dashboard;
   for (const html of [
@@ -1149,6 +1150,7 @@ it.each([12, 78])("keeps the Hermes preview separate from the Mac subtotal of %s
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(legend).toContain("Hermes (partial) ≈1.25%");
+    expect(legend.includes("separate estimate · as of")).toBe(!!lag);
     const segments = [...html.matchAll(/<i class="aq-(me|p\d+|source-2)" title="[^"]+" style="width:([\d.]+)%/g)];
     expect(segments).toHaveLength(2);
     expect(Number(segments[0][2])).toBeCloseTo(row.me!);

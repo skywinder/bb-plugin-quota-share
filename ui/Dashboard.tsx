@@ -491,7 +491,7 @@ function SubscriptionRow({
       </div>
       {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
       {d.partialHermes != null
-        ? <HermesPreview value={d.partialHermes} />
+        ? <HermesPreview value={d.partialHermes} at={d.partialHermesAt} />
         : open && remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
       {open && children(w)}
     </section>
