@@ -61,8 +61,8 @@ export function Styles() {
 .aqs button {display:inline-flex; justify-content:center; align-items:center; gap:5px; cursor:pointer; font-weight:550; text-align:center}
 .aqs button:hover:not(:disabled) {background:color-mix(in srgb,var(--ink) 7%,var(--panel))}
 .aqs :is(button,input,select):disabled {cursor:default; opacity:.58}
-.aqs button.primary {background:var(--ink); color:var(--panel); border-color:var(--ink)}
-.aqs button.primary:hover:not(:disabled) {background:color-mix(in srgb,var(--ink) 84%,var(--panel))}
+.aqs button.primary {background:var(--ink); color:Canvas; border-color:var(--ink)}
+.aqs button.primary:hover:not(:disabled) {background:color-mix(in srgb,var(--ink) 84%,Canvas)}
 .aqs summary {cursor:pointer; color:var(--qs-accent); font-weight:580}
 .aqs .qs-setup {width:fit-content; border:1px solid var(--line); border-radius:7px; padding:5px 10px}
 .aqs button.link {padding:3px 0; border:none; color:var(--qs-accent); background:transparent; gap:4px}
@@ -75,12 +75,19 @@ export function Styles() {
 .aqs :is(input,select):not(:disabled):hover {border-color:color-mix(in srgb,var(--ink) 32%,transparent)}
 .aqs input[type=checkbox] {
   appearance:none; width:15px; height:15px; margin:0; padding:0; flex:none; display:grid; place-items:center;
-  border:1px solid color-mix(in srgb,var(--ink) 34%,transparent); border-radius:4px;
+  border:1px solid color-mix(in srgb,var(--ink) 68%,transparent); border-radius:4px;
   cursor:pointer; accent-color:var(--qs-accent)
 }
-.aqs input[type=checkbox]:checked {background:var(--qs-accent); border-color:var(--qs-accent)}
+.aqs input[type=checkbox]:not(:checked):not(:disabled):hover {border-color:var(--ink)}
+.aqs input[type=checkbox]:disabled {opacity:.8}
+/* BB cards can be translucent. Marks and button text need an opaque foreground. */
+.aqs input[type=checkbox]:checked {background:var(--qs-accent); border-color:var(--qs-accent); color:Canvas}
+@supports (color:contrast-color(white)) {
+  .aqs input[type=checkbox]:checked {color:contrast-color(var(--qs-accent))}
+  .aqs button.primary {color:contrast-color(var(--ink))}
+}
 .aqs input[type=checkbox]:checked::after {
-  content:""; width:8px; height:5px; border:solid var(--panel); border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg)
+  content:""; width:9px; height:5px; border:solid currentColor; border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg)
 }
 .aqs label {font-size:12px; min-width:0}
 .aqs label.row:has(input[type=checkbox]) {gap:7px; flex-wrap:nowrap; cursor:pointer; min-height:22px}
@@ -201,12 +208,11 @@ export function Styles() {
 .aqs .aq-track {position:relative; height:4px; border-radius:3px; overflow:visible; background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .aqs .aq-mark {position:absolute; pointer-events:none; top:-3px; bottom:-3px; width:2px; border-radius:2px; transform:translateX(-50%); background:var(--ink); box-shadow:0 0 0 1px var(--panel)}
 .aqs .aq-missing {background:repeating-linear-gradient(120deg,var(--line) 0 2px,transparent 2px 4px)}
-.aqs .aq-period,.aqs .aq-time,.aqs .aq-reset {font-size:11px; color:var(--soft)}
+.aqs .aq-period,.aqs .aq-time {font-size:11px; color:var(--soft)}
 .aqs :is(.aq-time,.aq-value,.aq-tokens,.aq-personal) {text-align:right}
 .aqs .aq-old {color:var(--soft)}
 .aqs .aq-old .aq-track {color:var(--soft)}
-.aqs .aq-reset,.aqs .aq-brief,.aqs .aq-head {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
-.aqs .aq-reset {border-top:1px solid var(--line); padding:4px 4px 0; margin-top:4px; font-weight:400}
+.aqs .aq-brief,.aqs .aq-head {display:flex; gap:6px;align-items:center;justify-content:space-between; min-width:0;}
 .aqs .aq-mini {container-type:inline-size; --ink:var(--sidebar-foreground, var(--foreground, CanvasText)); --soft:var(--subtle-foreground,var(--muted-foreground,GrayText)); --line:var(--sidebar-border,var(--border,#8883)); color:var(--ink); font-size:var(--text-2xs,11px); line-height:1.25; padding:6px 10px; display:flex; flex-direction:column; min-width:0}
 .aqs .aq-mini .aq-grid {font-size:inherit}
 .aqs .aq-head {gap:4px; margin-bottom:2px; padding-left:4px}
@@ -227,13 +233,13 @@ export function Styles() {
 .aqs .aq-stamp {grid-column:1/-1; color:var(--soft); font-size:11px; white-space:normal; text-align:left}
 .aqs .aq-saved {display:inline-flex; vertical-align:middle; color:var(--soft); margin-inline-start:3px}
 .aqs .aq-saved .qs-glyph {width:11px; height:11px}
-.aqs .aq-people {grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:4px; color:var(--ink)}
-.aqs .aq-people > span {display:flex; align-items:center; gap:5px; min-width:0}
+.aqs .aq-people {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 11px; color:var(--ink); min-width:0}
+.aqs .aq-people > span {display:flex; align-items:center; gap:4px; min-width:0; max-width:100%}
 .aqs .aq-people .qs-dot {margin:0; flex:none; width:6px; height:6px}
-.aqs .aq-people strong {margin-left:auto; white-space:nowrap}
+.aqs .aq-people strong {white-space:normal; overflow-wrap:anywhere; flex-shrink:0; max-width:76%}
 .aqs .aq-people strong span {color:var(--soft); font-weight:400}
 .aqs .aq-apps,.aqs .aq-people > .aq-apps {display:grid; gap:4px; color:var(--soft); font-size:11px; padding-block:2px}
-.aqs .aq-people > .aq-apps {padding:5px 6px; margin-left:10px; background:var(--tint); border-radius:5px}
+.aqs .aq-people > .aq-apps {flex-basis:100%; padding:5px 6px; margin-left:10px; background:var(--tint); border-radius:5px}
 .aqs .aq-app-track {display:flex; height:5px; border-radius:3px; overflow:hidden; background:var(--line)}
 .aqs .aq-app-track i {flex:none}
 .aqs .aq-app-track i+i {box-shadow:inset 1px 0 var(--panel)}
@@ -255,16 +261,6 @@ export function Styles() {
 .aqs .aq-guests button {border:0; background:none; font-size:inherit}
 .aqs summary.aq-guest {color:var(--ink); font-weight:400; font-size:12px}
 .aqs .aq-share {margin-left:8px; font-weight:550}
-.aqs .aq-people.aq-folded {display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px}
-.aqs .aq-people.aq-columns {grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px}
-.aqs .aq-columns > span {display:grid; grid-template-columns:6px minmax(0,1fr); gap:2px 4px}
-.aqs .aq-columns .clip {font-size:10.5px; color:var(--soft)}
-.aqs .aq-columns strong {grid-column:2; margin:0; letter-spacing:-.015em}
-@container (max-width:215px) {
- .aqs .aq-people.aq-columns {grid-template-columns:minmax(0,1fr); gap:4px}
- .aqs .aq-columns > span {display:flex}
- .aqs .aq-columns strong {margin-left:auto}
-}
 .aqs .aq-brief strong {font-size:11.5px; white-space:nowrap}
 .aqs :is(.aq-line,.aq-icon,.aq-brief):focus-visible {outline-offset:-1px}
 @container (max-width:284px) {
@@ -273,25 +269,11 @@ export function Styles() {
  .aqs .aq-line:not(.aq-shared) > .aq-track {grid-column:1/-1; grid-row:2}
  .aqs .aq-line > .aq-value {grid-column:4}
  .aqs .aq-line > .aq-time {grid-column:3}
- .aqs .aq-reset .aq-repeat {display:none}
- .aqs .aq-reset .clip {white-space:normal}
 }
 @container (max-width:220px) {
  .aqs .aq-head {flex-wrap:wrap}
- .aqs .aq-people:not(.aq-folded) strong {white-space:normal; text-align:right}
- .aqs .aq-people .clip {flex:1 1 56px}
- .aqs .aq-people.aq-folded > span {flex:1 1 auto; max-width:100%}
  .aqs .aq-mini .aq-legend {display:grid; gap:3px}
  .aqs .aq-mini .aq-legend > span {flex-direction:row; justify-content:space-between}
-}
-.aqs.aq-provider-usage .aq-mini {padding:0}
-.aqs.aq-provider-usage .aq-head {padding-left:0}
-.aqs .aq-provider-status {display:flex; align-items:center; gap:8px; justify-content:space-between}
-[data-astra-provider-usage="footer"] > .aq-provider-usage {
-  border-bottom:1px solid var(--sidebar-border,var(--line)); padding-bottom:8px; margin-bottom:8px;
-}
-[data-astra-provider-usage="settings"] > .aq-provider-usage {
-  background:var(--card,Canvas); border:1px solid var(--line); border-radius:8px; padding:10px 16px;
 }
 .aqs .aq-fill {display:flex; height:100%; overflow:hidden; border-radius:inherit}
 .aqs .aq-fill i {display:block; height:100%; flex:none; min-width:0}
@@ -325,6 +307,7 @@ export function Styles() {
 .aqs .qs-stats strong {color:var(--ink)}
 .aqs .qs-stats > span:has(.qs-dot) {max-width:100%; min-width:0; text-wrap:balance}
 .aqs .qs-dot {display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:1px}
+.aqs .qs-no-estimate .qs-dot {mask:radial-gradient(circle,transparent 38%,black 45%)}
 .aqs .qs-sub > .line > button {flex:none; white-space:nowrap}
 .aqs .qs-sub > .aq-apps {padding:9px 10px; background:var(--wash); border-radius:6px; gap:6px; grid-template-columns:minmax(0,1fr)}
 .aqs .qs-sub > .aq-apps .aq-legend {gap:6px 18px; justify-content:flex-start; font-size:11.5px}
@@ -393,11 +376,11 @@ export function Styles() {
 .aqs .qs-toggles {display:grid; align-items:center; grid-template-columns:1fr 1.4fr 1fr; text-align:center}
 .aqs .qs-toggles label {position:relative; justify-content:center; padding:4px 0}
 .aqs .qs-toggles input[role=switch] {
-  width:28px; height:16px; border:0; background:color-mix(in srgb,var(--ink) 26%,transparent);
-  border-radius:12px; justify-content:start; padding:2px
+  width:28px; height:16px; background:var(--tint);
+  border-radius:12px; justify-content:start; padding:1px
 }
 .aqs .qs-toggles input[role=switch]::after {
-  content:""; width:12px; height:12px; background:var(--panel); border:0; border-radius:50%; transform:none
+  content:""; width:12px; height:12px; background:currentColor; border:0; border-radius:50%; transform:none
 }
 .aqs .qs-toggles input[role=switch]:checked {background:var(--qs-accent); justify-content:end}
 @media (forced-colors:active) {
@@ -435,12 +418,7 @@ export function Styles() {
 .aqs .qs-agent .aq-binding {flex:1 1 200px; max-width:300px; margin:0; text-overflow:ellipsis}
 .aqs .qs-display,.aqs .qs-display form {display:flex; align-items:center; gap:10px 20px; flex-wrap:wrap}
 .aqs .qs-display form {flex:1 1 auto}
-.aqs .qs-display form > .row {margin-left:auto}
-.aqs .qs-placement {display:flex; flex-wrap:wrap; gap:3px 14px; min-width:0; margin:0; padding:0; border:0}
-.aqs .qs-placement legend {padding:0; color:var(--soft); font-size:11.5px}
-.aqs .qs-placement label {gap:7px; min-height:22px; flex-wrap:nowrap; cursor:pointer}
-.aqs .qs-placement input[type=radio] {width:15px; height:15px; flex:none; padding:0; margin:0; accent-color:var(--qs-accent)}
-.aqs .qs-placement-help {flex-basis:100%}
+.aqs .qs-display form > button {margin-left:auto}
 .aqs .aq-invite input {flex:1 1 160px; margin:0}
 @container (max-width:610px) {
  .aqs .qs-display {display:grid; grid-template-columns:minmax(0,1fr)}
@@ -457,7 +435,7 @@ export function Styles() {
  .aqs .qs-set-notes {gap:6px 12px; padding-top:7px; border-top:1px dashed var(--line)}
  .aqs .qs-set-notes label:has(input[type=checkbox]) {flex-basis:100%}
  .aqs .qs-agent .aq-binding {flex-basis:100%; max-width:100%; order:1}
- .aqs .qs-display form > .row {margin-left:0}
+ .aqs .qs-display form > button {margin-left:0}
  .aqs .qs-person > span:first-child {flex-basis:auto}
 }
 @container (max-width:355px) {

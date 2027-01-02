@@ -1,13 +1,12 @@
-import { Info } from "./Info.js";
 import { useState } from "react";
 import type { AppShares, CompactSnapshot, CompactWindow, Person, QuotaWindow } from "../types.js";
-import { matchesApps, planComponents, separateHermes } from "../distribution.js";
+import { matchesApps, overMeterNotice, planComponents, separateHermes } from "../distribution.js";
 export { planComponents, separateHermes } from "../distribution.js";
 import { dateTime, percent, portionPercent, ratio } from "./format.js";
 import { agentStatus } from "./presence.js";
 
 type Row = CompactWindow | QuotaWindow;
-type Group = { id: string; name: string; rows: Row[]; hint?: string };
+type Group<T> = { id: string; name: string; rows: T[]; hint?: string };
 const providerNames: Record<string, string> = {
   codex: "Codex",
   "claude-code": "Claude Code",
@@ -45,8 +44,8 @@ export function periodName(w: Row) {
     family = "";
   return { family, period };
 }
-export function grouped(windows: readonly Row[]) {
-  const groups = new Map<string, Group>();
+export function grouped<T extends Row>(windows: readonly T[]) {
+  const groups = new Map<string, Group<T>>();
   for (const w of windows) {
     let group = groups.get(w.subscription);
     if (!group) {
@@ -63,7 +62,7 @@ export function grouped(windows: readonly Row[]) {
       const w = group.rows[0];
       group.hint = "account" in w && w.account ? w.account.slice(0, 6) : "#" + (peers.indexOf(group) + 1);
     }
-    const families = new Map<string, Row[]>();
+    const families = new Map<string, T[]>();
     for (const w of group.rows) {
       const id = periodName(w).family;
       const members = families.get(id) ?? [];
@@ -93,18 +92,23 @@ const expired = (w: Row, now: number) => w.end !== null && w.end <= now;
 const old = (w: Row, now: number) => !!w.asOf && (w.stale || now - w.asOf > 180000 || expired(w, now));
 // The built-in calendar fallback isn't a provider reset.
 const isLocalMonth = (w: Row) => !w.asOf && w.label === "UTC month";
-const savedTime = (w: Row, now: number) => ("savedAt" in w && !expired(w, now) ? w.savedAt : undefined);
-export const planTotal = (w: Row) => ("latestTotal" in w ? w.latestTotal : undefined) ?? w.total;
+const savedTime = (w: CompactWindow, now: number) => (!expired(w, now) ? w.savedAt : undefined);
+export const planTotal = (w: Row) => w.latestTotal ?? w.total;
 export function readingStatus(w: Row, now: number, missing: boolean, lastChecked?: number) {
-  if (expired(w, now)) return "Reset pending";
+  if (expired(w, now)) return "Waiting for reset";
   if (old(w, now)) return "Provider reading out of date · " + dateTime(w.asOf);
   if (w.source === "budget" || w.total === 0) return;
   const checked = w.asOf && w.asOf !== lastChecked ? " · Checked " + clock(w.asOf) : "";
+  if (w.activityEstimate) {
+    const { observed, proxy } = w.activityEstimate;
+    return (observed > 0 ? "Activity + meter changes" : "Activity estimate") +
+      (proxy ? " · model average" : "") + checked;
+  }
   if (w.modelEstimate) {
     if ("others" in w && w.others == null) return;
     return "Local model estimates" + checked;
   }
-  if (w.partialLocal) return "Partial local estimate · No recent peer report" + checked;
+  if (w.partialLocal) return "Local estimate" + checked;
   if (!missing) return;
   if (w.split === "incompatible") return "Check plan settings";
   if (w.total == null) return "No provider reading";
@@ -114,17 +118,18 @@ export function readingStatus(w: Row, now: number, missing: boolean, lastChecked
       "peers" in w
         ? w.peers?.some((p) => p.reported)
         : "members" in w && w.members.some((m) => m.lastSeen != null);
-    if (hasReports && "me" in w) return;
-    return (hasReports ? "Plan breakdown pending" : "No matching usage reports") + checked;
+    if (hasReports) return;
+    return "No matching usage reports" + checked;
   }
   return "Usage split unavailable" + checked;
 }
-function syncLabel(w: Row, now: number) {
+const delayedLabel = "Reports delayed";
+function syncLabel(w: CompactWindow, now: number) {
   if (expired(w, now)) return "Waiting for reset";
-  if (savedTime(w, now) || ("normalized" in w && w.normalized)) return;
-  if ("tokenReportState" in w && w.tokenReportState === "delayed" && !old(w, now)) return "Reports delayed";
-  if ("me" in w && w.shared && !old(w, now) && w.me != null && w.peers?.some((p) => p.used != null)) return;
-  return readingStatus(w, now, w.shared && "me" in w && w.me == null);
+  if (savedTime(w, now) || w.normalized) return;
+  if (w.tokenReportState === "delayed" && !old(w, now)) return delayedLabel;
+  if (!w.activityEstimate && w.shared && !old(w, now) && w.me != null && w.peers?.some((p) => p.used != null)) return;
+  return readingStatus(w, now, w.shared && w.me == null);
 }
 export const savedTitle = (at: number) => "Saved · " + dateTime(at);
 export function SavedMark({ at, value }: { at: number; value?: string }) {
@@ -135,30 +140,25 @@ export function SavedMark({ at, value }: { at: number; value?: string }) {
     </span>
   );
 }
-const partial = (w: Row) =>
-  "partial" in w ? w.partial : w.partialLocal || w.incomplete || (!!w.mac && w.mac.status !== "ready");
-const low = (w: Row) =>
-  w.localEstimate != null || ("estimated" in w ? w.estimated : w.estimate?.reliable === false);
-const action = (w: Row) => ("action" in w ? w.action : w.policy.action);
 const amount = (w: Row) =>
   "me" in w && w.shared && w.source !== "budget"
     ? w.me
     : (w.localEstimate ?? (w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed));
 const ownRatio = (w: Row) => ratio(amount(w), w.cap);
 const own = (w: Row) => percent(amount(w), w.source !== "budget");
-const goal = (w: Row) =>
+const goal = (w: CompactWindow) =>
   w.source === "budget"
-    ? ("budgetWeighted" in w ? w.budgetWeighted : w.policy.unit === "weighted")
+    ? w.budgetWeighted
       ? "weighted budget"
       : "token budget"
     : "plan";
 // BB already prefixes the rail tooltip with the panel title. Keep hover
 // text small, with the full reading available to screen readers and in Details.
-function summary(w: Row, now: number, hint?: string) {
+function summary(w: CompactWindow, now: number, hint?: string) {
   const { family, period } = periodName(w);
   const name = [family || providerName(w.provider), hint, period].filter(Boolean).join(" ");
   const label = name.length > 25 ? name.slice(0, 24) + "…" : name;
-  const state = w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : "";
+  const state = w.blocked ? (w.action === "reject" ? "Blocked" : "Paused") : "";
   const parts = [label, state];
   if (expired(w, now) || old(w, now)) parts.push("Stale");
   else {
@@ -172,19 +172,18 @@ function summary(w: Row, now: number, hint?: string) {
   if (at) parts.push(savedTitle(at));
   return parts.filter(Boolean).join(" · ");
 }
-function description(w: Row, now: number) {
+function description(w: CompactWindow, now: number, reset: string, status?: string) {
   const at = savedTime(w, now);
   const showUsage = !old(w, now) || !!at;
   return [
     providerName(w.provider) + " · " + w.label,
-    w.blocked ? (action(w) === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
+    w.blocked ? (w.action === "reject" ? "Blocked" : "Paused") : w.warning ? "Near cap" : "",
     w.total == null ? "No provider reading" : showUsage && "Plan " + percent(planTotal(w)),
     showUsage && amount(w) != null && "Mine " + own(w) + " of " + goal(w),
-    w.end ? (isLocalMonth(w) ? "UTC month ends " : "Reset ") + dateTime(w.end) : "Reset —",
-    at ? savedTitle(at) : syncLabel(w, now),
+    reset,
+    at ? savedTitle(at) : status,
     old(w, now) && "Stale",
-    partial(w) && "Partial data",
-    low(w) && "Low confidence",
+    (w.localEstimate != null || w.estimated || w.partial) && "Estimated usage",
     w.asOf && "Checked " + dateTime(w.asOf),
   ]
     .filter(Boolean)
@@ -216,7 +215,7 @@ export function badge(data: CompactSnapshot) {
   if (!value && !w.blocked && !w.warning && !data.paused && !data.attention) return null;
   const critical = !!data.paused || w.blocked;
   const warn = !!(
-    w.savedAt || partial(w) || w.warning ||
+    w.savedAt || w.partial || w.warning ||
     old(w, data.now) || data.attention || (planTotal(w) ?? 0) >= 90
   );
   const text =
@@ -259,7 +258,7 @@ const appRows = (apps: AppShares) => [
   ...(apps.hermes == null ? [] : [{ app: "Hermes", value: apps.hermes }]),
 ];
 
-export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
+export function AppList({ me, apps, compact }: { me: number | null; apps?: AppShares; compact?: boolean }) {
   if (!apps || me == null || !matchesApps(me, apps)) return null;
   const rows = appRows(apps);
   return (
@@ -281,7 +280,7 @@ export function AppList({ me, apps }: { me: number | null; apps?: AppShares }) {
               <i className={"qs-dot aq-source-" + i} />
               {app}
             </span>
-            <b>{percent(value, true)}</b>
+            <b>{percent(value, !compact)}</b>
           </span>
         ))}
       </span>
@@ -293,7 +292,7 @@ const meterTolerance = (total: number) => (total > 0 && Number.isInteger(total) 
 
 // All surfaces use the same plan percentages. Activity counters never
 // replace member prices, even if a sync arrives between provider polls.
-export function barParts({ me, apps, hermesEstimate, peers = [] }:
+function barParts({ me, apps, hermesEstimate, peers = [] }:
   Pick<CompactWindow, "me" | "apps" | "hermesEstimate" | "peers">): Part[] {
   const { local, hermes } = planComponents(me, apps, hermesEstimate);
   const mine = hermes != null
@@ -302,35 +301,32 @@ export function barParts({ me, apps, hermesEstimate, peers = [] }:
   return [...mine, ...peers.map((p) => ({ value: p.used, person: p }))];
 }
 
-export function UsageBar({
+// The legend and the bar must use the same visible shares, including when
+// we keep a saved breakdown but the provider has since reported more usage.
+export function planBar({
   total,
   latestTotal,
   parts = [],
   selfName = "Me",
   attributed = false,
-  cap,
-  tone = "good",
-  label,
+  precise = false,
 }: {
   total: number | null;
   latestTotal?: number;
   parts?: Part[];
   selfName?: string;
   attributed?: boolean;
-  cap: number | null;
-  tone?: string;
-  label?: string;
+  precise?: boolean;
 }) {
   const known = total !== null && Number.isFinite(total);
   const end = known ? bounded(total) : 0;
-  // Keep the full dated split intact and draw only the increase in lime green.
-  // Never assign new usage to members from an earlier reading.
-  const current = latestTotal != null && latestTotal > end ? bounded(latestTotal) : end;
+  const current = known && latestTotal != null && latestTotal > end ? bounded(latestTotal) : end;
+  const share = (value: number) => (precise ? portionPercent : percent)(value, true);
   const shares = parts.flatMap((p) => {
     if (p.value == null || !Number.isFinite(p.value) || p.value <= 0) return [];
     return [{
       color: p.person?.color ?? (p.app === "Hermes" ? "aq-source-2" : "aq-me"),
-      title: (p.app ?? p.person?.name ?? selfName) + " " + percent(p.value, true),
+      title: (p.app ?? p.person?.name ?? selfName) + " " + share(p.value),
       width: p.value,
     }];
   });
@@ -338,6 +334,49 @@ export function UsageBar({
   const fits = sum <= end + meterTolerance(end);
   const scale = sum > end ? end / sum : 1;
   const left = fits ? Math.max(0, end - sum) : end;
+  const others = attributed && fits ? left : 0;
+  const unassigned = left - others + (current - end);
+  return {
+    current: known ? current : null,
+    shares: fits ? shares : [],
+    scale,
+    others: others > 1e-6 ? others : 0,
+    unassigned: unassigned > 1e-6 ? unassigned : 0,
+    share,
+  };
+}
+
+// Both surfaces use the same total, allocation and rounding for a reading.
+export function readingBar(
+  reading: Pick<CompactWindow,
+    "source" | "modelEstimate" | "me" | "apps" | "hermesEstimate" | "peers" |
+    "total" | "latestTotal" | "selfName" | "others" | "normalized">,
+  hidden: boolean,
+) {
+  const parts = reading.source === "budget" ? [] : barParts(reading);
+  return planBar({
+    total: hidden ? null : reading.total,
+    latestTotal: reading.latestTotal,
+    selfName: reading.selfName,
+    parts,
+    attributed: reading.others != null,
+    precise: !reading.normalized && (reading.modelEstimate || parts.some((p) => p.app === "Hermes")),
+  });
+}
+
+export function UsageBar({
+  bar,
+  cap,
+  tone = "good",
+  label,
+}: {
+  bar: ReturnType<typeof planBar>;
+  cap: number | null;
+  tone?: string;
+  label?: string;
+}) {
+  const { current, shares, scale, others, unassigned, share } = bar;
+  const known = current != null;
   const meter = !!label && known;
   return (
     <span
@@ -352,29 +391,29 @@ export function UsageBar({
     >
       {known && (
         <span className="aq-fill">
-          {fits &&
-            shares.map((p, i) => (
-              <i
-                key={i}
-                className={typeof p.color === "number" ? personClass(p.color) : p.color}
-                title={p.title}
-                style={{
-                  width: p.width * scale + "%",
-                  background: typeof p.color === "number" ? extraColor(p.color) : undefined,
-                }}
-              />
-            ))}
-          {left > 1e-6 && (
+          {shares.map((p, i) => (
             <i
-              className={fits && attributed ? "aq-rest" : "aq-unknown"}
-              style={{ width: +left.toFixed(6) + "%" }}
+              key={i}
+              className={typeof p.color === "number" ? personClass(p.color) : p.color}
+              title={p.title}
+              style={{
+                width: p.width * scale + "%",
+                background: typeof p.color === "number" ? extraColor(p.color) : undefined,
+              }}
+            />
+          ))}
+          {others > 0 && (
+            <i
+              className="aq-rest"
+              style={{ width: +others.toFixed(6) + "%" }}
+              title={"Others " + share(others)}
             />
           )}
-          {current > end && (
+          {unassigned > 0 && (
             <i
               className="aq-unknown"
-              style={{ width: current - end + "%" }}
-              title="Unassigned usage"
+              style={{ width: +unassigned.toFixed(6) + "%" }}
+              title={"Unassigned " + share(unassigned)}
             />
           )}
         </span>
@@ -388,82 +427,84 @@ export function UsageBar({
 
 const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
 
-export function HermesPreview({ value, at }: { value: number; at?: number }) {
+export function HermesPreview({ value, at, byPlan, conflict, compact }: {
+  value: number; at?: number; byPlan?: boolean; conflict?: boolean; compact?: boolean;
+}) {
   return (
-    <span className="aq-stamp" title="Estimated from verified local intervals. Excluded from the bar and quota controls.">
-      Hermes (partial) <strong>{portionPercent(value, true)}</strong> · separate estimate
+    <span className="aq-stamp" title="Excluded from the bar and quota controls.">
+      Hermes <strong>{portionPercent(value, !compact)}</strong> · separate estimate
       {at != null && <> · as of {clock(at)} <SavedMark at={at} /></>}
+      {byPlan && " · assumed plan rate"}
+      {conflict && <strong className="warn"> · Estimates exceed plan usage</strong>}
     </span>
   );
 }
 
-function planLegend(w: CompactWindow, now: number) {
+function planLegend(w: CompactWindow, now: number, bar: ReturnType<typeof planBar>) {
   const { local, hermes } = planComponents(w.me, w.apps, w.hermesEstimate);
   const { previous } = w;
   const self = w.selfName ?? "Me";
-  const share = (value: number) =>
-    !w.normalized && (w.modelEstimate || hermes != null) ? portionPercent(value, true) : percent(value, true);
+  const { share, unassigned } = bar;
   const item = (
     color: string | number,
     name: string,
     used: number | null,
     previousUsed?: number,
     status?: string,
+    seat?: { cap?: number; previousAt?: number; hint?: string },
   ) => {
-    const savedAt = used == null && previousUsed != null ? previous?.at : undefined;
+    const savedAt = used == null && previousUsed != null ? seat?.previousAt ?? previous?.at : undefined;
     const value = used != null
       ? share(used)
       : savedAt && previousUsed != null
         ? share(previousUsed) + (status ? " · " + status : "")
-        : status;
-    return value ? [{ color, name, value, savedAt }] : [];
+        : status ?? (seat && (seat.cap == null ? "—" : "— · cap " + percent(seat.cap)));
+    return value ? [{ color, name, value, savedAt, hint: seat?.hint }] : [];
   };
   // A missing meter prevents attribution, but not an in-period dated
   // label for a seat whose previous percentage is still usable.
-  const datedOnly = previous && (w.total == null || old(w, now));
+  const datedOnly = !savedTime(w, now) && (w.total == null || old(w, now));
+  const own = { cap: w.invitedCap ?? w.cap, hint: w.selfHint };
   const peers = (w.peers ?? []).flatMap((p) =>
     item(
       p.color,
       p.name,
       datedOnly || p.newActivity ? null : p.used,
       p.newActivity ? undefined : p.previousUsed,
-      p.newActivity ? "New activity" : p.reported ? undefined : waiting(p.cap),
+      p.newActivity
+        ? "New activity" + (p.cap == null ? "" : " · cap " + percent(p.cap))
+        : p.reported ? undefined : waiting(p.cap),
+      p,
     ),
   );
   if (datedOnly) {
     return [
-      ...item("aq-me", self, null, previous.me),
-      ...item("aq-source-2", "Hermes", null, previous.hermes),
+      ...item("aq-me", self, null, previous?.me, undefined, own),
+      ...item("aq-source-2", "Hermes", null, previous?.hermes),
       ...peers,
     ];
   }
   const plan = w.source !== "budget" && w.total != null;
   return [
-    ...(plan ? item("aq-me", self, local, previous?.me) : []),
+    ...(plan ? item("aq-me", self,
+      local, previous?.me, undefined, own) : []),
     ...item("aq-source-2", "Hermes", hermes, previous?.hermes),
     ...peers,
     ...(plan && w.others != null ? item("aq-rest", "Others", w.others) : []),
+    ...(unassigned > 0 ? item("aq-unknown", "Unassigned", unassigned) : []),
   ];
 }
 
 type GridProps = {
-  windows: readonly Row[];
+  windows: readonly CompactWindow[];
   now: number;
   onSelect: (id: string) => void;
-  folded?: boolean;
 };
-export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps) {
-  const [focus, highlight] = useState<string>();
-  const current = priority(windows, now) ?? windows[0];
-  const visible = folded && current ? [current] : windows;
-  const nearest = visible
-    .filter((w) => w.end && w.end > now && !old(w, now) && !w.approximateStart && !isLocalMonth(w))
-    .sort((a, b) => a.end! - b.end!)[0];
-  const reset = visible.find((w) => w.id === focus) ?? nearest ?? (folded ? current : undefined);
+export function UsageGrid({ windows, now, onSelect }: GridProps) {
   if (!windows.length) return <small>No plans</small>;
   return (
     <div className="aq-grid" role="group" aria-label="Plans and periods">
-      {grouped(visible).map((g) => {
+      {grouped(windows).map((g) => {
         const hasFamily = g.rows.some((w) => !!periodName(w).family);
         return (
           <div key={g.id} className="aq-group">
@@ -476,9 +517,9 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
             {g.rows.map((w, i) => {
               const { family, period } = periodName(w);
               const same = i > 0 && periodName(g.rows[i - 1]).family === family;
-              const stale = old(w, now) && !savedTime(w, now);
-              const status = syncLabel(w, now);
               const savedAt = savedTime(w, now);
+              const stale = old(w, now) && !savedAt;
+              const status = syncLabel(w, now);
               const value = expired(w, now) || stale ? null : planTotal(w);
               const tone =
                 w.blocked || (value != null && value >= 100)
@@ -487,44 +528,40 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     ? "warn"
                     : "good";
               const plan = w.source !== "budget" && value != null;
-              const shared = "me" in w && w.shared && !expired(w, now) &&
-                (!!w.previous || (!stale && (plan || (!folded && !!w.peers?.length))));
-              const parts = w.source === "budget" ? [] : barParts("me" in w ? w : { me: amount(w), apps: w.apps });
-              const detail = description(w, now);
-              const selfName = "selfName" in w ? w.selfName : undefined;
+              const shared = w.shared && !expired(w, now) &&
+                (w.source !== "budget" || !!w.previous || (!stale && !!w.peers?.length));
+              const reset = isLocalMonth(w) ? "UTC month ends " + dateTime(w.end)
+                : w.end && w.end > now && !w.approximateStart ? "Reset · " + dateTime(w.end) : "";
+              const detail = description(w, now, reset, status);
+              const normalized = w.normalized;
+              const bar = readingBar(w, value == null);
               // A stale meter hides usage, but a missing report and the
               // member's assigned cap are independent of the meter.
               const legend = shared
-                ? planLegend(w, now)
-                : "me" in w && w.shared && !expired(w, now)
+                ? planLegend(w, now, bar)
+                : w.shared && !expired(w, now)
                   ? (w.peers ?? [])
                       .filter((p) => !p.reported && p.used == null && !p.newActivity)
-                      .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap), savedAt: undefined }))
+                      .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap), savedAt: undefined, hint: p.hint }))
                   : [];
-              // A normalized bar already accounts for the entire meter.
-              // Keep older values on hover so the visible amounts still add up.
-              const normalized = "normalized" in w && w.normalized;
-              const columns = folded && legend.length === 3 && legend.every((p) => p.value.endsWith("%") && !p.value.includes(" "));
               const preview = shared && !stale && !savedAt ? w.partialHermes : undefined;
               const shares = legend.map((p) =>
                 p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
               );
               const previewAt = shared ? w.partialHermesAt : undefined;
               if (preview != null)
-                shares.push("Hermes (partial) " + portionPercent(preview, true) + " · separate estimate" +
-                  (previewAt == null ? "" : " · " + savedTitle(previewAt)));
+                shares.push("Hermes " + portionPercent(preview, true) + " · separate estimate" +
+                  (previewAt == null ? "" : " · " + savedTitle(previewAt)) +
+                  (shared && w.hermesByPlan ? " · assumed plan rate" : "") +
+                  (shared && w.hermesConflict ? " · Estimates exceed plan usage" : ""));
               return (
                 <button
                   type="button"
                   key={w.id}
-                  title={summary(w, now, g.hint)}
+                  title={summary(w, now, g.hint) + (shared && !stale && w.overMeter ? " · " + overMeterNotice : "")}
                   aria-label={[...(g.hint ? [g.hint] : []), detail, ...shares].join(" · ")}
                   className={"aq-line" + (stale ? " aq-old" : shared ? " aq-shared" : "")}
                   onClick={() => onSelect(w.id)}
-                  onMouseEnter={() => highlight(w.id)}
-                  onMouseLeave={() => highlight(undefined)}
-                  onFocus={() => highlight(w.id)}
-                  onBlur={() => highlight(undefined)}
                 >
                   <span className={"aq-name" + (hasFamily ? " aq-sub" : "")}>
                     {(!same || shared) && (
@@ -535,11 +572,11 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     )}
                     {w.blocked && (
                       <b aria-hidden="true" className="danger">
-                        {action(w) === "reject" ? "⊘" : "Ⅱ"}
+                        {w.action === "reject" ? "⊘" : "Ⅱ"}
                       </b>
                     )}
-                    {stale && (
-                      <b className="warn" aria-hidden="true">
+                    {(stale || status === delayedLabel || w.split === "incompatible") && (
+                      <b className="warn" aria-hidden="true" title={status}>
                         !
                       </b>
                     )}
@@ -549,64 +586,43 @@ export function UsageGrid({ windows, now, onSelect, folded = false }: GridProps)
                     {savedAt && <SavedMark at={savedAt} />}
                   </span>
                   <UsageBar
-                    selfName={selfName}
-                    total={value == null ? null : w.total}
-                    latestTotal={"latestTotal" in w ? w.latestTotal : undefined}
-                    parts={parts}
-                    attributed={"others" in w && w.others != null}
+                    bar={bar}
                     cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
                     tone={tone}
                   />
                   <span className={"aq-value " + (tone === "good" ? "" : tone)}>{percent(value)}</span>
-                  <span className="aq-time">
+                  <span className="aq-time" title={reset || undefined}>
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
                   {legend.length > 0 && (
-                    <span className={"aq-people" + (columns ? " aq-columns" : folded ? " aq-folded" : "")}>
-                      {legend.map(({ color, name, value, savedAt }, i) => (
-                        <span key={i} title={savedAt ? savedTitle(savedAt) : columns ? name + " " + value : undefined}>
+                    <span className="aq-people">
+                      {legend.map(({ color, name, value, savedAt, hint }, i) => (
+                        <span key={i} className={value.startsWith("—") ? "qs-no-estimate" : undefined}
+                          title={[savedAt && savedTitle(savedAt), hint ?? (value.startsWith("—")
+                            ? "No current usage estimate" : savedAt ? undefined : name + " " + value)]
+                            .filter(Boolean).join(" · ") || undefined}>
                           <ColorDot color={color} />
                           <span className="clip">{name}</span>
                           <strong>
-                            {(!savedAt || !normalized) && value}
+                            {/* Keep the estimate marker in accessible labels and hover text. */}
+                            {(!savedAt || !normalized) && value.replace(/^≈/, "")}
                             {savedAt && <SavedMark at={savedAt} value={normalized ? value : undefined} />}
                           </strong>
                         </span>
                       ))}
-                      {!folded && shared && plan && !separateHermes(w.me, w.apps) && (
-                        <AppList apps={w.apps} me={w.me} />
+                      {shared && plan && !separateHermes(w.me, w.apps) && (
+                        <AppList apps={w.apps} me={w.me} compact />
                       )}
                     </span>
                   )}
-                  {preview != null && <HermesPreview value={preview} at={previewAt} />}
-                  {status && <span className="aq-stamp">{status}</span>}
+                  {shared && preview != null && <HermesPreview compact value={preview} at={previewAt}
+                    byPlan={w.hermesByPlan} conflict={w.hermesConflict} />}
                 </button>
               );
             })}
           </div>
         );
       })}
-      <div className="aq-reset">
-        {reset && reset.end && !reset.approximateStart && !expired(reset, now) ? (
-          <span className="clip" title={dateTime(reset.end)}>
-            {isLocalMonth(reset) ? "UTC month" : "Reset"} ·{" "}
-            <span className={visible.length === 1 ? "aq-repeat" : ""}>
-              {periodName(reset).family || providerName(reset.provider)} {periodName(reset).period} ·{" "}
-            </span>
-            {new Date(reset.end).toDateString() === new Date(now).toDateString()
-              ? clock(reset.end)
-              : dateTime(reset.end)}
-          </span>
-        ) : (
-          <span>{reset && expired(reset, now) ? "Reset ↻" : "Reset —"}</span>
-        )}
-        <Info label="Reading the bars">
-          The bar shows total plan usage. Each color matches a name. The tick marks your quota.
-          Grey is other usage and lime is unassigned. When estimates add up to more than the
-          total, they shrink in proportion. The clock marks a saved estimate.
-          <small>≈ Estimate · — No reading · ! Stale</small>
-        </Info>
-      </div>
     </div>
   );
 }
@@ -633,14 +649,12 @@ export function IconButton({
   run,
   busy,
   disabled,
-  expanded,
 }: {
   icon: keyof typeof icons;
   label: string;
   run: () => void;
   busy?: boolean;
   disabled?: boolean;
-  expanded?: boolean;
 }) {
   return (
     <button
@@ -648,7 +662,6 @@ export function IconButton({
       className={"aq-icon aq-" + icon}
       title={label}
       aria-label={label}
-      aria-expanded={expanded}
       aria-busy={busy}
       disabled={busy || disabled}
       onClick={run}
@@ -679,24 +692,17 @@ export function Glyph({ icon }: { icon: keyof typeof icons }) {
 type MiniProps = {
   data: CompactSnapshot;
   open: (id?: string) => void;
-  title?: string;
   openSettings?: () => void;
   refresh?: () => Promise<void>;
   failed?: boolean;
-  initialFold?: boolean;
-  saveFold?: (folded: boolean) => void;
 };
 export function Mini({
   data,
   open,
-  title = "Quotas",
   openSettings,
   refresh,
   failed,
-  initialFold = false,
-  saveFold,
 }: MiniProps) {
-  const [folded, fold] = useState(initialFold);
   const focus = priority(data.windows, data.now);
   const [updating, update] = useState(false);
   const [retryAt, setRetryAt] = useState<number>();
@@ -717,24 +723,14 @@ export function Mini({
     <div className="aq-mini">
       <div className="aq-head">
         <Glyph icon="quotas" />
-        <strong title="Quota Share">{title}</strong>
+        <strong title="Quota Share">Quotas</strong>
         {focus?.blocked && (
-          <span className="danger">{action(focus) === "reject" ? "Blocked" : "Paused"}</span>
+          <span className="danger">{focus.action === "reject" ? "Blocked" : "Paused"}</span>
         )}
         <span className="aq-spacer" />
 
         {refresh && <IconButton icon="refresh" label="Refresh" busy={updating} run={reload} />}
         <IconButton icon="open" label="Open" run={() => open(focus?.id)} />
-
-        <IconButton
-          icon={folded ? "down" : "up"}
-          expanded={!folded}
-          label={folded ? "Expand" : "Collapse"}
-          run={() => {
-            fold(!folded);
-            saveFold?.(!folded);
-          }}
-        />
       </div>
       {retry && (
         <small className="warn" role="alert">
@@ -765,9 +761,9 @@ export function Mini({
           Manage subscriptions
         </button>
       ) : (
-        <UsageGrid windows={data.windows} now={data.now} onSelect={open} folded={folded} />
+        <UsageGrid windows={data.windows} now={data.now} onSelect={open} />
       )}
-      {!folded && !!data.guests?.length && (
+      {!!data.guests?.length && (
         <div className="aq-guests">
           <small>Hermes · 7d</small>
           {data.guests.map((g, i) => {
@@ -798,8 +794,7 @@ export function Mini({
           })}
         </div>
       )}
-      {!folded &&
-        focus &&
+      {focus &&
         (!focus.shared || focus.source === "budget" || focus.total == null) &&
         amount(focus) != null &&
         !old(focus, data.now) && (
@@ -808,7 +803,7 @@ export function Mini({
               My {periodName(focus).family || providerName(focus.provider)} {periodName(focus).period}
               {focus.source === "budget" && " budget"}
             </span>
-            <strong className={focus.blocked ? "danger" : ""}>{own(focus)}</strong>
+            <strong className={focus.blocked ? "danger" : ""}>{percent(amount(focus))}</strong>
           </button>
         )}
     </div>

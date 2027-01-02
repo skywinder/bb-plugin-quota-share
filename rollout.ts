@@ -3,6 +3,8 @@ import type { FileHandle } from "node:fs/promises";
 import type { Stat } from "./types.js";
 
 export type RolloutStep = Stat & {
+  // In-memory evidence only. A fork can start at the parent's high-water mark.
+  cumulative?: Omit<Stat, "model">;
   missingPrefix?: true;
   at: number;
   total: number;
@@ -110,7 +112,9 @@ function limits(value?: Record<string, unknown>) {
     /^[a-z0-9_ -]{1,48}$/i.test(value.plan_type)
       ? value.plan_type.toLowerCase().trim()
       : "";
-  if (value && plan) {
+  // Some BB records have a Codex reset and meter but no tier. Preserve
+  // these for matching a local BB step. They cannot establish a profile.
+  if (value?.limit_id === "codex" && (plan || value.plan_type == null)) {
     for (const window of [value.primary, value.secondary] as Record<string, unknown>[]) {
       const minutes = window?.window_minutes;
       const seconds = window?.resets_at;
@@ -134,6 +138,7 @@ export async function parseRollout(file: FileHandle, meta: Identity, signal: Abo
     watermark = 0,
     invalid = 0;
   let task: string | undefined,
+    forkedFrom: string | undefined,
     turn = "",
     model = "",
     trigger: string | null = null;
@@ -169,6 +174,8 @@ export async function parseRollout(file: FileHandle, meta: Identity, signal: Abo
         p.originator !== meta.originator
       )
         return fail();
+      if (typeof p.forked_from_id === "string" && /^[a-z0-9-]{1,96}$/i.test(p.forked_from_id))
+        forkedFrom = p.forked_from_id;
       verified = true;
       return;
     }
@@ -234,7 +241,9 @@ export async function parseRollout(file: FileHandle, meta: Identity, signal: Abo
       return;
     }
     if (last.tokens < delta) partialTimes.push(at);
+    const cumulative = usage(p.info.total_token_usage, total);
     steps.push({
+      ...(cumulative && { cumulative }),
       ...last,
       ...(last.tokens < delta && { missingPrefix: true as const }),
       at,
@@ -247,6 +256,7 @@ export async function parseRollout(file: FileHandle, meta: Identity, signal: Abo
   });
   if (!verified) fail();
   return {
+    ...(forkedFrom && steps[0]?.missingPrefix && steps[0].cumulative && { forkedFrom }),
     steps,
     invalid,
     duplicates: duplicateTimes.length,

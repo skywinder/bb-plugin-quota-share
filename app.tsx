@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import {
   definePluginApp,
   useBbNavigate,
@@ -15,7 +14,6 @@ import { DashboardView } from "./ui/Dashboard.js";
 import type { Act } from "./ui/Usage.js";
 import { Styles } from "./ui/Styles.js";
 import { Glyph, Mini, badge, grouped, planTotal, priority } from "./ui/Compact.js";
-import { useProviderUsageMounts, type ProviderUsageMount } from "./ui/ProviderUsage.js";
 
 const path = "quota-share-peers";
 const offline = "BB offline.";
@@ -230,59 +228,32 @@ function BarsIcon({ className }: { className?: string }) {
     </svg>
   );
 }
-const foldKey = path + ".footer.folded";
 const placementKey = path + ".placement";
-type Placement = { surface: "standalone" | "provider-usage"; navigation: boolean };
 
-// BB keeps these preferences in each browser. A previously configured Store
-// client wins even if Astra used different settings on the same origin.
+// Prefer this browser's Store settings over Astra on the same origin.
 function importAstraDisplay() {
   try {
-    const flags = [
-      ".footer.seen",
-      ".footer.folded",
-      ".provider-usage.footer.folded",
-      ".provider-usage.settings.folded",
-    ];
-    if (localStorage.getItem(placementKey) !== null || flags.some((s) => localStorage.getItem(path + s) !== null))
-      return;
-    const legacy = localStorage.getItem("astra-quota-share.placement");
-    const { placement, legacyFooterHidden } = parsePlacement(legacy);
-    if (legacy) localStorage.setItem(placementKey, JSON.stringify(placement));
-    for (const suffix of flags) {
+    const suffixes = [".placement", ".footer.seen"];
+    if (suffixes.some((suffix) => localStorage.getItem(path + suffix) !== null)) return;
+    for (const suffix of suffixes) {
       const value = localStorage.getItem("astra-quota-share" + suffix);
-      if (value === "0" || value === "1") writeFlag(path + suffix, value === "1");
+      if (value !== null) localStorage.setItem(path + suffix, value);
     }
-    if (legacyFooterHidden) writeFlag(path + ".footer.seen", true);
   } catch {
     // Storage can be unavailable in ephemeral clients.
   }
 }
 
-function readPlacement(): { placement: Placement; legacyFooterHidden: boolean } {
+function readPlacement() {
   try {
-    return parsePlacement(localStorage.getItem(placementKey));
-  } catch {
-    return parsePlacement(null);
-  }
-}
-
-function parsePlacement(value: string | null): { placement: Placement; legacyFooterHidden: boolean } {
-  try {
-    const saved = JSON.parse(value ?? "null");
-    // Keep a deliberate Provider Usage-only choice from the two-checkbox build.
-    const providerUsage =
-      saved?.surface === "provider-usage" ||
-      (saved?.surface === undefined && saved?.providerUsage === true && saved?.footer === false);
+    const saved = JSON.parse(localStorage.getItem(placementKey) ?? "null");
     return {
-      placement: {
-        surface: providerUsage ? "provider-usage" : "standalone",
-        navigation: saved?.navigation === true,
-      },
-      legacyFooterHidden: saved?.surface === undefined && saved?.footer === false,
+      navigation: saved?.navigation === true,
+      // Restore the button without opening it for users who previously hid it.
+      keepClosed: saved?.surface === "provider-usage" || (saved?.surface === undefined && saved?.footer === false),
     };
   } catch {
-    return { placement: { surface: "standalone", navigation: false }, legacyFooterHidden: false };
+    return { navigation: false, keepClosed: false };
   }
 }
 
@@ -315,8 +286,6 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
           dismiss();
           nav.experimental_toSettings();
         }}
-        initialFold={readFlag(foldKey)}
-        saveFold={(value) => writeFlag(foldKey, value)}
         open={(id) => {
           dismiss();
           nav.toPluginPanel(path, id ? { subPath: "window/" + id } : undefined);
@@ -325,57 +294,12 @@ function Footer({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
     </div>
   );
 }
-function ProviderUsageOverlay() {
-  const mounts = useProviderUsageMounts();
-  return mounts.length > 0 ? <ProviderUsageSummaries mounts={mounts} /> : null;
-}
-
-function ProviderUsageSummaries({ mounts }: { mounts: ProviderUsageMount[] }) {
-  const nav = useBbNavigate();
-  const snap = useCompact();
-  return mounts.map(({ surface, element }) => {
-    const key = path + ".provider-usage." + surface + ".folded";
-    return createPortal(
-      <section className="aqs aq-provider-usage" aria-label="Quota Share" lang="en">
-        {snap.data ? (
-          <>
-            <Styles />
-            <Mini
-              title="Quota Share"
-              data={snap.data}
-              failed={snap.failed}
-              refresh={() => snap.act({ type: "refresh" })}
-              openSettings={() => nav.experimental_toSettings()}
-              initialFold={readFlag(key)}
-              saveFold={(value) => writeFlag(key, value)}
-              open={(id) => nav.toPluginPanel(path, id ? { subPath: "window/" + id } : undefined)}
-            />
-          </>
-        ) : (
-          <div className="aq-provider-status">
-            <Styles />
-            <strong>Quota Share</strong>
-            {snap.failed ? (
-              <button className="link" type="button" onClick={snap.reload}>
-                Retry
-              </button>
-            ) : (
-              <small role="status">Loading…</small>
-            )}
-          </div>
-        )}
-      </section>,
-      element,
-      surface,
-    );
-  });
-}
 
 function DisplaySettings() {
-  const [initial] = useState(() => readPlacement().placement);
-  const [placement, setPlacement] = useState(initial);
+  const [initial] = useState(() => readPlacement().navigation);
+  const [navigation, setNavigation] = useState(initial);
   const [error, setError] = useState(false);
-  const changed = placement.surface !== initial.surface || placement.navigation !== initial.navigation;
+  const changed = navigation !== initial;
   return (
     <section className="box qs-display" aria-label="Display">
       <h2>
@@ -388,57 +312,20 @@ function DisplaySettings() {
         onSubmit={(event) => {
           event.preventDefault();
           try {
-            localStorage.setItem(placementKey, JSON.stringify(placement));
+            localStorage.setItem(placementKey, JSON.stringify({ navigation }));
             window.location.reload();
           } catch {
             setError(true);
           }
         }}
       >
-        <fieldset className="qs-placement">
-          <legend>Show usage in</legend>
-          <label className="row">
-            <input
-              type="radio"
-              name="quota-share-placement"
-              value="standalone"
-              checked={placement.surface === "standalone"}
-              onChange={() => setPlacement({ ...placement, surface: "standalone" })}
-            />
-            Separate Quota Share button
-          </label>
-          <label className="row">
-            <input
-              type="radio"
-              name="quota-share-placement"
-              value="provider-usage"
-              checked={placement.surface === "provider-usage"}
-              onChange={() => setPlacement({ ...placement, surface: "provider-usage" })}
-            />
-            Provider Usage
-          </label>
-        </fieldset>
-        {placement.surface === "standalone" && (
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={placement.navigation}
-              onChange={(event) => setPlacement({ ...placement, navigation: event.target.checked })}
-            />
-            Left navigation shortcut
-          </label>
-        )}
-        <div className="row">
-          <button className={changed ? "primary" : ""} type="submit" disabled={!changed}>
-            Apply and reload
-          </button>
-        </div>
-        {placement.surface === "provider-usage" && (
-          <small className="qs-placement-help">
-            Enable Provider Usage in Installed plugins to see the summary there. If the summary is missing,
-            choose Separate Quota Share button and apply the change.
-          </small>
-        )}
+        <label className="row">
+          <input type="checkbox" checked={navigation} onChange={(event) => setNavigation(event.target.checked)} />
+          Left navigation shortcut
+        </label>
+        <button className={changed ? "primary" : ""} type="submit" disabled={!changed}>
+          Apply and reload
+        </button>
         {error && <small role="alert">BB couldn’t save your display settings.</small>}
       </form>
     </section>
@@ -447,8 +334,7 @@ function DisplaySettings() {
 
 export default definePluginApp((app) => {
   importAstraDisplay();
-  const { placement, legacyFooterHidden } = readPlacement();
-  const standalone = placement.surface === "standalone";
+  const { navigation, keepClosed } = readPlacement();
   app.experimental_icons.register({ name: icon, component: BarsIcon });
   app.slots.navPanel({
     id: "dashboard",
@@ -456,28 +342,24 @@ export default definePluginApp((app) => {
     icon,
     title: "Quota Share",
     component: Panel,
-    experimental_hideFromNavigation: !(standalone && placement.navigation),
-    experimental_useBadge: standalone ? useNavBadge : undefined,
+    experimental_hideFromNavigation: !navigation,
+    experimental_useBadge: useNavBadge,
   });
   app.slots.settingsSection({
     id: "quota-share-settings",
     component: PluginSettings,
   });
-  if (!standalone) {
-    app.slots.experimental_appOverlay({ id: "provider-usage", component: ProviderUsageOverlay });
-  } else {
-    const disclosure = app.experimental_sidebarFooter.register({
-      kind: "disclosure",
-      id: "quota-share-footer",
-      icon,
-      label: "Quota Share",
-      component: Footer,
-    });
-    // Open once and let the user decide when to reopen it.
-    const seen = path + ".footer.seen";
-    if (!readFlag(seen)) {
-      writeFlag(seen, true);
-      if (!legacyFooterHidden) disclosure.open();
-    }
+  const disclosure = app.experimental_sidebarFooter.register({
+    kind: "disclosure",
+    id: "quota-share-footer",
+    icon,
+    label: "Quota Share",
+    component: Footer,
+  });
+  // Open once and let the user decide when to reopen it.
+  const seen = path + ".footer.seen";
+  if (!readFlag(seen)) {
+    writeFlag(seen, true);
+    if (!keepClosed) disclosure.open();
   }
 });

@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
-import { autoEstimate, localShare, weightedUnits } from "../estimate.js";
+import { autoEstimate, bandShare, localShare, weightedUnits } from "../estimate.js";
 import { displayAtPoll, withInsights } from "../insights.js";
 import { Ledger, type LocalWindow } from "../ledger.js";
 import type { Stat } from "../types.js";
@@ -366,4 +366,42 @@ it.each([false, true])("keeps the same poll on display during a turn, shared=%s"
     const next = { ...current, ...changed };
     expect(displayAtPoll(next, prior)).toBe(next);
   }
+});
+
+it("checks the Pro week in standard units, including cached input, reasoning and exclusive reset", () => {
+  const { l } = setup();
+  const end = start + week;
+  const at = end - 1;
+  l.limits({ ...meta, at, planLabel: "Pro", windows: [{ label: "Weekly limit", used: 30, end }] });
+  const add = (id: string, time: number) => l.ingest({
+    ...meta, ...raw(200000), id, threadId: "session", at: time, tokens: 710000, cacheRead: 400000,
+    cacheWrite: 100000, output: 10000, reasoning: 8000,
+  });
+  add("before", start - 1);
+  add("first", start);
+  expect(add("first", start)).toBe(false);
+  add("last", at);
+  add("next", end);
+  const w = l.windows(at)[0];
+  expect(w.sessions[0].eventCount).toBe(2);
+  const result = autoEstimate(l, w, "Pro", false);
+  // Two steps of 2 + 0.2 + 0.5, no extra reasoning or cache-write charge.
+  expect(result?.unitsPerPoint).toBe(4);
+  expect(result?.used).toBeCloseTo(1.35);
+  expect(w.meterCosts).toBeUndefined();
+  expect(localShare(w, "Pro", result)).toBeCloseTo(1.35);
+  expect(localShare({ ...w, asOf: end }, "Pro", result)).toBeUndefined();
+  expect(localShare({ ...w, total: 1 }, "Pro", result)).toBeUndefined();
+  expect(localShare({ ...w, policy: { ...w.policy, includeDesktop: true } }, "Pro", result)).toBeUndefined();
+});
+
+it("ignores a single ahead tick only for completed-band partial estimates", () => {
+  const { observe } = setup();
+  const w = observe(1, 3, 1000);
+  const gaps = { unlocated: false, incomplete: new Set<number>(), bands: new Map(), tokens: new Map() };
+  const costs = new Map([[1, 2], [2, 1], [3, 4], [4, 99]]);
+  expect(bandShare(w, "Pro", costs)).toBeUndefined();
+  expect(bandShare(w, "Pro", costs, gaps)?.used).toBe(0.75);
+  costs.set(5, 2);
+  expect(bandShare(w, "Pro", costs, gaps)).toBeUndefined();
 });

@@ -413,7 +413,6 @@ export class Ledger {
         const rows = this.db
           .prepare(query + "WHERE sub=? AND at>=? AND at<?" + group)
           .all(s.key, start, until) as Session[];
-        const incomplete = gapCount > 0 || (!!family && rows.some((r) => r.model === "unknown"));
         const sessions = rows.filter((r) => matches(r.model, family));
         const sw =
           member && policy.pool && p.end
@@ -433,6 +432,10 @@ export class Ledger {
           ? { bands: new Map(), tokens: new Map(), incomplete: new Set(), unlocated: false }
           : undefined;
         const mac = this.desktop.append(s, p, sessions, family, now, meterCosts, verifiedCosts);
+        // Suppress only gaps independently matched to a parent's counters in
+        // this scan. Keep the original event log intact for offline checks.
+        const gaps = Math.max(0, gapCount - (mac?.inheritedGaps ?? 0));
+        const incomplete = gaps > 0 || (!!family && rows.some((r) => r.model === "unknown"));
         const models = summarize(sessions),
           tokens = models.reduce((n, r) => n + r.tokens, 0);
         const contributions: Record<string, number | null> = Object.create(null);
@@ -486,7 +489,7 @@ export class Ledger {
           budgetKey,
           budget,
           approximateStart: p.end === null,
-          ...(gapCount > 0 && { gapCount }),
+          ...(gaps > 0 && { gapCount: gaps }),
           incomplete: incomplete || (!!budget && !known),
           minimum,
           personalMinimum,

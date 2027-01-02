@@ -85,6 +85,17 @@ function setup(fault = "") {
   if (fault === "compact-overlap") rows.push(row(5, "turn/started", p, "overlapping"));
   if (fault === "fallback")
     rows.push(row(6, "provider/modelFallback", { ...p, fallbackModel: "gpt-6.1-terra" }));
+  if (fault.startsWith("child")) {
+    db.exec("UPDATE aq_events SET session='child-' || session");
+    if (fault === "child-fixed") db.exec("INSERT INTO aq_fixed_children SELECT id FROM aq_events");
+    if (fault === "child-sent") ledger.set("seq", 10);
+    rows.splice(0, 4,
+      row(1, "turn/started", p, "parent"),
+      row(2, "item/started", { ...p, item: { type: "toolCall", id: "launch", tool: "spawn_agent",
+        arguments: fault === "child-unknown" ? {} : { model: "gpt-6.2-sol" } } }, "parent"),
+      row(3, "turn/started", { ...p, parentToolCallId: "launch" }),
+    );
+  }
   if (fault === "hub") ledger.set("connection", {});
   const bb = {
     sdk: { threads: { events: { list: async () => rows.slice().reverse() } } },
@@ -131,3 +142,17 @@ it.each([
   expect(w.models.find((row) => row.model === "unknown")?.tokens ?? 0).toBe(missing);
   expect(w.models.find((row) => row.model === "gpt-6.3-astra")?.tokens).toBe(200 - missing);
 });
+
+it.each(["child", "child-unknown", "child-fixed", "child-sent"])(
+  "repairs only proven, never queued child events in place, once (%s)", async (scenario) => {
+    const { ledger, run } = setup(scenario);
+    const before = ledger.historyRevision;
+    await run();
+    await run();
+    expect(ledger.historyRevision).toBe(before + Number(scenario === "child"));
+    expect(ledger.windows()[0]).toMatchObject({
+      tokens: 100, models: [{ model: scenario === "child" ? "gpt-6.2-sol" : "unknown", tokens: 100 }],
+    });
+    expect(JSON.parse(ledger.db.prepare("SELECT state FROM qs_scan").pluck().get() as string).model).toBe("unknown");
+  },
+);

@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createHash } from "node:crypto";
+import { childLaunches, childResponse } from "./childModels.js";
 import { tokenCounts } from "./collector.js";
 import type { Ledger } from "./ledger.js";
 
@@ -9,6 +10,7 @@ const types = [
   "turn/started",
   "turn/input/accepted",
   "provider/modelFallback",
+  "thread/contextWindowUsage/updated",
   "thread/tokenUsage/updated",
   "turn/completed",
   "system/thread/interrupted",
@@ -71,6 +73,10 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
     if (stop.aborted || ledger.get("connection") || ledger.get("seq")) return;
     if (ledger.find(sub)?.policy.pool) continue;
     const ordered = [...rows.values()].sort((a, b) => a.seq - b.seq);
+    const launches = await childLaunches(bb, threadId, ordered, stop);
+    // The user may have linked a Hub while we were reading the launch.
+    if (stop.aborted || ledger.get("connection") || ledger.get("seq")) return;
+    if (ledger.find(sub)?.policy.pool) continue;
     const requests = new Map<string, { model: string; seq: number }>();
     const started = new Map<string, { seq: number; session: string }>();
     const accepted = new Map<string, Accepted>();
@@ -93,7 +99,24 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
         unsafe.add(turn);
       } else if (turn && row.type === "turn/started") {
         if (started.has(turn)) unsafe.add(turn);
-        started.set(turn, { seq: row.seq, session: row.data.providerThreadId });
+        const session = row.data.providerThreadId;
+        started.set(turn, { seq: row.seq, session });
+        const launch = launches.get(row.seq);
+        if (launch && (!launch.parentTurn || ended.has(launch.parentTurn) ||
+            started.get(launch.parentTurn)?.session !== session || unsafe.has(launch.parentTurn))) {
+          unsafe.add(turn);
+          continue;
+        }
+        if (launch?.model)
+          accepted.set(turn, { model: launch.model, session, turnId: turn, accepted: row.seq });
+      } else if (turn && row.type === "thread/contextWindowUsage/updated") {
+        const launch = launches.get(started.get(turn)?.seq ?? -1);
+        const model = launch && childResponse(row, launch);
+        if (model && launch) {
+          const previous = accepted.get(turn);
+          if (previous && previous.model !== model) unsafe.add(turn);
+          else if (!previous) accepted.set(turn, { model, session: launch.session, turnId: turn, accepted: row.seq });
+        }
       } else if (turn && row.type === "turn/input/accepted") {
         const request = requests.get(row.data.clientRequestId);
         const model = request?.model;
@@ -125,6 +148,7 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
       const change =
         db.prepare(`UPDATE aq_events SET model=? WHERE id=? AND threadId=? AND sub=? AND model='unknown'
         AND at=? AND session=? AND tokens=? AND input=? AND output=? AND cacheRead=? AND cacheWrite=? AND reasoning=?
+        AND NOT EXISTS(SELECT 1 FROM aq_fixed_children WHERE aq_fixed_children.id=aq_events.id)
         AND NOT EXISTS(SELECT 1 FROM aq_gaps WHERE aq_gaps.id=aq_events.id)`);
       for (const row of ordered) {
         if (row.type !== "thread/tokenUsage/updated" || row.scope.kind !== "turn") continue;
@@ -142,13 +166,14 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
         if (!row.data.tokenUsage?.last) continue;
         const c = tokenCounts(row.data.tokenUsage.last);
         if (!c.tokens) continue;
+        const child = launches.has(started.get(turnId)!.seq);
         const changed = change.run(
           match.model,
           id,
           threadId,
           sub,
           row.createdAt,
-          hashSession(threadId, match.session),
+          (child ? "child-" : "") + hashSession(threadId, match.session),
           c.tokens,
           c.input,
           c.output,
@@ -158,6 +183,9 @@ export async function recoverQueuedModels(bb: BbPluginApi, ledger: Ledger, signa
         ).changes;
         if (!changed) continue;
         ledger.historyRevision++;
+        // Children share the parent session hash. Never infer missing child
+        // rows from a range or rewrite the parent cursor.
+        if (child) continue;
         // BB compacts completed turns down to one retained token snapshot.
         // Only the accepted non-overlapping range can be filled in. Require
         // an exact cumulative match including cache and reasoning, and no gap.

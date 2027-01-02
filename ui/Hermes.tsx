@@ -77,7 +77,7 @@ export function HermesUsage({
 
 export function remoteNote(usage?: RemoteUsage) {
   if (!usage || (!usage.unpriced && !usage.awaitingCalibration)) return "";
-  return usage.awaitingCalibration ? "Waiting for local Codex calibration" : "Partial · unknown model";
+  return usage.awaitingCalibration ? "Waiting for local Codex calibration" : "Unknown model";
 }
 
 function connectionLabel(instance: HermesInstance, data: Dashboard, separate: boolean) {
@@ -141,7 +141,7 @@ export function HermesSettings({
   const panel = w && panelUsage({ w, now: data.now, hub });
   const last = panel?.saved;
   const estimateAt = last?.at ?? panel?.d.partialHermesAt;
-  const share = w && panel && hermesPlanShare({ w, now: data.now, hub, d: panel.d, saved: !!last });
+  const share = panel && hermesPlanShare(panel);
   const [name, setName] = useState("");
   const [pending, setPending] = useState<Pending>();
   const [confirm, setConfirm] = useState<string>();
@@ -284,8 +284,12 @@ export function HermesSettings({
                               " of plan" +
                               (estimateAt != null ? " · " + dateTime(estimateAt) : ""),
                           panel?.d.partialHermes != null
-                            ? "Partial estimate from verified local intervals · separate from the bar"
-                            : remoteNote(w.remoteUsage),
+                            ? [
+                                panel.d.hermesByPlan ? "Estimate at assumed plan rate" : "Estimate from verified local intervals",
+                                "separate from the bar",
+                                panel.d.hermesConflict && "Estimates exceed plan usage",
+                              ].filter(Boolean).join(" · ")
+                            : w.activityEstimate ? "Activity estimate" : remoteNote(w.remoteUsage),
                         ]
                           .filter(Boolean)
                           .join(" · ") || (instance.revoked ? "Unavailable" : "Waiting for estimate")}

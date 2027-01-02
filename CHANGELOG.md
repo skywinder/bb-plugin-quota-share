@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.11.19 — 2027-01-02
+
+- The Quota Share footer shows every selected period. Each name stays next to its percentage as the legend wraps. Hover over the timer for the reset date or open the dashboard for estimate markers and details.
+- The footer replaces the Provider Usage integration. If you used the old placement, open Quota Share at the bottom left. The navigation shortcut remains optional.
+- Shared Codex usage can now be estimated from reported model activity and changes in the provider meter. Linked Hermes counts once. Unmatched work can leave a gap or skew the split. These estimates never trigger a pause.
+- Missing prices keep the last usable percentage dated. Forked sessions and delegated work use additional checks to reduce duplicate counting. Opening details reuses the dashboard calculation.
+- Checkmarks, switches and primary buttons stay legible on translucent settings cards. Text status skips unused data and forecasts remain available with `status --json`.
+
+Update in place to keep settings and history. For shared activity estimates, update the Hub first, retaining its data volume, then update each BB client. Older clients can continue reporting but may rely on average model costs. Local use still works without a Hub.
+
+[Compare with 0.11.18](https://github.com/skywinder/bb-plugin-quota-share/compare/v0.11.18...v0.11.19)
+
+## 0.11.19-rc.8 — 2027-01-02
+
+- The compact view ends at the usage breakdown. Hover over the countdown for the exact reset time.
+- Estimates keep the ≈ sign without adding “partial” to names. The calculation and quota checks are unchanged.
+- Checkmarks, switches and primary button text stay visible on translucent settings cards.
+
+## 0.11.19-rc.7 — 2027-01-02
+
+- Quota Share now uses its own footer button and optional navigation entry. Users who had selected Provider Usage start with the button collapsed.
+- The dashboard and compact panel share one calculation for percentages, saved readings and partial estimates. Opening details reuses the result. Estimated shares still cannot trigger a pause.
+- Text status skips unused dashboard totals and model data. Forecasts remain available in `status --json`.
+
+## 0.11.19-rc.6 — 2027-01-02
+
+- Quota Share keeps each member’s last usable estimate and report time through a missing price. Hover over the dash or dated value to see why the current report has no percentage.
+- The Hub prefers a BB guest’s weighted subtotal for priced models. When using publisher rates it skips models without a match. Unknown work stays unassigned.
+- The Mac scan checks inherited fork counters against the parent. A tierless Codex step can contribute to a partial estimate when the exact reset and BB event agree. Pending child models no longer suppress verified Astra costs.
+
+## 0.11.19-rc.5 — 2027-01-02
+
+- A shared Codex week can show provisional personal percentages from matching provider readings even when individual reports have no price. Linked Hermes usage counts once inside its owner's share.
+- Both panels distinguish the starting activity estimate from later meter changes and flag a matching-model average for legacy devices. The last reading stays dated during a polling mismatch.
+- Activity estimates cannot change grants, pauses or the usage ledger.
+
+## 0.11.19-rc.3 — 2027-01-01
+
+- The panels flag separate estimates that exceed plan usage and show when the Hermes preview uses the assumed plan rate.
+- The Hub explains when an estimate exceeds the meter. The rail and dashboard retain partial labels across rounding differences.
+
+## 0.11.19-rc.2 — 2027-01-01
+
+- Verified Mac intervals can still show a partial personal estimate and a separate Hermes estimate after a gap in a cumulative counter. Missing intervals remain unassigned.
+- The Hub can show a partial subtotal for matching models when a child model is unknown. Neither this preview nor the local partial estimate affects allowances or pauses.
+- Both panels keep member caps visible without a current estimate. Codex child events use verified model evidence when available. BB-only estimates above the provider reading are withheld.
+
+## 0.11.19-rc.1 — 2027-01-01
+
+- The version beside **Usage** includes the release candidate number.
+- The dashboard shows **—** when a report has no usable estimate. A hollow dot marks the missing share. Confirmed zero usage still shows **0%**.
+- **Unassigned** labels the yellow-green part of the plan in the dashboard and shared footer. Its percentage includes any increase since a saved breakdown. Hover over a segment to see the same percentage as in the legend.
+
+This is a local plugin candidate. Quota calculations, automatic pauses, the Hub and Hermes are unchanged.
+
 ## 0.11.18 — 2026-12-31
 
 - Quota Share groups local automatic usage updates from the same page. In a test with three quota windows, 30 updates took 3 full recalculations instead of 34. Fixed budgets and saved rates still trigger a check for each event.

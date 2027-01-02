@@ -83,7 +83,27 @@ export function validateSync(payload) {
   if (Object.hasOwn(payload, 'reports')) {
     requireThat(Array.isArray(payload.reports) && payload.reports.length <= records.length, 'invalid_reports')
     for (const r of payload.reports) {
-      fields(r, ['pool','window','end','tokens','points','scale','meter','at','partial',...(Object.hasOwn(r ?? {},'reference') ? ['reference'] : [])])
+      fields(r, ['pool','window','end','tokens','points','scale','meter','at','partial',...['reference','activity'].filter(k=>Object.hasOwn(r ?? {},k))])
+      if (Object.hasOwn(r,'activity')) {
+        const a = r.activity
+        const validKey = k => typeof k === 'string' && /^[a-f0-9]{16}$/.test(k)
+        const positive = n => Number.isFinite(n) && n>0 && n<=1e12
+        fields(a,['signature','models','unpriced',...(Object.hasOwn(a ?? {},'agent') ? ['agent'] : [])])
+        requireThat(r.points === null && r.partial === true && validKey(a.signature) &&
+          Number.isSafeInteger(a.unpriced) && a.unpriced >= 0 && a.unpriced <= r.tokens &&
+          Array.isArray(a.models) && a.models.length && a.models.length <= 512,'invalid_activity')
+        if (Object.hasOwn(a,'agent')) {
+          fields(a.agent,['key','units'])
+          requireThat(validKey(a.agent.key) && positive(a.agent.units),'invalid_activity')
+        }
+        const names = new Set()
+        for (const x of a.models) {
+          fields(x,['model','tokens','units'])
+          requireThat(label(x.model,128) && !names.has(x.model) && positive(x.units) &&
+            Number.isSafeInteger(x.tokens) && x.tokens>0,'invalid_activity')
+          names.add(x.model)
+        }
+      }
       if (Object.hasOwn(r,'reference')) {
         requireThat(r.points === null && r.partial === true && Array.isArray(r.reference) &&
           r.reference.length && r.reference.length <= 512, 'invalid_reference')

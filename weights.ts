@@ -1,13 +1,5 @@
 import type { Policy, Stat } from "./types.js";
 
-// Display only. Keep the real model on cumulative counters, guard inputs
-// and calibration samples so a later verified label always wins.
-export function displayModel(provider: string, model: string) {
-  return provider === "codex" && ["unknown", "auto", "default", ""].includes(model.trim().toLowerCase())
-    ? "gpt-6.3-astra"
-    : model;
-}
-
 export type Rates = { input: number; output: number; cacheRead: number; cacheWrite: number };
 type Counts = Pick<Stat, "model" | keyof Rates>;
 

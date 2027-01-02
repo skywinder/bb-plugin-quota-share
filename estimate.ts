@@ -62,7 +62,6 @@ export function localReading(
 ): { used: number; points?: Map<number, number> } | undefined {
   const { meterCosts, total, asOf, end, mac } = w;
   if (
-    !meterCosts ||
     !asOf ||
     !end ||
     asOf < w.start ||
@@ -78,7 +77,10 @@ export function localReading(
     (mac && (!mac.checkedAt || mac.checkedAt !== asOf))
   )
     return;
-  if (!meterCosts.size) {
+  if (!meterCosts?.size) {
+    // A missing map is normal on BB-only windows, but not evidence that a
+    // configured desktop scan has completed. Never fill a calibration gap.
+    if (!meterCosts && (mac || w.policy.shareCalibrated || w.policy.includeDesktop)) return;
     // Without per-step readings, only show an unclipped plan estimate.
     if (fallback && fallback.used > 0 && fallback.used < total) return { used: fallback.used };
     return;
@@ -104,6 +106,9 @@ export function bandShare(
   // usage can lower observed cost per point, so keep the plan rate as a floor.
   const samples: number[] = [];
   for (const [k, cost] of meterCosts) {
+    // A native step can precede the next provider poll by one tick.
+    // It cannot invalidate older completed bands in the display subtotal.
+    if (gaps && k > total && k <= total + 1) continue;
     if (k > total) return;
     if (gaps?.unlocated || gaps?.incomplete.has(k)) continue;
     if (k + 1 <= total && meterCosts.has(k - 1) && meterCosts.has(k + 1)) samples.push(cost);
@@ -300,6 +305,10 @@ export function autoEstimate(
   // Positive local work and a still-zero provider meter give no
   // attributable share yet. Never claim a measured zero or stop on it.
   if (cost > 0 && total === 0) return null;
+  // A pooled BB-only client has no bands to justify capping its model cost
+  // at the whole plan reading. Withhold both the price and its contributions.
+  // A calibrated Mac still needs the cost mix to price verified intervals.
+  if (w.provider === "codex" && w.policy.pool && !w.mac && cost / rate > total) return null;
   const used = Math.min(total, cost / rate);
   for (const model of Object.keys(byModel)) byModel[model] = cost ? (byModel[model] * used) / cost : 0;
   return {

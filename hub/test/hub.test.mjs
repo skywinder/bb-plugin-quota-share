@@ -640,7 +640,7 @@ test('HTTPS: join, sync, revocation and scoped owner invites only', async t => {
   assert.equal((await post('/v1/plan',config,joined.token))[0],404)
   assert.equal((await post('/v1/sync',{records:[]}))[0],401)
   assert.equal((await post('/v1/sync',{records:[],member:'friend'},joined.token))[0],400)
-  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],catalogV1:true,matchV1:true,contacts:[],weightedV1:true,roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
+  assert.deepEqual(await post('/v1/sync',{records:[]},joined.token),[200,{member:'test',device:'new',windows:[],catalogV1:true,matchV1:true,activityV1:true,contacts:[],weightedV1:true,roster:[],receipt:{accepted:0,expired:0,excluded:0,outdated:0}}])
   hub.revoke('test','new')
   assert.equal((await post('/v1/sync',{records:[]},joined.token))[0],401)
 })
@@ -890,7 +890,39 @@ test('snapshot estimates gaps using only fresh matching publisher models, never 
   advance(120001)
   assert.equal(read(guest).members[0].projected,undefined)
   hub.sync(desktop,owner)
-  assert.equal(read(body([...guest.records,record(null,1,1,week,'other')],null)).members[0].projected,undefined)
+  const subset = read(body([...guest.records,record(null,1,1,week,'other')],null)).members[0]
+  assert.equal(subset.projected,true)
+  assert.equal(subset.partialEstimate,true)
+  assert.equal(subset.independent,6.7)
+  assert.equal(subset.used,null)
+})
+
+test('a missing child model keeps the matched subtotal partial on both devices without assigning the gap', t => {
+  const {hub, desktop, mac, advance} = setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:70,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}}})
+  const report = { ...week, points:null, meter:25, at:start, scale:'a'.repeat(16), partial:true }
+  const owner = {records:[record(null,800)],catalog:[{pool:'codex',provider:'codex'}],
+    reports:[{...report,tokens:800,reference:[{model:'m1',tokens:400,points:8}]}]}
+  const guest = {records:[record(null,200),record(null,900,1,week,'unknown')],
+    reports:[{...report,tokens:1100}]}
+  hub.sync(desktop,owner)
+  const read = () => find(hub.sync(mac,guest))
+  const view = read()
+  assert.equal(view.split,'waiting')
+  assert.deepEqual(view.members.map(m=>[m.used,m.independent,m.partialEstimate]),[[null,4,true],[null,8,true]])
+  assert.equal(view.members[0].assumedAstra,undefined)
+  assert.deepEqual(find(hub.sync(desktop,owner)).members,view.members)
+  assert.equal(hub.spent([week.pool,week.window,week.end],'friend'),null)
+  assert.throws(()=>hub.rebalance(week,'friend'),/known_usage/)
+  guest.records[0] = record(null,1600,2)
+  guest.reports[0].tokens = 2500
+  const high = read()
+  assert.deepEqual(high.members.map(m=>[m.used,m.independent,m.overMeter]),
+    [[null,undefined,true],[null,8,undefined]])
+  assert.equal(find(hub.sync(desktop,owner)).members[0].overMeter,true)
+  advance(121000)
+  assert.equal(read().members[0].independent,undefined)
+  assert.equal(read().members[0].overMeter,undefined)
 })
 
 test('publisher can report verified model subtotals while both complete estimates are missing', t => {
@@ -967,7 +999,7 @@ test('mixed-version reports keep separate current estimates when the publisher c
   assert.deepEqual(find(hub.sync(desktop,missing)).members.map(m=>m.independent),[undefined,undefined])
 })
 
-for (const label of ['unknown','auto','default','gpt-6.3-astra']) test('reverse-link Astra preview preserves label and marks assumptions: '+label, t => {
+for (const label of ['unknown','auto','default','inherit','gpt-6.3-astra']) test('reverse-link preview needs a matching named model: '+label, t => {
   const {hub,desktop,mac} = setup(t,{HUB_ADMIN:'me/desktop'})
   const {pool,code} = hub.offer(mac,{pool:null,member:'me'})
   const catalog = [{pool,provider:'codex'}]
@@ -983,13 +1015,17 @@ for (const label of ['unknown','auto','default','gpt-6.3-astra']) test('reverse-
   })
   hub.sync(mac,{...packet(800,astra,[{model:astra,tokens:400,points:12}]),catalog})
   const read = () => find(hub.sync(desktop,packet(200,label,[{model:astra,tokens:100,points:1}])),key)
-  const guest = read().members.find(m=>m.member==='me')
-  assert.equal(guest.independent,6)
-  assert.equal(guest.projected,true)
+  const view = read()
+  const guest = view.members.find(m=>m.member==='me')
+  const publisher = view.members.find(m=>m.member!=='me')
+  assert.equal(publisher.independent,12)
+  assert.equal(publisher.partialEstimate,true)
+  assert.equal(guest.independent,label === astra ? 6 : undefined)
+  assert.equal(guest.projected,label === astra ? true : undefined)
   assert.equal(guest.used,null)
-  assert.equal(guest.assumedAstra,label === astra ? undefined : true)
+  assert.equal(guest.assumedAstra,undefined)
   assert.deepEqual(guest.models,[{model:label,tokens:200}])
-  assert.equal(read().members.find(m=>m.member==='me').independent,6)
+  assert.equal(read().members.find(m=>m.member==='me').independent,guest.independent)
   hub.sync(mac,packet(800,astra))
   assert.equal(read().members.find(m=>m.member==='me').projected,undefined)
 })
@@ -1143,4 +1179,76 @@ for (const reversed of [false,true]) test('a third unpriced poll cannot lower th
     assert.equal(w.members.find(m=>m.member===(reversed?'friend':'me')).independent,45)
     assert.ok(w.members.every(m=>m.used===null))
   }
+})
+
+test('activity follows only new work between equal meter readings, survives restart and never grants quota', t => {
+  const state = setup(t,{HUB_ADMIN:'me/desktop'})
+  const {desktop,mac,advance} = state
+  state.hub.plan('codex',{me:{cap:70,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}}})
+  const key='c'.repeat(16)
+  const report = { ...week, points:null, meter:20, at:start, scale:key, partial:true }
+  const owner = (tokens,units,remote=2,seq=1) => ({
+    records:[record(null,tokens,seq)],catalog:[{pool:'codex',provider:'codex'}],
+    reports:[{...report,tokens,activity:{signature:key,unpriced:0,models:[{model:'m1',tokens,units}],agent:{key,units:remote}}}]
+  })
+  const peer = (tokens,seq=1,missing=10) => ({
+    records:[record(null,tokens,seq),record(null,missing,seq,week,'unknown')],
+    reports:[{...report,tokens:tokens+missing}]
+  })
+  const read = (device,packet) => find(state.hub.sync(device,packet))
+  const shares = w => w.members.map(m=>m.independent)
+  read(desktop,owner(300,6))
+  const first = read(mac,peer(100))
+  assert.deepEqual(first.activity,{meter:20,observed:0,proxy:true})
+  assert.deepEqual(shares(first),[4,16])
+  assert.equal(first.split,'waiting')
+  assert.ok(first.members.every(m=>m.used===null && m.partialEstimate))
+  assert.equal(first.members[0].projected,true)
+  assert.equal(JSON.stringify(first).includes('units'),false)
+  assert.equal(read(desktop,owner(300,6)).activity.hermes,4)
+  assert.deepEqual(shares(read(mac,peer(200,2))),[4,16])
+  state.restart()
+  advance(10000)
+  report.at+=10000
+  report.meter=24
+  assert.equal(read(desktop,owner(400,8,2,2)).activity,undefined)
+  const step = read(mac,peer(200,2))
+  assert.deepEqual(shares(step),[6,18])
+  assert.equal(step.activity.observed,4)
+  assert.deepEqual(shares(read(mac,peer(200,2))),[6,18])
+  report.meter=25
+  read(mac,peer(200,2))
+  const unchanged = read(desktop,owner(400,8,2,2))
+  assert.deepEqual(shares(unchanged),[6,18])
+  assert.equal(unchanged.activity.observed,4)
+  report.meter=27
+  read(mac,peer(210,3,20))
+  assert.deepEqual(shares(read(desktop,owner(400,8,2,2))),[6,18])
+  report.meter=28
+  read(mac,peer(210,3,20))
+  const updated = read(desktop,owner(400,8,3,3))
+  assert.equal(updated.activity.hermes,5)
+  assert.deepEqual(shares(updated),[6,19])
+  assert.equal(state.hub.spent([week.pool,week.window,week.end],'friend'),null)
+  assert.throws(()=>state.hub.rebalance(week,'friend'),/known_usage/)
+  advance(121000)
+  assert.equal(read(mac,peer(210,3,20)).activity,undefined)
+})
+
+test('activity uses direct compatible weights before proxy, rejecting malformed and stale evidence', t => {
+  const {hub,desktop,mac} = setup(t,{HUB_ADMIN:'me/desktop'})
+  hub.plan('codex',{me:{cap:70,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}}})
+  const upload = (units, signature='b'.repeat(16)) => ({
+    records:[record(null,100)],reports:[{...week,points:null,tokens:100,scale:'a'.repeat(16),meter:16,at:start,partial:true,
+      activity:{signature,models:[{model:'m1',tokens:100,units}],unpriced:0}}]
+  })
+  hub.sync(desktop,{...upload(3),catalog:[{pool:'codex',provider:'codex'}]})
+  assert.throws(()=>hub.sync(mac,upload(-1)),/invalid_activity/)
+  assert.equal(find(hub.sync(mac,upload(1,'a'.repeat(16)))).activity,undefined)
+  const direct=find(hub.sync(mac,upload(1)))
+  assert.equal(direct.activity.proxy,false)
+  assert.deepEqual(direct.members.map(m=>m.independent),[4,12])
+  const off=upload(3)
+  delete off.reports[0].activity
+  assert.equal(find(hub.sync(desktop,off)).activity,undefined)
 })

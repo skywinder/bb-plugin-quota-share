@@ -23,7 +23,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/plugin-sdk/testing";
 import { DEFAULT_POLICY, Ledger, subKey } from "../ledger.js";
 import { Guard } from "../guard.js";
-import { modelPanel, panelReading, partialHermesReading, withInsights } from "../insights.js";
+import { activityPanel, modelPanel, panelReading, partialHermesReading, withInsights } from "../insights.js";
 import { history } from "../history.js";
 import { Peer } from "../sync.js";
 import type { SharedRecord, SharedWindow } from "../types.js";
@@ -616,7 +616,7 @@ it("separates owner BB+Desktop, guest BB and outside activity, applying a person
     const t = Date.now();
     const w = withInsights(ledger, ledger.windows(t, "owner")[0]);
     const props = { w, now: t, hub: p.connection() };
-    const text = renderToStaticMarkup(createElement(Distribution, { d: distribution(props), ...props }))
+    const text = renderToStaticMarkup(createElement(Distribution, { panel: panelUsage(props), ...props }))
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -885,6 +885,43 @@ it("retains interval counters without claiming a zero when only Hermes worked", 
   expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
 });
 
+it("keeps verified intervals, a model reference and Hermes when a counter prefix is missing", async () => {
+  const { ledger, peer, id, read, file, packets, poll } = await withHermes();
+  peer.bindHermes(id, key);
+  // The last step is valid, but its cumulative predecessor is unobserved.
+  const path = file("prefix", events(now - 3200, 100000, "composer", { total: 700000, meter: 3 }));
+  ledger.ingest({
+    ...meta, at: now - 1100, id: "gap", threadId: "gap", model: "unknown", incomplete: true,
+    tokens: 1000, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  for (let i = 0; i < 2; i++) {
+    await ledger.desktop.refresh();
+    await peer.sync();
+    const w = read(now);
+    expect(w.mac).toMatchObject({ status: "partial", counterGaps: 1 });
+    expect(w.meterCosts?.size).toBe(0);
+    expect(w).toMatchObject({ split: "waiting", incomplete: true, personalUsed: null, blocked: false });
+    const panel = panelReading(ledger, w, undefined, "owner");
+    expect(panel).toMatchObject({ partialLocal: true, localEstimate: 1.75 });
+    expect(w.verifiedCosts?.incomplete.has(3)).toBe(true);
+    expect(w.verifiedCosts?.unlocated).toBe(true);
+    expect(w.remoteUsage?.preview?.hermes).toBeCloseTo(1.5 * (10 + 0.005 + 0.000002) / 102, 8);
+    expect(packets.at(-1)).toMatchObject({ reports: [{
+      points: null, partial: true, reference: [{ model, points: 1.75, tokens: 10300000 }],
+    }] });
+    expect(panelUsage({ w: panel, now: Date.now(), hub: peer.connection() }).d)
+      .toMatchObject({ me: 1.75, partialHermes: w.remoteUsage!.preview!.hermes, others: null });
+  }
+  unlinkSync(path);
+  poll(now + 100, end, 6);
+  await ledger.desktop.refresh();
+  const after = read(now + 100);
+  // Rotation preserves historical counters without including the vanished
+  // file in a newly verified display subtotal.
+  expect(after.meterCosts?.size).toBe(0);
+  expect(panelReading(ledger, after, undefined, "owner").localEstimate).toBeCloseTo(1.5);
+});
+
 it("prices Hermes independently from completed Mac intervals without modifying the submitted amounts", async () => {
   const { ledger, peer, id, read, file, packets, hub, token, native } = await withHermes();
   peer.bindHermes(id, key);
@@ -917,9 +954,9 @@ it("prices Hermes independently from completed Mac intervals without modifying t
   expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
   expect(JSON.stringify(packets)).not.toMatch(/"preview"|"partialHermes"|"remoteUsage"/);
   const current = { w, now: Date.now(), hub: peer.connection() };
-  const d = panelUsage(current).d;
-  expect(d).toMatchObject({ me: 1.5, partialHermes: preview.hermes, others: null });
-  expect(hermesPlanShare({ ...current, d })).toBe(preview.hermes);
+  const panelView = panelUsage(current);
+  expect(panelView.d).toMatchObject({ me: 1.5, partialHermes: preview.hermes, others: null });
+  expect(hermesPlanShare(panelView)).toBe(preview.hermes);
   const delayed = (ms: number) => ({ ...w.remoteUsage!, preview: { ...preview, at: now - ms } });
   expect(panelUsage({ ...current, w: { ...w, remoteUsage: delayed(121000) } }).d.partialHermes).toBeUndefined();
   expect(hermesEstimate(current)).toBeUndefined();
@@ -973,6 +1010,42 @@ it("still reads the Hermes period when a delegated BB step is withheld from the 
   expect(d.hermesEstimate).toBeUndefined();
 });
 
+it("refreshes the Hermes preview after a new session starts with a missing prefix and no plan", async () => {
+  const { ledger, file, native, peer, id, packets, read, hub, token } = await withHermes();
+  peer.bindHermes(id, key);
+  // The cumulative counter starts ahead of the first visible step.
+  // Its reset matches, but there is no plan, so the step cannot be priced.
+  file("no-plan", events(now - 500, 100, null, { total: 400, plan: "", meter: 6 }), "bb");
+  native.prepare("UPDATE threads SET created_at_ms=? WHERE id='no-plan'").run(now - 1600);
+  ledger.ingest({
+    ...meta, at: now - 1100, id: "unknown-step", threadId: "gap", model: "unknown", incomplete: true,
+    tokens: 1000, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  const sample = async () => {
+    await ledger.desktop.refresh();
+    await peer.sync();
+    const w = panelReading(ledger, read(now), undefined, "owner");
+    expect(w.mac).toMatchObject({ status: "partial", counterGaps: 1 });
+    expect(w.remoteUsage).toMatchObject({ awaitingCalibration: true, unpriced: false });
+    expect(w.localEstimate).toBeCloseTo(1.5);
+    expect(w.personalUsed).toBeNull();
+    expect(w.blocked).toBe(false);
+    expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
+    expect(JSON.stringify(packets.at(-1))).not.toMatch(/"preview"|"partialHermes"|"remoteUsage"/);
+    const { d } = panelUsage({ w, now: Date.now(), hub: peer.connection() });
+    expect(d.partialHermes).toBe(w.remoteUsage!.preview?.hermes);
+    expect(d.hermesEstimate).toBeUndefined();
+    return d.partialHermes;
+  };
+  const first = await sample();
+  expect(first).toBeCloseTo(1.5 * (10 + 0.005 + 0.000002) / 102, 8);
+  hub.hermes.upload(token, { events: [{
+    id: "7".repeat(64), provider: "openai-codex", model, kind: "main", at: now - 100,
+    input: 1000000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  }] });
+  expect(await sample()).toBeCloseTo(first! + 1.5 * 10 / 102, 8);
+});
+
 it("excludes incomplete and open bands from the Hermes sample and never guesses a zero", async () => {
   const { peer, read, id } = await withHermes();
   peer.bindHermes(id, key);
@@ -984,6 +1057,8 @@ it("excludes incomplete and open bands from the Hermes sample and never guesses 
     ...w, verifiedCosts: { ...w.verifiedCosts!, incomplete: new Set(bands) },
   });
   expect(partialHermesReading(sample(1), "Pro", 1)?.hermes).toBeCloseTo(0.25);
+  expect(partialHermesReading(sample(1), "Pro", 1)?.byPlan).toBe(true);
+  expect(partialHermesReading(sample(), "Pro", 1)?.byPlan).toBeUndefined();
   expect(partialHermesReading(sample(1, 5), "Pro", 1)).toBeUndefined();
   expect(partialHermesReading(sample(), "Pro", 0)).toBeUndefined();
   expect(partialHermesReading(sample(), "Pro", 1e6)).toBeUndefined();
@@ -1576,20 +1651,20 @@ it.each(["never", "expired", "online", "revoked", "no charge"])(
     await peer.sync();
     const w = read(Date.now());
     const props = { w, now: Date.now(), hub: peer.connection() };
-    const view = { ...props, d: distribution(props) };
+    const view = { ...props, panel: panelUsage(props) };
     expect(packets.at(-1)).toMatchObject({
       reports: [{ points: 1.5, partial: !confirmed }],
     });
     expect(w.blocked).toBe(false);
     expect(w.remoteUsage?.tokens).toBe(confirmed ? 100 : 0);
     expect(w.remoteUsage?.estimate).toBe(confirmed ? 0 : undefined);
-    expect(hermesPlanShare(view)).toBe(confirmed ? 0 : undefined);
+    expect(hermesPlanShare(view.panel)).toBe(confirmed ? 0 : undefined);
     const saved = ledger.list<SharedWindow>("hubwin:")[0].savedSplit;
     expect(saved?.hermesZeroConfirmed).toBe(confirmed ? true : undefined);
     const text = renderToStaticMarkup(createElement(Distribution, view))
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ");
-    expect(text).toContain(confirmed ? "Hermes 0%" : "Hermes Pending");
+    expect(text).toContain(confirmed ? "Hermes 0%" : "Hermes —");
     if (confirmed) {
       // The request starts with the old online roster. Its response is the
       // first time BB sees revocation and must not confirm another zero.
@@ -2233,6 +2308,14 @@ it("keeps BB-only child counters stable when rejoining the same pool with Mac tr
   await peer.sync();
   expect(uploaded().find((r) => r.model === "unknown")?.tokens).toBe(1234);
   expect(uploaded().reduce((n, r) => n + r.tokens, 0)).toBe(read(now).tokens);
+  // A repeated scan and retry cannot reclassify a frozen row or add a
+  // second model counter for the matched step.
+  await ledger.desktop.refresh();
+  await peer.sync();
+  expect(ledger.db.prepare("SELECT COUNT(*) FROM aq_fixed_children WHERE id='late-child'").pluck().get()).toBe(1);
+  expect(ledger.db.prepare("SELECT model FROM aq_events WHERE id='late-child'").pluck().get()).toBe("unknown");
+  expect(uploaded().find((r) => r.model === "unknown")?.tokens).toBe(1234);
+  expect(uploaded().reduce((n, r) => n + r.tokens, 0)).toBe(read(now).tokens);
 });
 
 it("does not guess between identical candidates in the extended delivery window", async () => {
@@ -2265,4 +2348,159 @@ it("uses both nearby BB events even when the shortest pair would strand the firs
   await ledger.desktop.refresh();
   expect(view().tokens).toBe(200);
   expect(view().mac).toMatchObject({ matchedTokens: 200, beforeInstall: 0, skipped: 0 });
+});
+
+it("uses dated activity for a missing plan with a legacy peer and a linked agent only in the panels", async () => {
+  const { ledger, peer, id, packets, read, hub, friend, record } = await withHermes();
+  peer.bindHermes(id, key);
+  ledger.ingest({
+    ...meta, at: now - 1100, id: "no-price", threadId: "gap", model: "unknown", incomplete: true,
+    tokens: 1000, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  record(now + 50, 500000, "post-poll");
+  await ledger.desktop.refresh();
+  await peer.sync();
+  const packet = packets.at(-1) as { reports: Array<{
+    pool: string; window: string; end: number; scale: string;
+    activity: { models: Array<{ model: string; tokens: number; units: number }>; agent: { units: number } };
+  }> };
+  const r = packet.reports[0];
+  expect(r).toMatchObject({ partial: true, points: null, activity: { agent: { units: expect.any(Number) } } });
+  expect(r.activity.models.map(x => x.model)).toEqual([model]);
+  expect(r.activity.models[0].tokens).toBe(12_200_000);
+  const target = { pool: r.pool, window: r.window, end: r.end };
+  const raw = hub.sync(friend, {
+    records: [{ ...target, model, used: null, seq: 1, tokens: 1220000 }],
+    reports: [{ ...target, scale: r.scale, at: now, meter: 6, points: null, partial: false, tokens: 1220000 }],
+  }).windows[0];
+  expect(raw.activity).toEqual({ observed: 0, proxy: true, meter: 6 });
+  await peer.sync();
+  const stored = ledger.list<SharedWindow>("hubwin:")[0];
+  const live = read(now + 100);
+  expect(live.members.every(m => m.used == null && m.independent == null)).toBe(true);
+  const connection = peer.connection()!;
+  const panel = activityPanel(live, stored, connection, now+100)!;
+  expect(panel).toMatchObject({ activityEstimate: { proxy: true }, partialLocal: true, personalUsed: null, blocked: false });
+  const d = panelUsage({ w: panel, now: now + 100, hub: connection }).d;
+  expect(d.hermesEstimate).toBeGreaterThan(0);
+  expect(d.partialHermes).toBeUndefined();
+  expect(d.me! + d.peers[0].used!).toBeCloseTo(6);
+  expect(d.peers[0].used).toBeCloseTo(panel.localEstimate! / 10);
+  expect(d.peers[0].used).toBe(raw.members.find((m: { member: string })=>m.member==="friend").independent);
+  expect(activityPanel(live, stored, connection, now+130000)).toBeUndefined();
+  expect(activityPanel({ ...live, total: 7 }, stored, connection, now+100)).toBeUndefined();
+  expect(activityPanel(live, stored, { ...connection, reportsEnabled: false }, now+100)).toBeUndefined();
+  expect(activityPanel(live, stored, { ...connection, hermesQuota: undefined }, now+100)).toBeUndefined();
+  hub.sync(friend, {
+    records: [{ ...target, model, used: null, seq: 2, tokens: 1320000 }],
+    reports: [{ ...target, scale: r.scale, at: now, meter: 7, points: null, partial: false, tokens: 1320000 }],
+  });
+  await peer.sync();
+  const skew = ledger.list<SharedWindow>("hubwin:")[0];
+  expect(skew.activity).toBeUndefined();
+  expect(skew.lastActivity).toMatchObject({ at: now, total: 6, activity: { hermes: d.hermesEstimate } });
+  const fallback = panelUsage({ w: { ...live, localEstimate: undefined, savedSplit: skew.lastActivity },
+    hub: connection, now: now+100 });
+  expect(fallback.saved?.at).toBe(now);
+  expect(fallback.d.hermesEstimate).toBe(d.hermesEstimate);
+});
+
+it.each(["verified", "different categories", "different account", "no parent"])(
+  "separates an inherited counter from a real first-step gap (%s)", async (variant) => {
+    const { file, native, ledger, db, view } = setup();
+    const at = now - 4000;
+    const cost = (time: number, step: number, total: number, cache: number) =>
+      events(time, step, null, { total, meter: 3 }).replace(
+        '"total_token_usage":{"total_tokens":' + total + '}',
+        JSON.stringify({ total_token_usage: { total_tokens: total, input_tokens: total,
+          cached_input_tokens: cache, output_tokens: 0 } }).slice(1, -1),
+      );
+    if (variant !== "no parent") {
+      file("original", cost(now - week, 500, 500, variant === "different categories" ? 1 : 0),
+        "bb", variant === "different account" ? "other" : account);
+      native.prepare("UPDATE threads SET updated_at=? WHERE id='original'").run((now - week) / 1000);
+    }
+    const path = file("child", cost(at, 100, 600, 0), "bb");
+    writeFileSync(path, readFileSync(path, "utf8").replace('"id":"child"', '"id":"child","forked_from_id":"original"'));
+    native.prepare("UPDATE threads SET created_at_ms=? WHERE id='child'").run(at - 1000);
+    db.prepare("INSERT INTO qs_scan VALUES(?,?)").run("fork", JSON.stringify({ providerThreadId: "child" }));
+    const session = createHash("sha256").update(JSON.stringify(["fork", "child"])).digest("hex").slice(0, 16);
+    ledger.ingest({ ...meta, model, id: "first", threadId: "fork", session, at, incomplete: true,
+      input: 100, output: 0, tokens: 100, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+    for (let i = 0; i < 2; i++) {
+      await ledger.desktop.refresh();
+      const w = view();
+      expect(w.tokens).toBe(10e6 + 100);
+      expect(w.mac?.counterGaps).toBe(variant === "verified" ? 0 : 1);
+      expect(w.gapCount ?? 0).toBe(variant === "verified" ? 0 : 1);
+      expect(w.mac?.inheritedGaps ?? 0).toBe(variant === "verified" ? 1 : 0);
+      expect(db.prepare("SELECT count(*) FROM aq_gaps").pluck().get()).toBe(1);
+    }
+  },
+);
+
+it.each(["verified", "different plan", "wrong reset", "wrong session", "wrong model"])(
+  "recovers a tierless Codex meter only for an exact BB match (%s)", async (variant) => {
+    const { ledger, path, record, peer, read, packets } = await sharedBands(true);
+    ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+    const at = now - 1200;
+    const raw = events(at, 100000, null, {
+      model: variant === "wrong model" ? "gpt-6.2-sol" : model, total: 10100000, meter: 3,
+      end: variant === "wrong reset" ? end + 1000 : end,
+    });
+    appendFileSync(path, variant === "different plan" ? raw.replace('"pro"', '"plus"') :
+      raw.replace('"plan_type":"pro"', '"plan_type":null'));
+    record(at, 100000, variant === "wrong session" ? "other" : "bb-sess");
+    await ledger.desktop.refresh();
+    await peer.sync();
+    const w = read(now);
+    const panel = panelReading(ledger, w, undefined, "owner");
+    expect(panel.localEstimate).toBeCloseTo(variant === "verified" ? 1.75 : 1.5);
+    expect(w.tokens).toBe(14300000);
+    expect(w.meterCosts?.has(3)).toBe(false);
+    expect(w.blocked).toBe(false);
+    if (variant === "verified") expect(packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true }] });
+  },
+);
+
+it("keeps a dated guest subtotal across an over-meter report while a child is pending", async () => {
+  const { ledger, read, peer, packets, hub, friend, openPeer, poll } = await sharedBands(true);
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  ledger.ingest({ ...meta, id: "pending", model: "unknown", threadId: "thread",
+    session: "child-" + hash("bb-sess"), at: now - 500, tokens: 100, input: 100,
+    cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 });
+  await ledger.desktop.refresh();
+  await peer.sync();
+  expect(packets.at(-1)).toMatchObject({ reports: [{ partial: true, points: null,
+    reference: [{ model, tokens: 10200000, points: 1.5 }] }] });
+  const { reports: [report] } = packets.at(-1) as { reports: [{ scale: string }] };
+  const send = (tokens: number, seq: number) => {
+    const period = { pool: "codex", window: "Weekly limit", end };
+    const record = { ...period, used: null, seq };
+    hub.sync(friend, {
+      records: [{ ...record, model, tokens }, { ...record, model: "unknown", tokens: 4000 },
+        { ...record, model: "other-unpriced", tokens: 2000 }],
+      // One point apart allows model prices but no activity split.
+      reports: [{ ...period, tokens: tokens + 6000, scale: report.scale, meter: 5,
+        at: Date.now(), points: null, partial: false }],
+    });
+  };
+  const at = Date.now();
+  send(3400000, 1);
+  await peer.sync();
+  const guest = () => read(Date.now()).members.find((m) => m.member === "friend")!;
+  expect(guest()).toMatchObject({ used: null, independent: expect.closeTo(0.5), projected: true, partialEstimate: true,
+    lastEstimate: { used: expect.closeTo(0.5), partial: true, total: 6, at } });
+  vi.setSystemTime(at + 1000);
+  send(51000000, 2);
+  const restarted = openPeer();
+  await restarted.sync();
+  expect(guest().independent).toBeUndefined();
+  expect(guest()).toMatchObject({ used: null, overMeter: true, lastEstimate: { used: expect.closeTo(0.5), at } });
+  expect(JSON.stringify(packets)).not.toMatch(/lastEstimate/);
+  expect(read(Date.now())).toMatchObject({ blocked: false, personalUsed: null });
+  poll(Date.now(), end, 4);
+  await ledger.desktop.refresh();
+  await restarted.sync();
+  expect(guest().lastEstimate).toBeUndefined();
 });

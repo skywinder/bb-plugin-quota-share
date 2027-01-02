@@ -2,6 +2,7 @@ import { createFakePluginHost, makeMessageDispatchHookContext } from "@get-bb/pl
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import * as pricing from "../distribution.js";
 import { DEFAULT_POLICY, Ledger, STALE_MS, subKey, windowKey } from "../ledger.js";
 import plugin from "../server.js";
 import { Peer } from "../sync.js";
@@ -235,6 +236,20 @@ it("exposes only a pause count and a connection warning, and retains the device 
   const full = (await harness.callRpc("dashboard")) as Dashboard;
   expect(full.windows[0]).toMatchObject({ allowance: 25, used: 25 });
   expect(JSON.stringify(result)).not.toContain("private-");
+});
+
+it("skips dashboard totals and forecasting on text status", async () => {
+  const { bb, harness } = fixture();
+  await plugin(bb);
+  const unassigned = vi.spyOn(Ledger.prototype, "unassigned");
+  const forecast = vi.spyOn(insights, "forecast");
+  expect((await harness.runCli(["status"])).exitCode).toBe(0);
+  expect(unassigned).not.toHaveBeenCalled();
+  expect(forecast).not.toHaveBeenCalled();
+  const result = await harness.runCli(["status", "--json"]);
+  expect(result.exitCode).toBe(0);
+  expect(unassigned).toHaveBeenCalledTimes(1);
+  expect(forecast).toHaveBeenCalledTimes(JSON.parse(result.stdout).windows.length);
 });
 
 it("marks incomplete Desktop snapshots without exporting local diagnostics", async () => {
@@ -952,7 +967,7 @@ it.each([
   },
 );
 
-it("recovers the last shared bar after restart without reusing it for pauses or leaking IDs", async () => {
+it.each([false, true])("recovers the last shared bar without affecting pauses or leaking IDs (cached meter %s)", async (cached) => {
   const { bb, harness, ledger, read, now } = fixture();
   ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });
   const w = ledger.windows(now)[0];
@@ -981,10 +996,12 @@ it("recovers the last shared bar after restart without reusing it for pauses or 
     ],
     savedSplit: { at: now - 40000, total: 75, shares: [55, 5] },
   });
+  if (cached) vi.spyOn(insights, "panelReading").mockImplementation((_ledger, row) =>
+    row.id === w.id ? { ...row, total: 75, latestTotal: 78 } : row);
   await plugin(bb);
   const dash = (await harness.callRpc("dashboard")) as Dashboard;
   expect(dash.windows[0]).toMatchObject({
-    total: 78,
+    total: cached ? 75 : 78,
     personalUsed: null,
     blocked: false,
     savedSplit: { total: 75 },
@@ -1001,7 +1018,13 @@ it("recovers the last shared bar after restart without reusing it for pauses or 
   });
   expect(JSON.stringify(rail)).not.toMatch(/private-|savedSplit/);
   vi.setSystemTime(now + STALE_MS + 1);
-  expect((await read()).windows[0]).toMatchObject({ me: 55, others: 15, stale: true });
+  const stale = (await read()).windows[0];
+  expect(stale).toMatchObject({ total: 75, me: 55, others: 15, stale: true });
+  expect(stale.latestTotal).toBeUndefined();
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  const { reading } = pricing.panelUsage({ w: data.windows[0], now: data.now, hub: data.hub });
+  expect(reading.total).toBe(75);
+  expect(reading.latestTotal).toBeUndefined();
   vi.setSystemTime(w.end!);
   expect((await read()).windows[0].savedAt).toBeUndefined();
 });
@@ -1087,7 +1110,7 @@ it.each([false, true])("normalizes the same bar on both panels across provider p
     data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
   }));
   const renderCompact = (row: typeof rail) => renderToStaticMarkup(createElement(UsageGrid, {
-    windows: [row], now: compact.now, onSelect: () => {}, folded: true,
+    windows: [row], now: compact.now, onSelect: () => {},
   }));
   const beforeReports = {
     ...dashboard, windows: dashboard.windows.map((row) => row.id === w.id ? { ...row, asOf: now - 1000 } : row),
@@ -1106,7 +1129,7 @@ it.each([false, true])("normalizes the same bar on both panels across provider p
   }
 });
 
-it.each([[12, 0], [78, 0], [78, 60000]])("keeps Hermes separate from the Mac subtotal of %s during a %s ms lag", async (local, lag) => {
+it.each([[12, 0], [76, 0], [78, 0], [78, 60000]])("keeps Hermes separate from the Mac subtotal of %s during a %s ms lag", async (local, lag) => {
   const { bb, ledger, read, now, harness } = fixture();
   const subscription = subKey(meta);
   const policy = { ...DEFAULT_POLICY, pool: "team", includeDesktop: true, shareDesktop: true };
@@ -1125,15 +1148,16 @@ it.each([[12, 0], [78, 0], [78, 60000]])("keeps Hermes separate from the Mac sub
   const seat = { cap: 50, tokens: 100000, used: null, lastSeen: now, models: [] };
   ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
     pool: "team", window: w.label, end: w.end, cap: 50, deviceShare: 100, allowance: 50, version: 1, split: "waiting",
-    members: [{ ...seat, member: "owner", independent: local, partialEstimate: true }, { ...seat, member: "guest", independent: 1.5 }],
+    members: [{ ...seat, member: "owner", independent: local, partialEstimate: true },
+      { ...seat, member: "guest", independent: 1.5, partialEstimate: true }],
     remoteUsage: {
       tokens: 100, unpriced: false, awaitingCalibration: true,
-      preview: { start: w.start, at: now - lag, total: w.total, local, hermes: 1.25 },
+      preview: { start: w.start, at: now - lag, total: w.total, local, hermes: 1.25, byPlan: local === 76 },
     },
     savedSplit: { at: now - 50000, total: 40, shares: [7, 6], apps: { bb: 5, desktop: 0, hermes: 2 } },
   });
   vi.spyOn(insights, "panelReading").mockImplementation((_ledger, current) => ({
-    ...current, mac: { ...current.mac!, checkedAt: now, status: "partial" }, partialLocal: true, localEstimate: local,
+    ...current, mac: { ...current.mac!, checkedAt: now, status: "partial" }, partialLocal: true, localEstimate: local - 1e-12,
   }));
   await plugin(bb);
   const row = (await read()).windows.find((r) => r.id === w.id)!;
@@ -1150,17 +1174,21 @@ it.each([[12, 0], [78, 0], [78, 60000]])("keeps Hermes separate from the Mac sub
     renderToStaticMarkup(createElement(DashboardView, {
       data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
     })),
-    ...[true, false].map((folded) =>
-      renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded }))),
+    renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {} })),
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(legend).toContain("Hermes (partial) ≈1.25% · separate estimate");
+    expect(legend).toMatch(/Hermes ≈?1\.25% · separate estimate/);
+    expect(legend.includes("assumed plan rate")).toBe(local === 76);
+    expect(legend.includes("Estimates exceed plan usage")).toBe(local + 1.5 + 1.25 > 78);
+    expect(legend).not.toContain("(partial)");
+    expect(legend).toMatch(/Me ≈?\d/);
+    expect(legend).toMatch(/guest ≈?\d/);
     expect(legend.includes("separate estimate · as of")).toBe(!!lag);
     const segments = [...html.matchAll(/<i class="aq-(me|p\d+|source-2)" title="[^"]+" style="width:([\d.]+)%/g)];
     expect(segments).toHaveLength(2);
     expect(Number(segments[0][2])).toBeCloseTo(row.me!);
     expect(Number(segments[1][2])).toBeCloseTo(row.peers![0].used!);
-    expect(legend).not.toMatch(/Hermes ≈2%|of plan by activity/);
+    expect(legend).not.toMatch(/Hermes ≈?2%|of plan by activity/);
   }
 });
 
@@ -1191,15 +1219,15 @@ it.each([10, 12])("resolves Hermes history after refreshing the member price to 
     renderToStaticMarkup(createElement(DashboardView, {
       data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
     })),
-    renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {}, folded: true })),
+    renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {} })),
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(legend).toContain(independent === 10 ? "Hermes ≈1%" : "Hermes ≈2%");
+    expect(legend).toMatch(independent === 10 ? /Hermes ≈?1%/ : /Hermes ≈?2%/);
     // The guest always has a dated share. Check the marker on Hermes itself.
-    expect(/≈[12]%(?:<\/strong>)?<span class="aq-saved"/.test(html)).toBe(independent !== 10);
+    expect(/≈?[12]%(?:<\/strong>)?<span class="aq-saved"/.test(html)).toBe(independent !== 10);
     expect(html).toContain(`title="Saved · ${dateTime(at)}"`);
     expect(html).not.toContain("Last reading");
-    expect(legend).not.toContain(independent === 10 ? "Hermes ≈2%" : "Hermes ≈1%");
+    expect(legend).not.toMatch(independent === 10 ? /Hermes ≈?2%/ : /Hermes ≈?1%/);
   }
 });
 
@@ -1232,7 +1260,7 @@ it.each([false, true])("shows the last dated member estimate only in the legend 
   });
   expect(rail.savedAt).toBeUndefined();
   const html = renderToStaticMarkup(createElement(UsageGrid, {
-    windows: [rail], now: result.now, onSelect: () => {}, folded: true,
+    windows: [rail], now: result.now, onSelect: () => {},
   }));
   expect(html).toContain(owner ? "≈31%" : "≈17%");
   expect(html).toContain(`title="Saved · ${dateTime(at)}"`);
@@ -1273,7 +1301,7 @@ it.each(["local", "reported", "delayed"] as const)(
     expect(rail.savedAt).toBeUndefined();
     expect(rail.previous?.me).toBeUndefined();
     const html = renderToStaticMarkup(createElement(UsageGrid, {
-      windows: [rail], now: result.now, onSelect: () => {}, folded: true,
+      windows: [rail], now: result.now, onSelect: () => {},
     }));
     expect(html).not.toMatch(/(?:Me|Mine) ≈?0%|Pending/);
     expect(html).toContain("≈38%");
@@ -1281,3 +1309,156 @@ it.each(["local", "reported", "delayed"] as const)(
     expect(html).not.toContain("Last reading");
   },
 );
+
+it.each(["publisher", "guest"])("keeps unpriced seats from RPC to both panels for %s", async (member) => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const [w] = ledger.windows(now);
+  const cap = member === "publisher" ? 70 : 30;
+  const other = member === "publisher" ? "guest" : "publisher";
+  ledger.set("connection", {
+    member, device: "bb", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap, deviceShare: 100, allowance: cap, version: 1,
+    split: "waiting", members: [
+      { ...seat, member: "publisher", cap: 70 },
+      { ...seat, member: "guest", cap: 30, overMeter: true },
+    ],
+  });
+  await plugin(bb);
+  const rail = (await read()).windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({ me: null, cap, peers: [{ reported: true, used: null, cap: 100 - cap }] });
+  expect(rail.previous).toBeUndefined();
+  expect(rail.overMeter).toBe(true);
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  const card = renderToStaticMarkup(createElement(DashboardView, {
+    data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+  }));
+  for (const html of [card, renderToStaticMarkup(createElement(UsageGrid, {
+    windows: [rail], now, onSelect: () => {},
+  }))]) {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(html).toContain("A model estimate exceeded plan usage and was excluded.");
+    expect(text).toContain("Me — · cap " + cap + "%");
+    expect(text).toContain(other + " — · cap " + (100 - cap) + "%");
+    expect(text).not.toMatch(/pending|Me 0%|guest 0%|publisher 0%/i);
+  }
+});
+
+it("labels a priceable BB subset on both panels without a full estimate or a pause", async () => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team", autoPause: "always" });
+  ledger.ingest({
+    ...meta, at: now - 100, id: "extra", threadId: "thread", session: "child-example",
+    model: "unknown", tokens: 100, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+  });
+  const [w] = ledger.windows(now);
+  ledger.set("connection", {
+    member: "guest", device: "bb", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 30, deviceShare: 100, allowance: 30, version: 1,
+    split: "waiting", members: [
+      { ...seat, member: "publisher", cap: 70, tokens: 100, independent: 2 },
+      { ...seat, member: "guest", cap: 30, tokens: w.tokens },
+    ],
+  });
+  await plugin(bb);
+  const rail = (await read()).windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({ me: 0.25, partialLocal: true, blocked: false, personalUsed: null });
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  for (const html of [
+    renderToStaticMarkup(createElement(DashboardView, {
+      data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+    })),
+    renderToStaticMarkup(createElement(UsageGrid, { windows: [rail], now, onSelect: () => {} })),
+  ]) {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toMatch(/Me ≈?0\.3%/);
+    expect(text).toMatch(/publisher ≈?2%/);
+    expect(text).not.toMatch(/Astra assumed|Pending|No recent peer report/i);
+  }
+});
+
+it("dates a saved partial peer independently, keeps the gap unassigned and explains it in both panels", async () => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "owner", device: "bb", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+    names: { "private-guest": "Sam" },
+  });
+  const at = now - 420000;
+  const seat = { tokens: 100000, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 85, deviceShare: 100, allowance: 85, version: 1,
+    split: "waiting", members: [
+      { ...seat, member: "owner", cap: 85, independent: 10 },
+      { ...seat, member: "private-guest", cap: 15, overMeter: true,
+        models: [{ model: "gpt-6.3-astra", tokens: 90000 }, { model: "unknown", tokens: 10000 }],
+        lastEstimate: { at, total: 70, used: 2.4567, partial: true } },
+    ],
+  });
+  await plugin(bb);
+  const rail = (await read()).windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({ me: 10, peers: [{ used: null, previousAt: at, previousUsed: 2.4567,
+    previousPartial: true, hint: expect.stringContaining("Astra estimate exceeds total plan usage") }] });
+  expect(JSON.stringify(rail)).not.toMatch(/private-guest|90000|gpt-6.3-astra|lastEstimate/);
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  const card = renderToStaticMarkup(createElement(DashboardView, {
+    data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+  }));
+  expect(card.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain(dateTime(at));
+  for (const html of [card, renderToStaticMarkup(createElement(UsageGrid, {
+    windows: [rail], now, onSelect: () => {},
+  }))]) {
+    expect(html).toContain("The Astra estimate exceeds total plan usage. Activity with an unknown model was excluded.");
+    expect(html).toContain("Saved · " + dateTime(at));
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toMatch(/Sam ≈?2\.5%/);
+    expect(text).toMatch(/Unassigned ≈?68%/);
+  }
+});
+
+it.each([true, false])("preserves the estimate flag without adding it to the member name when the local scan disagrees (%s)", async (partial) => {
+  const { bb, harness, ledger, read, now } = fixture();
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const [w] = ledger.windows(now);
+  ledger.set("connection", {
+    member: "owner", device: "bb", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const seat = { cap: 50, tokens: w.tokens, used: null, lastSeen: now, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 50, deviceShare: 100, allowance: 50, version: 1,
+    split: "waiting", members: [
+      { ...seat, member: "owner", independent: 20, partialEstimate: partial },
+      { ...seat, member: "guest", independent: 5 },
+    ],
+  });
+  vi.spyOn(insights, "panelReading").mockImplementation((_ledger, row) => ({
+    ...row, localEstimate: partial ? 15 : 20, partialLocal: !partial,
+  }));
+  await plugin(bb);
+  const rail = (await read()).windows.find((row) => row.id === w.id)!;
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  expect(rail.me).toBe(20);
+  expect(!!rail.ownPartialEstimate).toBe(partial);
+  const compute = vi.spyOn(pricing, "panelUsage");
+  for (const html of [
+    renderToStaticMarkup(createElement(DashboardView, {
+      data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+    })),
+    renderToStaticMarkup(createElement(UsageGrid, {
+      windows: [rail], now, onSelect: () => {},
+    })),
+  ]) {
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).not.toContain("(partial)");
+    expect(text).toMatch(/Me (?:\(local\) )?≈?20%/);
+    expect(text).toMatch(/guest ≈?5%/);
+  }
+  expect(compute).toHaveBeenCalledTimes(1);
+});

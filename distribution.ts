@@ -1,5 +1,7 @@
-import type { AppShares, Dashboard, Member, Person, QuotaWindow } from "./types.js";
+import type { AppShares, CompactWindow, Dashboard, Member, Person, QuotaWindow } from "./types.js";
 import { hermesContact, hubCurrent } from "./types.js";
+
+export const overMeterNotice = "A model estimate exceeded plan usage and was excluded.";
 
 type Props = { w: QuotaWindow; now: number; hub: Dashboard["hub"] };
 
@@ -33,6 +35,46 @@ function aligned(w: QuotaWindow, now: number, m?: Member) {
     w.asOf != null &&
     Math.abs(m.lastSeen - w.asOf) <= 120_000
   );
+}
+
+// Describe this seat only. Another participant's rejected estimate must
+// never become the explanation for every dash in the legend.
+export function memberHint({ w, hub, now }: Props, m: Member, used: number | null) {
+  if (used != null && !w.activityEstimate) {
+    if (m.projected && m.partialEstimate)
+      return "Only models with matching rates are included. Unpriced activity remains unassigned.";
+    if (m.partialEstimate) return "Only the verified part of this report is included.";
+    if (m.projected) return "Estimated from matching models on the publisher’s device.";
+    return;
+  }
+  const active = m.models.filter((r) => r.tokens > 0);
+  const named = active.filter((r) => !/^(unknown|default|auto|inherit)$/i.test(r.model.trim()));
+  const unknown = named.length < active.length;
+  const astra = named.length === 1 && named[0].model === "gpt-6.3-astra";
+  if (used != null && w.activityEstimate) {
+    const source = w.activityEstimate.proxy
+      ? astra ? "Uses the publisher’s average Astra cost." : "Some models use the publisher’s average cost."
+      : "Uses reported model weights.";
+    return "Provisional share of plan usage based on recorded activity. " + source +
+      (unknown ? " Activity with an unknown model was excluded." : "");
+  }
+  if (!w.end || now >= w.end) return "Waiting for the new usage period.";
+  if (hub?.error) return "The Hub could not refresh the usage reports.";
+  if (w.split === "incompatible") return "The plan or model weights differ between devices.";
+  if (w.source === "budget" || w.budget) return "A local budget does not measure shared plan usage.";
+  if (m.lastSeen == null) return "No report from this member for this period.";
+  if (!currentMeter(w, now)) return "Waiting for a current plan reading.";
+  if (!aligned(w, now, m)) return "The member’s report and the plan reading are too far apart.";
+  if (m.assumedAstra) return "The report assumes Astra for activity with no verified model.";
+  if (m.overMeter) {
+    return (astra ? "The Astra estimate exceeds total plan usage." : overMeterNotice) +
+      (unknown ? " Activity with an unknown model was excluded." : "");
+  }
+  if (unknown && !named.length) return "The report contains activity but no verified model.";
+  if (unknown) return "Some models are unknown. The known models have no matching cost estimate yet.";
+  if (m.projected) return "Waiting for a matching report from the plan publisher.";
+  if (!m.tokens) return "No confirmed usage reading for this member yet.";
+  return "Activity was reported without a comparable cost estimate for this period.";
 }
 
 // The RPC and both renderers must agree on whether a saved component
@@ -78,7 +120,7 @@ export function hermesEstimate({ w, now, hub }: Props) {
 
 // Member counters accumulate until reset. They remain useful after their
 // prices expire, but the legend should flag a late report in either view.
-export function tokenReportState(w: QuotaWindow, now: number) {
+export function tokenReportState(w: QuotaWindow, now: number): CompactWindow["tokenReportState"] {
   let delayed = false;
   for (const { tokens, lastSeen } of w.members) {
     if (!tokens) continue;
@@ -93,7 +135,7 @@ export function tokenReportState(w: QuotaWindow, now: number) {
 
 // Receipt time is the only upper bound we have for remote activity.
 // A local-only seat has exact session times even if its upload came later.
-export function activityReportState({ w, now, hub }: Props) {
+export function activityReportState({ w, now, hub }: Props): CompactWindow["tokenReportState"] {
   if (hub?.error) return "invalid";
   const state = tokenReportState(w, now);
   if (state || w.asOf == null) return state;
@@ -122,11 +164,11 @@ export function person(hub: Dashboard["hub"], member: string): Person {
 
 // An allocated seat without reports has a quota but no known usage.
 // Include it in both legends without treating it as a zero in the split.
-export function waitingPeers(w: QuotaWindow, hub: Dashboard["hub"]) {
+function waitingPeers(w: QuotaWindow, hub: Dashboard["hub"]) {
   if (!w.shared || !hub) return [];
   return w.members
     .filter((m) => m.member !== hub.member && m.lastSeen === null)
-    .map((m) => ({ ...person(hub, m.member), cap: m.cap, used: null }));
+    .map((m) => ({ ...m, ...person(hub, m.member), used: null }));
 }
 
 // Only the display is rescaled. A missing price stays missing and unused
@@ -177,7 +219,7 @@ function partialHermesEstimate({ w, now, hub }: Props, me: number | null) {
     w.deviceShare === 100 && w.policy.shareCalibrated && w.policy.shareDesktop && currentMeter(w, now) &&
     w.start === preview.start && w.asOf != null && w.asOf >= preview.at && w.total === preview.total &&
     preview.at >= w.start && now - preview.at <= 120_000 &&
-    w.mac?.checkedAt === w.asOf && w.localEstimate === preview.local &&
+    w.mac?.checkedAt === w.asOf && w.localEstimate != null && Math.abs(w.localEstimate - preview.local) < 1e-8 &&
     me != null && Math.abs(me - preview.local) < 1e-8 && preview.hermes > 0 && preview.hermes <= preview.total
   )
     return preview;
@@ -192,6 +234,12 @@ export function distribution(props: Props) {
   // Match the original subtotal before scaling. A local preview never
   // changes the shared bar or the relative prices seen by other clients.
   const preview = partialHermesEstimate(props, d.me);
+  const conflict = preview && preview.local + preview.hermes +
+    d.peers.reduce((sum, p) => sum + (p.used ?? 0), 0) > preview.total + 1e-8;
+  const overMeter = w.shared && w.split === "waiting" && props.hub && !props.hub.error &&
+    currentMeter(w, props.now) && w.members.some((m) =>
+      m.overMeter && aligned(w, props.now, m) &&
+      (m.member === props.hub?.member ? d.me == null : d.peers.some(p => p.member === m.member && p.used == null)));
   // A linked agent is already included in the member price. If that
   // price is missing, its independent estimate can stand alone.
   const scale = w.shared && currentMeter(w, props.now)
@@ -201,12 +249,19 @@ export function distribution(props: Props) {
     ...d,
     scale,
     ...(preview && { partialHermes: preview.hermes }),
+    ...(preview?.byPlan && { hermesByPlan: true }),
+    ...(conflict && { hermesConflict: true }),
+    ...(overMeter && { overMeter: true }),
     ...(preview && preview.at !== w.asOf && { partialHermesAt: preview.at }),
     me: d.me == null ? null : d.me * scale,
     peers: d.peers.map((p) => ({ ...p, used: p.used == null ? null : p.used * scale })),
     apps: scaledApps(w.apps, scale),
     hermesEstimate: agent == null ? undefined : agent * scale,
   };
+}
+
+export function ownPartial(d: ReturnType<typeof distribution>) {
+  return d.me != null && "ownPartialEstimate" in d && !!d.ownPartialEstimate;
 }
 
 function estimates({ w, now, hub }: Props) {
@@ -248,7 +303,9 @@ function estimates({ w, now, hub }: Props) {
       const value = m.independent ?? (m === own ? null : m.used);
       if (value === 0 && (m.tokens > 0 || (m === own && (localTokens > 0 || w.remoteUsage?.tokens))))
         return null;
-      return m.projected && !hasAnchor ? null : priced(m, value);
+      // Older Hubs can project unlabelled activity using an assumed model.
+      // That projection cannot establish this participant's percentage.
+      return m.assumedAstra || (m.projected && !hasAnchor) ? null : priced(m, value);
     };
 
     // A peer's price comes from the Hub. Computing a second price with
@@ -268,11 +325,11 @@ function estimates({ w, now, hub }: Props) {
       return {
         localTokens,
         me: me <= total ? me : null,
-        ...(direct != null && own.projected && { assumedAstra: !!own.assumedAstra }),
+        ...(direct != null && own.projected && { ownProjected: true }),
         peers: estimates,
         others: conflict || missingPeer || partial || newer ? null : Math.max(0, rest),
         ...(missingPeer || partial || newer || conflict ? { separateEstimates: true, ownPartialEstimate } : {}),
-        note: partial ? "Partial coverage"
+        note: partial ? "Estimated from recorded activity"
           : missingPeer ? "Waiting for matching usage reports"
           : newer || conflict ? "" : "Estimated from local model usage",
       };
@@ -307,9 +364,9 @@ function estimates({ w, now, hub }: Props) {
         separateEstimates: true,
         ownPartialEstimate,
         note: ownPartialEstimate || estimates.some((p) => p.used != null && p.partialEstimate)
-          ? "Partial coverage"
+          ? "Estimated from recorded activity"
           : w.members.some((m) => m.projected && preview(m) != null) ? "Estimated from matching models" : "",
-        ...(me != null && own.projected && { assumedAstra: !!own.assumedAstra }),
+        ...(me != null && own.projected && { ownProjected: true }),
       };
     }
     if (localAvailable) {
@@ -317,7 +374,7 @@ function estimates({ w, now, hub }: Props) {
       return {
         ...missing(
           partialLocal
-            ? "Partial estimate from verified local steps"
+            ? "Estimated from verified local steps"
             : "Local estimate · waiting for peer reports",
           local,
           false,
@@ -386,11 +443,11 @@ function estimates({ w, now, hub }: Props) {
     me: personalUsed,
     peers,
     others: Math.abs(rest) < 1e-9 ? 0 : rest,
-    note: w.split === "partial" ? "Partial shared data" : "",
+    note: w.split === "partial" ? "Reported activity" : "",
   };
 }
 
-export function datedSplit({ w, now, hub }: Props) {
+function datedSplit({ w, now, hub }: Props) {
   const saved = w.savedSplit;
   if (
     !saved ||
@@ -413,17 +470,15 @@ export function datedSplit({ w, now, hub }: Props) {
 }
 
 // History belongs only in dated labels. Never add it to a current total.
-export function previousEstimates(props: Props) {
-  const prior = datedSplit(props);
+function previousEstimates(w: QuotaWindow, prior: ReturnType<typeof datedSplit>) {
   if (!prior) return;
   const { saved, me } = prior;
-  const { w } = props;
   const visible = (value: number | undefined, tokens: number) =>
     value === 0 && tokens > 0 ? undefined : value;
   const member = saved.shares[me];
   const apps = saved.apps;
   const agent = apps?.hermes != null && matchesApps(member, apps)
-    ? apps.hermes : undefined;
+    ? apps.hermes : saved.activity?.hermes;
   const localGrowth = Math.max(w.tokens, w.members[me].tokens) - (saved.counts?.[me] ?? 0);
   const agentGrowth = (w.remoteUsage?.tokens ?? 0) - (apps?.hermesTokens ?? 0);
   return {
@@ -439,29 +494,41 @@ export function previousEstimates(props: Props) {
   };
 }
 
+function lastPeer({ w, now, hub }: Props, m: Member) {
+  const last = m.lastEstimate;
+  if (last && w.shared && hub && hub.reportsEnabled !== false && m.member !== hub.member &&
+      w.deviceShare === 100 && w.policy.automatic !== false && !w.budget && !w.inactive && !w.calibrating &&
+      w.source !== "budget" && w.split !== "incompatible" && w.end && now < w.end &&
+      last.at >= w.start && last.at <= now && last.at > (w.savedSplit?.at ?? 0) &&
+      last.used >= 0 && last.used <= last.total && (last.used > 0 || !m.tokens) &&
+      (w.total == null || w.total >= last.total)) return last;
+}
+
 // A dated bar must use its own total and every share from the same poll.
-export function panelUsage(props: Props) {
+function selectReading(props: Props) {
   const { w, now, hub } = props;
   const d = distribution(props);
   const prior = datedSplit(props);
+  const current = { d, saved: undefined, history: previousEstimates(w, prior) };
   // On every split path a current percentage wins. Only fill individual
   // gaps with dated labels, without substituting an entire historical bar.
   const hasPrice = d.me != null || d.peers.some((p) => p.used != null);
   if (
     !prior ||
     !hub ||
+    w.members.some((m) => lastPeer(props, m)) ||
     d.scale < 1 ||
     (hasPrice && !hub.error) ||
     (d.me != null && d.others != null && w.localEstimate != null)
   )
-    return { d };
+    return current;
   const { saved, me, others } = prior;
   // The local ledger can be ahead of the last upload, or vice versa.
   // Neither a late peer nor an older zero can erase this seat's activity.
-  if (saved.apps?.hermes != null && previousEstimates(props)?.obsoleteComponent) return { d };
+  if (saved.apps?.hermes != null && current.history?.obsoleteComponent) return current;
   if (saved.shares[me] === 0 &&
       (Math.max(d.localTokens, w.members[me].tokens) > (saved.counts?.[me] ?? 0) ||
-        (w.remoteUsage?.tokens ?? 0) > (saved.apps?.hermesTokens ?? 0))) return { d };
+        (w.remoteUsage?.tokens ?? 0) > (saved.apps?.hermesTokens ?? 0))) return current;
   // A heartbeat alone cannot establish that the saved zero is obsolete.
   // Older snapshots lack counts. Require a newer, higher provider reading
   // before replacing those legacy zeros with a current estimate.
@@ -478,7 +545,7 @@ export function panelUsage(props: Props) {
         : m.tokens > saved.counts[i]),
   );
   if (!hub.error && increased.some(Boolean) && !tokenReportState(w, now) && currentMeter(w, now) && w.asOf! > saved.at)
-    return { d };
+    return current;
   const peers = w.members
     .flatMap((m, i) =>
       i === me
@@ -495,6 +562,77 @@ export function panelUsage(props: Props) {
     .sort((a, b) => a.color - b.color);
   return {
     saved,
-    d: { ...d, me: saved.shares[me], peers, others, apps: saved.apps, hermesEstimate: undefined, note: "" },
+    history: undefined,
+    d: { ...d, me: saved.shares[me], peers, others: saved.activity ? null : others, apps: saved.apps,
+      hermesEstimate: saved.activity?.hermes, note: saved.activity ? "Saved activity estimate" : "" },
   };
+}
+
+// The dashboard and the compact RPC use the same selected price, timestamp
+// and reason for each missing share. Only the allowlisted reading crosses
+// the compact RPC boundary. Member IDs, counters and models stay local.
+export function panelUsage(props: Props) {
+  const { w, hub } = props;
+  const { d, saved, history } = selectReading(props);
+  const { local, hermes } = planComponents(d.me, d.apps, d.hermesEstimate);
+  const self = w.members.find((m) => m.member === hub?.member);
+  const selfHint = !saved && self && local == null ? memberHint(props, self, null) : undefined;
+  const previousMe = local == null ? history?.me : undefined;
+  const previousHermes = hermes == null && d.partialHermes == null ? history?.hermes : undefined;
+  const peers: NonNullable<CompactWindow["peers"]> = [];
+  function addPeer(p: Member & Person & { newActivity?: boolean }, reported: boolean) {
+    const last = !saved && p.used == null ? lastPeer(props, p) : undefined;
+    const previousUsed = p.used == null ? last?.used ?? history?.peer(p.member) : undefined;
+    const hint = saved ? undefined : memberHint(props, p, p.used);
+    peers.push({
+      name: p.name,
+      color: p.color,
+      cap: p.cap,
+      used: p.used,
+      ...(reported && { reported: true }),
+      ...(!saved && p.partialEstimate && p.used != null && { partialEstimate: true }),
+      ...(previousUsed != null && { previousUsed }),
+      ...(last && { previousAt: last.at }),
+      ...(last?.partial && { previousPartial: true }),
+      ...(hint && { hint }),
+      ...(p.newActivity && { newActivity: true }),
+    });
+  }
+  for (const p of d.peers) addPeer(p, true);
+  if (!saved) for (const p of waitingPeers(w, hub)) addPeer(p, false);
+  const { apps, me, others, hermesEstimate, partialHermes } = d;
+  const reportState = !saved && activityReportState(props);
+  const latestTotal = saved && w.total != null && w.total > saved.total ? w.total : w.latestTotal;
+  const reading = {
+    source: w.source,
+    ...(w.modelEstimate != null && { modelEstimate: w.modelEstimate }),
+    total: saved?.total ?? w.total,
+    me,
+    others,
+    ...(saved && { savedAt: saved.at }),
+    ...(!w.stale && latestTotal != null && { latestTotal }),
+    ...(reportState && { tokenReportState: reportState }),
+    ...(d.scale < 1 && { normalized: true }),
+    ...(hub?.selfName && hub.selfName !== "Me" && { selfName: hub.selfName }),
+    ...(hermesEstimate != null && { hermesEstimate }),
+    ...(partialHermes != null && { partialHermes }),
+    ...(d.hermesByPlan && { hermesByPlan: true }),
+    ...(d.hermesConflict && { hermesConflict: true }),
+    ...(!saved && d.overMeter && { overMeter: true }),
+    ...(d.partialHermesAt != null && { partialHermesAt: d.partialHermesAt }),
+    ...(apps && me != null && {
+      apps: { bb: apps.bb, desktop: apps.desktop, ...(apps.hermes != null && { hermes: apps.hermes }) },
+    }),
+    ...(selfHint && { selfHint }),
+    ...(!saved && d.scale === 1 && ownPartial(d) && { ownPartialEstimate: true }),
+    ...(peers.length && { peers }),
+    ...(history && (previousMe != null || previousHermes != null || peers.some((p) => p.previousUsed != null && p.previousAt == null)) && {
+      previous: {
+        at: history.at,
+        ...(previousMe != null && { me: previousMe }),
+        ...(previousHermes != null && { hermes: previousHermes }),
+      },
+    }),
+  };
+  return { d, saved, local, hermes, reading };
 }

@@ -44,10 +44,9 @@ def archive(prefix, name, files, source=root):
 plugin_zip = archive(
     "Quota-Share", plugin,
     """package.json package-lock.json PLUGIN_OVERVIEW.md ZOD-LICENSE.txt assets/icon.svg docs/preview.png
-    docs/provider-usage-settings.png docs/provider-usage-footer.png
     scripts/migrate_astra.py scripts/test_codex_audit.py docs/GUIDE.md docs/MEASUREMENT.md
-    app.tsx desktop.ts rollout.ts weights.ts recovery.ts personal.ts estimate.ts insights.ts cli.ts history.ts invite.ts distribution.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
-    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/ProviderUsage.ts ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/TokenMix.tsx ui/format.ts ui/presence.ts
+    app.tsx desktop.ts rollout.ts weights.ts recovery.ts personal.ts estimate.ts insights.ts cli.ts history.ts invite.ts distribution.ts childModels.ts collector.ts guard.ts ledger.ts server.ts sync.ts types.ts tsconfig.json
+    ui/Info.tsx ui/Distribution.tsx ui/Compact.tsx ui/Dashboard.tsx ui/Hermes.tsx ui/History.tsx ui/Settings.tsx ui/Styles.tsx ui/Usage.tsx ui/TokenMix.tsx ui/format.ts ui/presence.ts
     scripts/build.mjs scripts/codex-audit.py scripts/verify-local.mjs
     dist/package.json dist/server.js dist/server.js.map dist/server.meta.json
     dist/app.js dist/app.css dist/app.meta.json"""
@@ -59,7 +58,7 @@ hub_zip = None if local_only else archive(
     "Quota-Share-Hub", "",
     """hub/.dockerignore hub/Caddyfile hub/compose.https.yaml hub/compose.yaml
     hub/Dockerfile hub/README.md hub/package.json hub/cli.mjs hub/model.mjs
-    hub/store.mjs hub/server.mjs hub/hermes.mjs hub/hermes-plugin.zip hub/test/hub.test.mjs"""
+    hub/calibration.mjs hub/store.mjs hub/server.mjs hub/hermes.mjs hub/hermes-plugin.zip hub/test/hub.test.mjs"""
 )
 # Node resolves the real BB SDK from the development project above the test copy.
 with TemporaryDirectory(dir=out) as tmp:

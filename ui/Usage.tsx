@@ -1,7 +1,6 @@
 import { Info } from "./Info.js";
 import { useState } from "react";
 import type { Action, Pause, Policy, Session, Stat } from "../types.js";
-import { displayModel, weightedUnits } from "../weights.js";
 import { TokenMix } from "./TokenMix.js";
 import { dateTime, percent, portionPercent, ratio } from "./format.js";
 
@@ -97,8 +96,6 @@ export function usageShares(
 }
 
 export function Breakdown({
-  provider = "",
-  policy,
   models,
   sessions,
   openThread,
@@ -119,13 +116,8 @@ export function Breakdown({
 }) {
   const [bySession, setBySession] = useState(!!sessions);
   const [all, showAll] = useState(false);
-  const priced = <T extends Stat>(row: T): T => {
-    if (scale !== 1 && row.portion != null) row = { ...row, portion: row.portion * scale };
-    const model = displayModel(provider, row.model);
-    if (budget || historyTokens != null || model === row.model) return row;
-    const weighted = weightedUnits({ ...row, model }, policy?.weights, policy?.modelWeights);
-    return { ...row, weighted: weighted ?? undefined };
-  };
+  const priced = <T extends Stat>(row: T): T =>
+    scale !== 1 && row.portion != null ? { ...row, portion: row.portion * scale } : row;
   models = models.map(priced);
   sessions = sessions?.map(priced);
   const { byPortion, label, hint, share } = usageShares(models, personalUsed, historyTokens, budget);
@@ -173,11 +165,7 @@ export function Breakdown({
           </div>
           {rows.slice(0, n).map((row) => {
             const session = bySession && sessions ? (row as Session) : null;
-            const model =
-              !budget && historyTokens == null && !byPortion && row.weighted != null && row.weighted > 0
-                ? displayModel(provider, row.model)
-                : row.model;
-            const display = model === row.model ? model : model + " (assumed)";
+            const display = row.model;
             const title = session ? localTitle(session) : display;
             const value = share(row);
             const portion = byPortion && row.portion != null ? portionPercent(row.portion, !budget) : null;

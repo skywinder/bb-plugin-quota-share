@@ -28,7 +28,7 @@ const disclosure = (desktop: boolean, extended = true) =>
   (desktop ? "combined BB and other Codex" : "BB") +
   " tokens by model, your share of the plan and reset times, including this period. " +
   (extended
-    ? "This Hub receives the weighted estimate, compatibility ID, meter and reading time. Members can see why an upload is empty. "
+    ? "This Hub receives the weighted estimate, relative activity by model, compatibility ID, meter and reading time. Members can see why an upload is empty. "
     : "Enable weighted estimates separately for shared percentages. ") +
   "Messages and thread titles stay here.";
 
@@ -493,7 +493,7 @@ function SubscriptionForm({
               onChange={(e) => setCalibrated(e.currentTarget.checked)}
             />
             Share calibrated percentage
-            <small>Includes verified totals by model during gaps.</small>
+            <small>Includes model totals and linked agent weight during gaps.</small>
           </label>
         )}
         {sharing && !wasShared && <small>{disclosure(desktop, !!hub?.reportsEnabled)}</small>}
@@ -1357,7 +1357,7 @@ export function Settings({
             </div>
           )}
           {grouped(data.windows).map((group) => {
-            const windows = group.rows as QuotaWindow[];
+            const windows = group.rows;
             const { policy } = windows[0];
             return (
               <SubscriptionForm
@@ -1500,7 +1500,7 @@ export function HubStatus({
             </label>
             {!hub.reportsEnabled && (
               <small>
-                Applies to all shared subscriptions on this Hub. Sends weighted usage, scale ID, coverage,
+                Applies to all shared subscriptions on this Hub. Sends weighted usage including priced model subtotals, scale ID, coverage,
                 plan meter, reading time and upload status. Members can see why an upload is empty.
               </small>
             )}
@@ -1644,7 +1644,7 @@ export function RemoteUsage({
           if (!live || !compatible || !fresh(data.now, m.lastSeen)) return null;
           if (budget || w.meter == null) return m.used;
           const independent = m.independent ?? (w.preview?.member === m.member ? w.preview.used : null);
-          const value = m.used ?? (ready ? independent : null);
+          const value = m.used ?? (ready && !m.assumedAstra ? independent : null);
           return value != null && value <= w.meter ? value : null;
         });
         const scale = budget ? 1 : planScale(w.meter, prices);
@@ -1684,8 +1684,6 @@ export function RemoteUsage({
                         <strong>
                           {percent(price * scale, !budget)}
                           {budget ? " of budget" : " of plan"}
-                          {m.used == null && projected && " · Partial"}
-                          {m.used == null && m.assumedAstra && " · Astra assumed"}
                         </strong>
                       )}
                       {recent && compatible && price == null && <small>Usage split unavailable</small>}
@@ -1856,7 +1854,7 @@ function SharedAccounts({
         const options = grouped(
           data.windows.filter((w) => !w.inactive && !w.policy.pool && w.provider === r.provider),
         );
-        const sub = options.find((g) => g.id === selected[r.pool])?.rows[0] as QuotaWindow | undefined;
+        const sub = options.find((g) => g.id === selected[r.pool])?.rows[0];
         return (
           <div className="flow close" key={r.pool}>
             <div className="line">

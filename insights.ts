@@ -1,7 +1,7 @@
-import type { QuotaWindow, SharedWindow, Stat } from "./types.js";
+import { hermesContact, type Dashboard, type QuotaWindow, type SharedWindow, type Stat } from "./types.js";
 import { STALE_MS, units, type Ledger, type LocalWindow } from "./ledger.js";
 import { sessionKey } from "./desktop.js";
-import { autoEstimate, bandShare, localReading, weightedUnits } from "./estimate.js";
+import { autoEstimate, bandShare, localReading, sharedPlanRate, weightedUnits } from "./estimate.js";
 
 // A linear projection of provider-wide consumption. Only the provider's clock
 // and a dated, recognizable window are suitable for this calculation.
@@ -164,8 +164,14 @@ export function partialHermesReading(w: LocalWindow, plan: string, cost: number)
   }
   if (!units) return;
   const hermes = (cost * points) / units;
-  if (hermes > 0 && hermes <= w.total)
-    return { start: w.start, at: w.asOf, total: w.total, local: bands.estimate.used, hermes };
+  if (hermes > 0 && hermes <= w.total) {
+    // If none of the eligible bands constrained the rate, the preview
+    // amounts to the plan assumption. Don't present it as learned usage.
+    const rate = sharedPlanRate(w, plan);
+    const byPlan = rate != null && Math.abs(points * rate - units) <= units * 1e-9;
+    return { start: w.start, at: w.asOf, total: w.total, local: bands.estimate.used, hermes,
+      ...(byPlan && { byPlan: true }) };
+  }
 }
 
 function partialReading(w: LocalWindow, plan: string, verifiedTokens?: Map<string, number>) {
@@ -200,10 +206,54 @@ export function modelReference(w: LocalWindow, plan: string) {
   });
 }
 
+// BB has no per-step provider readings. The priced subset is a display
+// estimate only. Never substitute it for a complete usage report.
+export function bbPlanPreview(ledger: Ledger, w: LocalWindow) {
+  const { policy, asOf, total, end } = w;
+  if (
+    w.provider !== "codex" || !w.shared || !policy.pool || w.split !== "waiting" ||
+    w.source !== "unknown" || w.localEstimate != null || w.deviceShare !== 100 ||
+    w.mac || policy.includeDesktop || policy.shareCalibrated || w.remoteUsage || w.apps ||
+    w.budget || policy.budget || policy.automatic === false || w.calibrating ||
+    w.stale || w.inactive || w.approximateStart || w.incomplete || !asOf || !end ||
+    asOf < w.start || asOf >= end || !total || total < 0 || total > 100 ||
+    Object.values(w.contributions).some((v) => v != null)
+  ) return;
+  const plan = ledger.find(w.subscription)?.planLabel;
+  if (!plan || !/\b(pro|plus|team|business)\b/i.test(plan)) return;
+  const rate = sharedPlanRate(w, plan);
+  if (!rate) return;
+  const localPortions = new Map<string, number>();
+  let used = 0;
+  let partial = false;
+  for (const row of w.sessions) {
+    if (row.origin || row.last < w.start || row.last > asOf) return;
+    const cost = row.model === "codex-auto-review" && !policy.modelWeights?.[row.model]
+      ? null : weightedUnits(row, policy.weights, policy.modelWeights);
+    if (cost == null) {
+      partial = true;
+      continue;
+    }
+    const portion = cost / rate;
+    localPortions.set(sessionKey(row), portion);
+    used += portion;
+  }
+  // When even the known subset reaches the meter, the unpriced remainder
+  // cannot be inferred. Do not assign all subscription usage to this seat.
+  // Complete windows already have the normal direct-report path. Don't
+  // override its history with a second estimate while awaiting the receipt.
+  if (!partial || !(used > 0 && used < total)) return;
+  return displayPortions({ ...w, localEstimate: used, localPortions, partialLocal: true });
+}
+
 // The first matching Hub split can arrive after a new turn has already
 // started. Rebuild that exact poll just as Peer.align does for uploads.
 // A fresh heartbeat can also change lastSeen without changing token totals.
 export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow, member?: string) {
+  if (member && w.members.some((m) => m.member === member && m.tokens <= w.tokens)) {
+    const preview = bbPlanPreview(ledger, w);
+    if (preview) return preview;
+  }
   if (
     member &&
     (w.waitingAlone ||
@@ -289,6 +339,43 @@ export function panelReading(ledger: Ledger, w: LocalWindow, prior?: LocalWindow
   const poll = ledger.windows(w.asOf, member, w.subscription, w.id)[0];
   if (!poll || poll.reported == null) return w;
   return displayAtPoll(w, withInsights(ledger, poll));
+}
+
+// Only the two panels may consume the Hub's provisional activity split.
+// Neither the local session list nor the guard has per-session evidence for it.
+export function activityPanel(
+  w: LocalWindow, sw: SharedWindow, hub: NonNullable<Dashboard["hub"]>, now: number,
+): LocalWindow | undefined {
+  const a = sw.activity;
+  const binding = hub.hermesQuota;
+  const linked = binding?.subscription === w.subscription && binding.pool === w.policy.pool;
+  if (!a || !hub.reportsEnabled || hub.error || !w.shared || w.provider !== "codex" ||
+      sw.split !== "waiting" || w.split !== "waiting" || !w.total || w.total !== a.meter ||
+      w.stale || w.approximateStart || !w.asOf || w.asOf < a.at || w.asOf > now ||
+      w.end !== sw.end || w.start !== a.start || w.end <= now || now - a.at > 120_000 ||
+      sw.pool !== w.policy.pool || w.deviceShare !== 100 || w.budget || w.calibrating || w.inactive ||
+      w.policy.automatic === false || w.source === "calibrated" ||
+      (w.mac && (!w.policy.shareCalibrated || !w.policy.shareDesktop)) ||
+      w.members.length !== a.shares.length || w.members.some((m,i) =>
+        m.member !== sw.members[i]?.member || m.cap !== sw.members[i]?.cap || m.lastSeen == null ||
+        m.lastSeen > now || now - m.lastSeen > 120_000 || Math.abs(m.lastSeen-w.asOf!) > 120_000)) return;
+  if (linked ? !hub.admin || hub.hermesUnavailable || !a.hermes || !w.remoteUsage?.tokens ||
+      !hermesContact(hub.hermes?.find(h => h.id === binding.id), w.start, now) : !!a.hermes) return;
+  const mine = a.shares[w.members.findIndex(m => m.member === hub.member)];
+  if (!mine || mine <= (a.hermes ?? 0)) return;
+  const { apps, localPortions, remoteUsage, ...base } = w;
+  const agent = remoteUsage && { ...remoteUsage };
+  if (agent) delete agent.preview;
+  return {
+    ...base,
+    activityEstimate: { observed: a.observed, proxy: a.proxy },
+    localEstimate: mine - (a.hermes ?? 0),
+    partialLocal: true,
+    ...(a.hermes && agent && { remoteUsage: { ...agent, estimate: a.hermes } }),
+    members: w.members.map((m,i) => ({ ...m, independent: a.shares[i], partialEstimate: true })),
+    models: w.models.map(({ portion, ...row }) => row),
+    sessions: w.sessions.map(({ portion, ...row }) => row),
+  };
 }
 
 // A peer can upload counts without a comparable price. Rebuild only the

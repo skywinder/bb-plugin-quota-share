@@ -14,7 +14,7 @@ import {
   AppList,
   Glyph,
   IconButton,
-  barParts,
+  readingBar,
   HermesPreview,
   separateHermes,
   UsageBar,
@@ -26,7 +26,7 @@ import {
   SavedMark,
 } from "./Compact.js";
 import { Distribution, hermesPlanShare } from "./Distribution.js";
-import { activityReportState, panelUsage, person } from "../distribution.js";
+import { memberHint, panelUsage, person } from "../distribution.js";
 import { Styles } from "./Styles.js";
 import { Settings, HubStatus, RemoteUsage } from "./Settings.js";
 import { Breakdown, PauseCard, type Act } from "./Usage.js";
@@ -129,17 +129,20 @@ function periodLabel(w: QuotaWindow) {
   return [family, period].filter(Boolean).join(" ");
 }
 
+type PanelUsage = ReturnType<typeof panelUsage>;
+
 function Details({
   w,
+  panel,
   data,
   loadHistory,
   openThread,
-}: { w: QuotaWindow } & Pick<Props, "data" | "loadHistory" | "openThread">) {
+}: { w: QuotaWindow; panel: PanelUsage } & Pick<Props, "data" | "loadHistory" | "openThread">) {
   const [period, setPeriod] = useState<Period>();
   const reports = w.shared && data.hub ? w.members : [];
   // Match the current bar. A saved split belongs to an earlier set of rows.
   const budget = w.source === "budget";
-  const { d, saved } = panelUsage({ w, now: data.now, hub: data.hub });
+  const { d, saved } = panel;
   const personalUsed = budget ? w.personalUsed : saved ? null : d.me;
   const { apps } = d;
   const linked = separateHermes(d.me, apps);
@@ -166,7 +169,7 @@ function Details({
       )}
       {w.incomplete && (
         <small className="row">
-          <Info label="Partial data">
+          <Info label="Usage details">
             {w.gapCount
               ? count(w.gapCount) +
                 (w.gapCount === 1 ? " gap" : " gaps") +
@@ -196,15 +199,14 @@ function Details({
                 <span>
                   {m.independent != null && (
                     <small>
-                      {m.partialEstimate ? "Partial estimate " : "Estimate "}
-                      {percent(m.independent * d.scale, true)} ·
+                      Estimate {percent(m.independent * d.scale, true)} ·
                     </small>
                   )}
                   {m.previousShare != null && (
                     <small>Previous share {percent(m.previousShare, true)} · </small>
                   )}
                   {m.used === null && m.independent == null && m.previousShare == null && (
-                    <small>Pending · </small>
+                    <small title={memberHint({ w, now: data.now, hub: data.hub }, m, null)}>— · </small>
                   )}
                   {m.used !== null && (
                     <strong>
@@ -261,7 +263,7 @@ function Details({
             <HermesUsage
               data={data}
               instances={data.hub.hermes.filter((h) => h.id === data.hub?.hermesQuota?.id)}
-              share={hermesPlanShare({ d, w, hub: data.hub, now: data.now, saved: !!saved })}
+              share={hermesPlanShare(panel)}
             />
           )}
           <div className="flow divide">
@@ -295,8 +297,9 @@ function SubscriptionRow({
   pick,
   checked,
   select,
-  children,
-}: {
+  loadHistory,
+  openThread,
+}: Pick<Props, "loadHistory" | "openThread"> & {
   windows: QuotaWindow[];
   name: string;
   hint?: string;
@@ -305,7 +308,6 @@ function SubscriptionRow({
   pick?: string;
   checked: number;
   select: (id: string, expanded: boolean) => void;
-  children: (w: QuotaWindow) => ReactNode;
 }) {
   const { now, hub } = data;
   // Periods can overlap. Always use the very same window for the bar and attribution.
@@ -315,19 +317,12 @@ function SubscriptionRow({
     windows[0];
   const title = hint ? name + " · " + hint : name;
   const stale = (!!w.asOf && (w.stale || now - w.asOf > 180000)) || (w.end !== null && w.end <= now);
-  const { d, saved } = panelUsage({ w, now, hub });
+  const panel = panelUsage({ w, now, hub });
+  const { d, saved } = panel;
   const { apps } = d;
-  const total = saved?.total ?? (stale ? null : w.total);
-  const latestTotal =
-    !stale && saved && w.total != null && w.total > saved.total
-      ? w.total
-      : !stale
-        ? w.latestTotal
-        : undefined;
-  const current = latestTotal ?? total;
-  const reportState = activityReportState({ w, now, hub });
-  const parts = w.source === "budget" ? [] : barParts(d);
-  const delayed = reportState === "delayed" && !stale;
+  const bar = readingBar(panel.reading, stale && !saved);
+  const current = bar.current;
+  const delayed = panel.reading.tokenReportState === "delayed" && !stale;
   const note = w.modelEstimate && d.others == null ? d.note : undefined;
   const reading = hub?.error && w.shared
     ? "Sync unavailable"
@@ -365,12 +360,11 @@ function SubscriptionRow({
           )}
           {hub && (
             <span className={"qs-sharing" + (w.policy.pool ? " good" : "")}>
-              {w.policy.pool ? (w.shared ? "Shared" : "Sync pending") : "Local only"}
+              {w.policy.pool ? (w.shared ? "Shared" : "Connecting") : "Local only"}
             </span>
           )}
-          {d.me != null && w.members.some((m) => m.projected) && <small>Partial</small>}
           {w.incomplete && !stale && !reading && (
-            <Info label="Partial data">BB counters have gaps. Only verified tokens are included.</Info>
+            <Info label="Usage details">BB counters have gaps. Only verified tokens are included.</Info>
           )}
           {blocked && (
             <b className="danger">
@@ -396,17 +390,13 @@ function SubscriptionRow({
         </div>
       </div>
       <UsageBar
-        total={total}
-        latestTotal={latestTotal}
-        selfName={hub?.selfName}
-        parts={parts}
-        attributed={d.others !== null}
+        bar={bar}
         cap={w.source === "budget" ? null : (w.invitedCap ?? w.cap)}
         tone={tone}
         label={title + " · " + periodLabel(w) + " · Plan used"}
       />
       <div className="line">
-        <Distribution d={d} w={w} hub={hub} saved={!!saved} now={now} />
+        <Distribution panel={panel} w={w} hub={hub} unassigned={bar.unassigned} />
         <button
           className="link"
           type="button"
@@ -420,9 +410,10 @@ function SubscriptionRow({
       </div>
       {!separateHermes(d.me, apps) && <AppList apps={apps} me={d.me} />}
       {d.partialHermes != null
-        ? <HermesPreview value={d.partialHermes} at={d.partialHermesAt} />
+        ? <HermesPreview value={d.partialHermes} at={d.partialHermesAt}
+            byPlan={d.hermesByPlan} conflict={d.hermesConflict} />
         : open && remoteNote(w.remoteUsage) && <small>Hermes · {remoteNote(w.remoteUsage)}</small>}
-      {open && children(w)}
+      {open && <Details panel={panel} w={w} data={data} loadHistory={loadHistory} openThread={openThread} />}
     </section>
   );
 }
@@ -539,7 +530,9 @@ export function DashboardView({
             {grouped(rows).map(({ id, name, hint, rows: windows }) => (
               <SubscriptionRow
                 key={id}
-                windows={windows as QuotaWindow[]}
+                windows={windows}
+                loadHistory={loadHistory}
+                openThread={openThread}
                 name={name}
                 hint={hint}
                 data={data}
@@ -550,11 +543,7 @@ export function DashboardView({
                   setPicks((prev) => ({ ...prev, [id]: windowId }));
                   setOpen(expanded ? id : open === id ? undefined : open);
                 }}
-              >
-                {(w) => (
-                  <Details w={w} data={data} loadHistory={loadHistory} openThread={openThread} />
-                )}
-              </SubscriptionRow>
+              />
             ))}
           </div>
         ) : data.windows.length ? (

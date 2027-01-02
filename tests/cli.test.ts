@@ -1,11 +1,14 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { registerCli } from "../cli.js";
+import * as insights from "../insights.js";
 import { Ledger } from "../ledger.js";
+import * as personal from "../personal.js";
 import type { Dashboard } from "../types.js";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const fn of dispose.splice(0)) await fn();
 });
 function fixture(panel?: (data: Dashboard) => Dashboard) {
@@ -97,6 +100,28 @@ it("prints only local quota fields and never mutates history", async () => {
   expect(ledger.db.serialize()).toEqual(before);
 });
 
+it("reads one plan per subscription and reserves model details and forecasts for status --json", async () => {
+  const readModels = vi.fn(() => []);
+  const { harness, ledger } = fixture((data) => {
+    for (const w of data.windows) Object.defineProperty(w, "models", { get: readModels });
+    return data;
+  });
+  const find = vi.spyOn(ledger, "find");
+  const forecast = vi.spyOn(insights, "forecast");
+  const personalForecast = vi.spyOn(personal, "personalForecast");
+  const text = await harness.runCli(["status"]);
+  expect(text.stdout.match(/codex · Pro/g)).toHaveLength(2);
+  expect(readModels).not.toHaveBeenCalled();
+  expect(find).toHaveBeenCalledTimes(1);
+  expect(forecast).not.toHaveBeenCalled();
+  expect(personalForecast).not.toHaveBeenCalled();
+  const result = await harness.runCli(["status", "--json"]);
+  expect(JSON.parse(result.stdout).windows[0].models).toHaveLength(2);
+  expect(find).toHaveBeenCalledTimes(2);
+  expect(forecast).toHaveBeenCalledTimes(2);
+  expect(personalForecast).toHaveBeenCalledTimes(2);
+});
+
 it.each([false, true])("labels partial usage, with app breakdown %s", async (apps) => {
   const { harness } = fixture((data) => {
     const [row] = data.windows;
@@ -117,6 +142,45 @@ it.each([false, true])("labels partial usage, with app breakdown %s", async (app
   expect(status.stdout).not.toContain(" tokens");
   const structured = await harness.runCli(["status", "--json"]);
   expect(JSON.parse(structured.stdout).windows[0].personalUsed).toBeNull();
+});
+
+it.each([false, true])("uses the current member's partial flag (%s) for matching apps", async (partialEstimate) => {
+  const { harness } = fixture((data) => {
+    const [w] = data.windows;
+    return {
+      ...data,
+      hub: { ...data.hub!, error: null },
+      windows: [{
+        ...w, shared: true, split: "waiting", modelEstimate: true, localEstimate: 2, partialLocal: !partialEstimate,
+        apps: { bb: 5, desktop: 1 },
+        members: [{
+          member: data.hub!.member, cap: 50, tokens: w.tokens, used: null, lastSeen: data.now, models: [],
+          independent: 6, partialEstimate,
+        }],
+      }],
+    };
+  });
+  const status = await harness.runCli(["status"]);
+  expect(status.stdout).toContain((partialEstimate ? "my quota partial estimate" : "my quota") + " ≈6% of 50%");
+});
+
+it("never substitutes a saved split when the current report is missing", async () => {
+  const { harness } = fixture((data) => {
+    const [w] = data.windows;
+    return {
+      ...data,
+      windows: [{
+        ...w, shared: true, split: "waiting", personalUsed: null,
+        savedSplit: { at: data.now - 60000, total: 19, shares: [15] },
+        members: [{
+          member: data.hub!.member, cap: 50, tokens: w.tokens, used: null, lastSeen: data.now, models: [],
+        }],
+      }],
+    };
+  });
+  const status = await harness.runCli(["status"]);
+  expect(status.stdout).toContain("plan 22% · my usage — of 50%");
+  expect(status.stdout).not.toMatch(/15%|19%/);
 });
 
 it("defaults to seven days, sums across sessions once, and restricts the history range", async () => {

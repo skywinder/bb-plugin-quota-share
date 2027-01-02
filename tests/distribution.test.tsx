@@ -66,7 +66,7 @@ const window: QuotaWindow = {
   },
 };
 const view = (p: { w: QuotaWindow; now: number; hub: Dashboard["hub"] }) => (
-  <Distribution d={distribution(p)} w={p.w} hub={p.hub} now={p.now} />
+  <Distribution panel={panelUsage(p)} w={p.w} hub={p.hub} />
 );
 const props = (override: Partial<QuotaWindow> = {}) => ({ w: { ...window, ...override }, now, hub });
 const text = (html: string) =>
@@ -93,14 +93,14 @@ describe("provider usage distribution", () => {
       previous: { at: p.w.savedSplit!.at }, peers: display.d.peers.map((m) => m.member === "visitor" ?
         { ...m, previousUsed: 2 } : m) };
     for (const html of [
-      renderToStaticMarkup(<Distribution {...p} d={display.d} />),
-      renderToStaticMarkup(<UsageGrid windows={[row]} now={now} onSelect={() => {}} folded />),
+      renderToStaticMarkup(<Distribution {...p} panel={display} />),
+      renderToStaticMarkup(<UsageGrid windows={[row]} now={now} onSelect={() => {}} />),
     ]) {
-      expect(text(html)).toContain("visitor ≈2%");
+      expect(text(html)).toMatch(/visitor ≈?2%/);
       expect(html).toContain(`title="Saved · ${dateTime(p.w.savedSplit!.at)}"`);
       expect(html).not.toContain("Last reading");
-      expect(text(html)).toContain("Me ≈23%");
-      expect(text(html)).toContain("guest ≈11%");
+      expect(text(html)).toMatch(/Me ≈?23%/);
+      expect(text(html)).toMatch(/guest ≈?11%/);
     }
     p.w.members[1].lastSeen = now - 121000;
     expect(panelUsage(p).d).toMatchObject({ me: 23, others: null, peers: [{ used: null }, { used: null }] });
@@ -182,8 +182,8 @@ describe("provider usage distribution", () => {
       expect(html).toContain('class="aq-me"');
       expect(html).toContain('class="aq-p0"');
       for (const legend of [text(html), text(renderToStaticMarkup(view(p)))]) {
-        expect(legend).toContain("≈20.3%");
-        expect(legend).toContain("≈9.7%");
+        expect(legend).toMatch(/≈?20\.3%/);
+        expect(legend).toMatch(/≈?9\.7%/);
       }
       const compatible = distribution({ ...p, w: { ...p.w, total: 50 } });
       expect(compatible).toMatchObject({ me: mine, scale: 1, others: null, separateEstimates: true });
@@ -219,17 +219,15 @@ describe("provider usage distribution", () => {
     const { d } = panelUsage(p);
     const row = { ...p.w, ...d, action: "wait" as const, estimated: true, partial: false, budgetWeighted: false };
     const detail = text(renderToStaticMarkup(view(p)));
-    for (const folded of [true, false]) {
-      const compact = text(renderToStaticMarkup(
-        <UsageGrid windows={[row]} now={now} onSelect={() => {}} folded={folded} />,
-      ));
-      expect(compact).not.toMatch(/Recorded activity|Plan by activity|≈16.7%|Pending/);
-      expect(compact).toContain("Me ≈10%");
-      expect(detail).toContain(modeled ? "Me ≈10%" : "Me (local) ≈10%");
-      if (modeled) {
-        expect(compact).toContain("guest ≈5%");
-        expect(detail).toContain("guest ≈5%");
-      }
+    const compact = text(renderToStaticMarkup(
+      <UsageGrid windows={[row]} now={now} onSelect={() => {}} />,
+    ));
+    expect(compact).not.toMatch(/Recorded activity|Plan by activity|16.7%|Pending/);
+    expect(compact).toContain("Me 10%");
+    expect(detail).toContain(modeled ? "Me ≈10%" : "Me (local) ≈10%");
+    if (modeled) {
+      expect(compact).toContain("guest 5%");
+      expect(detail).toContain("guest ≈5%");
     }
     expect(d.others).toBeNull();
   });
@@ -258,7 +256,7 @@ describe("provider usage distribution", () => {
       { ...peer, lastSeen: now - 121000 },
       { ...peer, lastSeen: now + 5000 },
     ]) {
-      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest Pending · cap 50%");
+      expect(render({ members: [me, missing] })).toContain("Me ≈23% of 50% guest — · cap 50%");
     }
   });
   it("retains a confirmed zero after reset without assuming a missing report is zero", () => {
@@ -266,7 +264,7 @@ describe("provider usage distribution", () => {
     const zero = { ...peer, used: 0, tokens: 0 };
     expect(render({ ...reset, members: [me, zero] })).toContain("guest 0% of 50%");
     for (const pending of [{ ...zero, used: null }, { ...zero, lastSeen: now - 120001 }])
-      expect(render({ ...reset, members: [me, pending] })).toContain("guest Pending");
+      expect(render({ ...reset, members: [me, pending] })).toContain("guest —");
   });
   it("keeps a local remainder separate from reported, expired or incompatible shares", () => {
     const local: Partial<QuotaWindow> = {
@@ -296,7 +294,7 @@ describe("provider usage distribution", () => {
     expect(partial).toContain("Me ≈23%");
     expect(partial).not.toContain("*");
     expect(renderToStaticMarkup(view(props({ mac: { ...window.mac!, status: "partial" } })))).toContain(
-      "Partial Mac data",
+      "Verified Mac activity",
     );
     expect(
       distribution(props({ mac: { ...window.mac!, status: "pending", checkedAt: null } })).others,
@@ -343,7 +341,7 @@ describe("provider usage distribution", () => {
         ("total" in override && !override.total)
       );
       expect(d).toMatchObject({ me: null, others: null, peers: [{ used: validPeer ? 11 : null }] });
-      expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest Pending · cap 50%");
+      expect(render(override)).toContain(validPeer ? "guest ≈11% of 50%" : "guest — · cap 50%");
     }
     expect(distribution(props({ total: 34 })).others).toBe(0);
     expect(distribution(props({ total: 33.99 }))).toMatchObject({
@@ -425,8 +423,8 @@ it("can replace a dated zero after new usage, while an unchanged counter keeps t
   const display = panelUsage(current);
   expect(display.saved).toBeUndefined();
   expect(display.d).toMatchObject({ peers: [{ used: null, tokens: 8000 }], others: null });
-  expect(text(renderToStaticMarkup(<Distribution {...current} d={display.d} />))).toContain(
-    "guest Pending · cap 50%",
+  expect(text(renderToStaticMarkup(<Distribution {...current} panel={display} />))).toContain(
+    "guest — · cap 50%",
   );
   const idle = props({ ...waiting, members: [{ ...members[0], tokens: 0 }, members[1]] });
   expect(panelUsage(idle).saved).toEqual(savedSplit);
@@ -439,7 +437,7 @@ it("can replace a dated zero after new usage, while an unchanged counter keeps t
   const result = panelUsage(snapshot);
   expect(result.saved).toEqual(increased);
   expect(result.d.peers[0]).toMatchObject({ used: 0, newActivity: true });
-  const legend = text(renderToStaticMarkup(<Distribution {...snapshot} d={result.d} saved />));
+  const legend = text(renderToStaticMarkup(<Distribution {...snapshot} panel={result} />));
   expect(legend).toContain("guest New activity · cap 50%");
   expect(legend).not.toContain("guest 0%");
   const latePeer = panelUsage(props({ ...waiting,
@@ -473,16 +471,16 @@ it("shows Hub model previews across local gaps without inventing an authoritativ
   expect(distribution(props(w))).toMatchObject({ me: 7.4, others: null });
   const assumed = { ...w, members: [{ ...w.members![0], assumedAstra: true }, w.members![1]] };
   expect(render(w)).not.toContain("Astra assumed");
-  expect(render(assumed)).toContain("Astra assumed");
-  expect(distribution(props(assumed))).toMatchObject({ me: 7.4, assumedAstra: true });
+  expect(render(assumed)).not.toMatch(/Astra assumed|≈7.4%/);
+  expect(distribution(props(assumed))).toMatchObject({ me: null });
   const local = {
     ...assumed,
     localEstimate: 1.5,
     partialLocal: true,
     members: [assumed.members[0], { ...assumed.members[1], lastSeen: now - 121000 }],
   };
-  expect(distribution(props(local))).not.toHaveProperty("assumedAstra");
-  expect(render(local)).toContain("Me (partial) ≈1.5%");
+  expect(distribution(props(local))).not.toHaveProperty("ownProjected");
+  expect(render(local)).toContain("Me ≈1.5%");
   expect(render(local)).not.toContain("Astra assumed");
   expect(render({ ...assumed, stale: true })).not.toContain("Astra assumed");
   const expiredAnchor = { ...w, members: [w.members![0], { ...w.members![1], lastSeen: now - 121000 }] };
@@ -504,7 +502,7 @@ it("shows a partial subtotal ahead of saved usage and leaves the remainder unkno
   const current = panelUsage(local);
   expect(current.saved).toBeUndefined();
   expect(current.d).toMatchObject({ me: 20, ownPartialEstimate: true, others: null });
-  expect(render(local.w)).toContain("Me (partial) ≈20%");
+  expect(render(local.w)).toContain("Me ≈20%");
 
   const guest = props({
     split: "waiting", total: 42, personalUsed: null, modelEstimate: true, apps: { bb: 1.25, desktop: 0 },
@@ -514,7 +512,7 @@ it("shows a partial subtotal ahead of saved usage and leaves the remainder unkno
   const result = panelUsage(guest);
   expect(result.saved).toBeUndefined();
   expect(result.d).toMatchObject({ me: 1.25, peers: [{ used: 20 }], others: null, separateEstimates: true });
-  expect(render(guest.w)).toContain("guest (partial) ≈20%");
+  expect(render(guest.w)).toContain("guest ≈20%");
 
   const ownSubtotal = {
     ...guest.w,
@@ -525,7 +523,23 @@ it("shows a partial subtotal ahead of saved usage and leaves the remainder unkno
     ],
   };
   expect(distribution(props(ownSubtotal))).toMatchObject({ me: 20, ownPartialEstimate: true, others: null });
-  expect(render(ownSubtotal)).toContain("Me (partial) ≈20%");
+  expect(render(ownSubtotal)).toContain("Me ≈20%");
+});
+
+it("rejects an individual over-meter report before normalization in either seat", () => {
+  const row = {
+    split: "waiting" as const, total: 10, source: "unknown" as const,
+    used: null, personalUsed: null,
+  };
+  for (const own of [true, false]) {
+    const members = [
+      { ...me, used: null, independent: own ? 24 : 2 },
+      { ...peer, used: null, independent: own ? 2 : 24 },
+    ];
+    const view = distribution(props({ ...row, members }));
+    expect(view).toMatchObject({ me: own ? null : 2, peers: [{ used: own ? 2 : null }], others: null });
+    expect(view.scale).toBe(1);
+  }
 });
 
 it("keeps independent prices without claiming a balance or authorizing a mixed-time price", () => {
@@ -585,7 +599,7 @@ it.each([true, false])("invalidates only obsolete saved app zeros (local zero %s
   const display = panelUsage(current);
   expect(display.saved).toBeUndefined();
   expect(display.d.me).toBeNull();
-  const html = renderToStaticMarkup(<Distribution {...current} d={display.d} />);
+  const html = renderToStaticMarkup(<Distribution {...current} panel={display} />);
   const legend = text(html);
   expect(legend).not.toMatch(/(Me|Hermes) 0%/);
   expect(legend).toContain((localZero ? "Hermes" : "Me") + " ≈5%");
@@ -622,4 +636,48 @@ it.each([true, false])("retains a fresh self price when peer activity is late (o
       me: 2, ownPartialEstimate: true, others: null,
     });
   }
+});
+
+it("shows both caps on unpriced reports including mirrored roles and normalized or app views", () => {
+  for (const [own, other] of [[70, 30], [30, 70]]) {
+    const w = { split: "waiting" as const, source: "unknown" as const, personalUsed: null, cap: own,
+      members: [{ ...me, used: null, cap: own }, { ...peer, used: null, cap: other }] };
+    const card = render(w);
+    expect(card).toContain("Me — · cap " + own + "% guest — · cap " + other + "%");
+    expect(card).not.toMatch(/Pending|0% of|Waiting · cap/);
+    expect(render({ ...w, modelEstimate: true, apps: { bb: 2, desktop: 1, hermes: 1 } }))
+      .toContain("guest — · cap " + other + "%");
+    const third = { ...peer, member: "third", used: null, independent: 40 };
+    expect(render({ ...w, members: [w.members[0], { ...w.members[1], independent: 40 }, third] }))
+      .toContain("Me — · cap " + own + "%");
+  }
+});
+
+it("prefers a fresh price and rejects an expired, obsolete, incompatible or impossible saved estimate", () => {
+  const at = now - 300000;
+  const current = { ...peer, used: null, lastEstimate: { at, total: 18, used: 1.43, partial: true } };
+  const base = { members: [current, { ...me, used: null }], split: "waiting" as const };
+  const display = (changes: Partial<QuotaWindow> = {}) => render({ ...base, ...changes });
+  expect(display()).toContain("guest ≈1.4%");
+  for (const changes of [{ end: now }, { start: at + 1 }, { total: 15 }, { deviceShare: 50 },
+    { split: "incompatible" as const }, { inactive: true }])
+    expect(display(changes)).not.toContain("≈1.4%");
+  expect(display({ members: [{ ...current, independent: 4 }, me] })).toContain("guest ≈4%");
+  expect(display({ members: [{ ...current, lastEstimate: { at, total: 18, used: 0 } }, me] })).not.toContain("guest 0%");
+  const p = props({ ...base, savedSplit: { at: at - 1, total: 15, shares: [2, 3] } });
+  expect(panelUsage(p).saved).toBeUndefined();
+  const delayed = renderToStaticMarkup(view(props({ ...base, members: [{ ...current, lastSeen: at }, me] })));
+  expect(delayed).toContain("too far apart");
+  expect(delayed).toContain("Saved · " + dateTime(at));
+});
+
+it("explains a provisional Astra share without pricing the unknown activity", () => {
+  const guest = { ...peer, used: null, independent: 14.02, partialEstimate: true,
+    models: [{ model: "gpt-6.3-astra", tokens: 7000 }, { model: "unknown", tokens: 1000 }] };
+  const p = props({ split: "waiting", total: 25, activityEstimate: { proxy: true, observed: 0 },
+    members: [guest, { ...me, used: null, independent: 10.98 }] });
+  const html = renderToStaticMarkup(view(p));
+  expect(text(html)).toContain("guest ≈14%");
+  expect(html).toContain("Provisional share of plan usage based on recorded activity.");
+  expect(html).toContain("average Astra cost. Activity with an unknown model was excluded.");
 });

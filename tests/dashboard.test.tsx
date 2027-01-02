@@ -4,9 +4,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { version } from "../package.json";
 import type { History } from "../history.js";
 import { hermesLink } from "../ui/Hermes.js";
 import { DashboardView } from "../ui/Dashboard.js";
+import { UsageGrid } from "../ui/Compact.js";
 import { customRules, inviteMessage, poolsFor, quotaAfter, shareable, simplePolicy } from "../ui/Settings.js";
 import type { Dashboard, Policy, QuotaWindow, Pause, Session } from "../types.js";
 
@@ -152,6 +154,41 @@ it("reads history on range and ledger changes, ignoring clock ticks and supersed
 });
 
 describe("usage", () => {
+  it("shows the full package version including any release candidate number next to Usage", () => {
+    expect(plain(render())).toContain("Usage v" + version);
+  });
+
+  it("labels the unassigned part of the plan without giving it to a peer with no estimate", () => {
+    const apps = { bb: 1.5, desktop: 0.5, hermes: 2.26 };
+    const w: QuotaWindow = {
+      ...pooled, total: 6, source: "unknown", split: "waiting", used: null, personalUsed: null,
+      modelEstimate: true, apps, members: [{ ...member, used: null }, { ...friend, used: null }],
+    };
+    const page = render({ hub, windows: [w] });
+    const top = plain(page).split("Hide")[0];
+    expect(top).toContain("Me ≈2% Hermes ≈2.26% friend — · cap 15% Unassigned ≈1.74%");
+    expect(top).not.toMatch(/Pending|friend 0%|Others/);
+    expect(page).toContain('aria-valuenow="6"');
+    expect(page).not.toContain('class="aq-p0" title="friend');
+    const compact = {
+      ...w, me: 4.26, others: null, action: "wait" as const, estimated: true, partial: true,
+      budgetWeighted: false, peers: [{ name: "friend", color: 0, used: null, reported: true }],
+    };
+    for (const html of [page, renderToStaticMarkup(
+      <UsageGrid windows={[compact]} now={now} onSelect={() => {}} />,
+    )]) {
+      expect(html).toContain('class="aq-source-2" title="Hermes ≈2.26%"');
+      expect(html).toContain('class="aq-unknown" style="width:1.74%" title="Unassigned ≈1.74%"');
+      expect(html).toContain('class="qs-dot aq-unknown"');
+      expect(plain(html).match(/Unassigned ≈?1.74%/g)).toHaveLength(1);
+    }
+    for (const change of [{ total: null }, { stale: true }, { end: now }, { total: 4.26 }]) {
+      const html = render({ hub, windows: [{ ...w, ...change }] });
+      expect(html).not.toContain('class="aq-unknown"');
+      expect(plain(html)).not.toContain("Unassigned ≈");
+    }
+  });
+
   it("distinguishes an unknown member total from a measured zero in Last reports", () => {
     const reports = plain(
       render({
@@ -167,7 +204,7 @@ describe("usage", () => {
         ],
       }),
     ).split("Last reports")[1];
-    expect(reports).toContain("Me · quota 50% Pending ·");
+    expect(reports).toContain("Me · quota 50% — ·");
     expect(reports).toContain("friend · quota 15% 0% ·");
   });
   it("uses the current bar's personal reading, never the quota, total used or a stale percentage", () => {
@@ -242,14 +279,14 @@ describe("usage", () => {
     const stale = render({ windows: [{ ...sample, stale: true }] });
     expect(stale).toContain("Stale");
     expect(stale).not.toContain('role="meter"');
-    expect(render({ windows: [{ ...sample, incomplete: true }] })).toContain('aria-label="Partial data"');
+    expect(render({ windows: [{ ...sample, incomplete: true }] })).toContain('aria-label="Usage details"');
   });
   it.each(["unknown", "auto", "default"])(
-    "labels only the Codex estimated display fallback for %s",
+    "does not invent an Astra label for %s",
     (model) => {
       const row = { ...session, model };
       const w = { ...sample, models: [row], sessions: [row], personalUsed: null, used: null };
-      expect(plain(render({ windows: [w] }))).toContain("gpt-6.3-astra (assumed)");
+      expect(plain(render({ windows: [w] }))).not.toContain("(assumed)");
       expect(row.model).toBe(model);
       expect(render({ windows: [{ ...w, source: "budget" }] })).not.toContain("(assumed)");
       expect(render({ windows: [{ ...w, provider: "other" }] })).not.toContain("(assumed)");
@@ -335,7 +372,7 @@ describe("quota settings", () => {
     expect(plans).toHaveLength(2);
     for (const plan of plans) {
       const heading = plain(plan.split('role="meter"')[0]);
-      expect(heading).toContain("Partial local estimate");
+      expect(heading).toContain("Local estimate");
       expect(plan).not.toContain("Updating…");
     }
     expect(plain(plans[0])).not.toContain("Checked ");
@@ -667,7 +704,7 @@ it("keeps Friends and usage reports separate when another device has sent no usa
 });
 
 it("expires a remote model preview if either participant stops reporting", () => {
-  const remote = (a = now, b = now) =>
+  const remote = (a = now, b = now, assumedAstra = false) =>
     plain(
       render({
         windows: [],
@@ -682,7 +719,7 @@ it("expires a remote model preview if either participant stops reporting", () =>
               meter: 36,
               members: [
                 { ...member, used: null, lastSeen: a, independent: 25 },
-                { ...friend, used: null, lastSeen: b, independent: 7.4, projected: true, assumedAstra: true },
+                { ...friend, used: null, lastSeen: b, independent: 7.4, projected: true, assumedAstra },
               ],
             },
           ],
@@ -690,7 +727,7 @@ it("expires a remote model preview if either participant stops reporting", () =>
       }),
     );
   expect(remote()).toContain("≈7.4%");
-  expect(remote()).toContain("Astra assumed");
+  expect(remote(now, now, true)).not.toMatch(/Astra assumed|≈7.4%/);
   for (const page of [remote(now - 121000), remote(now, now - 121000)]) {
     expect(page).not.toContain("≈7.4%");
     expect(page).not.toContain("Astra assumed");
@@ -807,6 +844,7 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
   expect(page).toContain('aria-valuenow="62"');
   expect(page).toContain('class="aq-rest" style="width:24%"');
   expect(page).toContain('class="aq-unknown" style="width:2%"');
+  expect(plain(page)).toContain("Others ≈24% Unassigned ≈2%");
   // Prefer a current local estimate until a new shared breakdown is ready.
   // Keep the dated split if the local estimate is no longer valid.
   const local = {
@@ -816,7 +854,7 @@ it("keeps a dated complete split when a new reading has no breakdown, then clear
     members: [member, { ...friend, lastSeen: null, used: null }],
   };
   const fresh = render({ hub, windows: [local] });
-  expect(plain(fresh)).toContain("Me (partial) ≈8% of 50% friend ≈12%");
+  expect(plain(fresh)).toContain("Me ≈8% of 50% friend ≈12%");
   expect(plain(fresh)).toContain("Waiting · cap 15%");
   expect(plain(fresh)).not.toContain("Others ≈54%");
   expect(fresh).not.toContain("Plan now");
@@ -932,7 +970,7 @@ it("shows independent Hermes instances and opens Hermes management only on suppo
   for (const hub of [paired, offline]) {
     const data = { hub, windows: [empty] };
     expect(plain(render(data, true))).toContain("Waiting for estimate");
-    expect(plain(render(data))).toContain("Hermes Pending");
+    expect(plain(render(data))).toContain("Hermes —");
   }
   const zero = { ...empty, apps: { ...empty.apps, hermes: 0 } };
   expect(plain(render({ hub: linked, windows: [zero] }, true))).toContain("0% of plan");
@@ -1015,7 +1053,7 @@ it("normalizes projected prices once and keeps them independent of token counts"
     tokens: 60000,
     members: [
       { ...member, used: null, independent: 36 },
-      { ...friend, used: null, independent: 15, tokens: 30000, projected: true, assumedAstra: true },
+      { ...friend, used: null, independent: 15, tokens: 30000, projected: true },
     ],
     remoteUsage: { tokens: 10000, unpriced: false, awaitingCalibration: true },
   };
@@ -1024,7 +1062,7 @@ it("normalizes projected prices once and keeps them independent of token counts"
   expect(page).toContain('aria-valuenow="40"');
   expect(page).toContain('class="aq-me" title="Me ≈28.2%"');
   expect(page).toContain('class="aq-p0" title="friend ≈11.8%"');
-  expect(plain(page)).toContain("Me ≈28.2% Hermes Pending friend ≈11.8% · Astra assumed");
+  expect(plain(page)).toContain("Me ≈28.2% Hermes — friend ≈11.8%");
   expect(plain(page)).not.toMatch(/≈24%|≈4%|≈12%|Others|Separate estimates|Recorded activity|Plan estimates/);
   const aged = (ms: number) =>
     render({
@@ -1090,7 +1128,7 @@ it("keeps calibrated percentages when the independent estimates conflict, counti
   expect(pending).toContain("Hermes ≈1.2%");
   expect(pending).not.toContain("Recorded activity");
   expect(pending).not.toContain("Separate estimates");
-  expect(page).toContain('aria-label="Partial data"');
+  expect(page).toContain('aria-label="Usage details"');
   expect(plain(page)).not.toContain("3 BB records with gaps");
   expect(plain(page)).toContain("Unassigned activity");
   expect(page).toContain('class="aq-p0" title="Alex ≈21.4%"');
@@ -1238,5 +1276,5 @@ it("preserves only fresh independent prices without turning the rest into a pric
   expect(top(now - 179000)).not.toContain("Recorded activity");
   expect(top(now - 1)).not.toContain("Recorded activity");
   expect(top(now - 179000)).not.toContain("≈5%");
-  expect(top(now - 179000)).not.toContain("—");
+  expect(top(now - 179000)).toContain("friend — · cap 15%");
 });

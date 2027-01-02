@@ -1,3 +1,4 @@
+import { advance, sampleFor } from './calibration.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -99,9 +100,17 @@ export class Hub {
         member TEXT, device TEXT, pool TEXT, scope TEXT NOT NULL,
         PRIMARY KEY(member,device,pool)
       ) STRICT;
-      CREATE TEMP TABLE model_reference (
-        pool TEXT, label TEXT, reset INTEGER, seen INTEGER, costs TEXT,
+      CREATE TEMP TABLE activity_reports (
+        pool TEXT, label TEXT, reset INTEGER, member TEXT, device TEXT, seen INTEGER, data TEXT,
+        PRIMARY KEY(pool,label,reset,member,device)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS meter_steps (
+        pool TEXT, label TEXT, reset INTEGER, state TEXT,
         PRIMARY KEY(pool,label,reset)
+      ) STRICT;
+      CREATE TEMP TABLE model_reference (
+        pool TEXT, label TEXT, reset INTEGER, member TEXT, device TEXT, seen INTEGER, costs TEXT,
+        PRIMARY KEY(pool,label,reset,member,device)
       ) STRICT;
       CREATE TRIGGER IF NOT EXISTS clear_account_match AFTER DELETE ON publications
         BEGIN DELETE FROM account_matches WHERE pool=OLD.pool; END;
@@ -802,14 +811,44 @@ export class Hub {
 
   // Only decorate the response. Keep usage(), grants and persisted counters
   // independent of a model's average cost on somebody else's device.
-  modelPreview(key, members, readings, meter, standalone) {
+  modelPreview(key, members, readings, meter, standalone, viewer) {
     const pub = this.db.prepare("SELECT member,device FROM publications WHERE pool=? AND provider='codex'").get(key[0])
     if (!pub || / · (T\d+|W\d+-[a-f0-9]{16})$/.test(key[1])) return
     const anchor = readings.find(r => sameDevice(r,pub))
     if (!anchor) return
-    const sample = anchor.points == null && this.db.prepare(
-      'SELECT costs FROM model_reference WHERE pool=? AND label=? AND reset=? AND seen=?'
-    ).get(...key,anchor.seen)
+    const reference = this.db.prepare(
+      'SELECT costs FROM model_reference WHERE pool=? AND label=? AND reset=? AND member=? AND device=? AND seen=?'
+    )
+    const unnamed = model => ['unknown','auto','default','inherit'].includes(model.trim().toLowerCase())
+    // Prefer the guest's own weighted subtotal over applying another
+    // machine's cache mix. It must cover whole named rows of this exact
+    // receipt. A guest can never supply reference rates for other people.
+    let direct = false
+    if (standalone) for (const m of members) {
+      if (m.member === pub.member || m.independent != null || !m.tokens) continue
+      const r = readings.find(r => r.member === m.member)
+      if (!r?.partial || r.points != null) continue
+      const sample = reference.get(...key,r.member,r.device,r.seen)
+      if (!sample) continue
+      const rows = this.rows(key,m.member)
+      const subset = JSON.parse(sample.costs)
+      if (rows.some(x => x.device !== r.device || x.seen !== r.seen) ||
+          !subset.every(x => !unnamed(x.model) && rows.some(y => x.model === y.model && x.tokens === y.tokens)) ||
+          subset.reduce((n,x) => n+x.tokens,0) >= m.tokens) continue
+      const points = subset.reduce((n,x) => n+x.points,0)
+      if (points > 0 && points < Math.min(meter,anchor.meter,r.meter)) {
+        m.independent = points
+        m.partialEstimate = true
+        direct = true
+      }
+    }
+    // Activity divides the whole meter. Never layer that estimate on
+    // top of a guest's own independently priced model subtotal.
+    if (!direct) {
+      const activity = this.activityPreview(key,members,readings,viewer)
+      if (activity) return activity
+    }
+    const sample = anchor.points == null && reference.get(...key,anchor.member,anchor.device,anchor.seen)
     const costs = sample && new Map(JSON.parse(sample.costs).map(row=>[row.model,row]))
     if (anchor.points == null && !costs) return
     const rates = new Map()
@@ -822,7 +861,9 @@ export class Hub {
       const tokens = subset ? subset.tokens : row.tokens
       if (used == null || tokens > row.tokens) return
       sum += used
-      if (tokens && used > 0 && row.model !== 'unknown') rates.set(row.model,used / tokens)
+      // Placeholders cannot identify a common model, even on both devices.
+      if (tokens && used > 0 && !unnamed(row.model))
+        rates.set(row.model,used / tokens)
     }
     const ceiling = Math.min(anchor.meter, meter)
     if (!(sum > 0 && sum <= ceiling + 1e-9) || costs?.size ||
@@ -833,18 +874,18 @@ export class Hub {
       const r = readings.find(r => r.member === m.member)
       if (!r || r.points != null || Math.abs(r.meter - anchor.meter) > 1) continue
       const rows = this.rows(key, m.member)
-      // Use Astra only for unlabelled Codex usage in this display preview.
-      // Keep counters unchanged, and never substitute for a named model.
-      const assumed = x => ['unknown','default','auto'].includes(x.model.toLowerCase())
-      const price = x => rates.get(assumed(x) ? 'gpt-6.3-astra' : x.model)
-      if (rows.some(x => x.device !== r.device || x.seen !== r.seen ||
-        (x.tokens && !price(x)))) continue
-      const points = rows.reduce((n,x) => n + (price(x) ?? 0) * x.tokens, 0)
+      if (rows.some(x => x.device !== r.device || x.seen !== r.seen)) continue
+      // A named model can also lack a rate. Charge only the intersection
+      // of verified models, leaving the other counters unassigned.
+      const partial = !!r.partial || rows.some(x => x.tokens > 0 && !rates.has(x.model))
+      const points = rows.reduce((n,x) => n + (rates.get(x.model) ?? 0) * x.tokens, 0)
+      // Explain a missing price without sending an impossible percentage.
+      if (points > Math.min(r.meter,ceiling)) m.overMeter = true
       if (points > 0 && points <= Math.min(r.meter,ceiling)) {
         m.independent = points
         m.projected = true
+        if (partial) m.partialEstimate = true
         projected = true
-        if (rows.some(x => x.tokens > 0 && assumed(x))) m.assumedAstra = true
       }
     }
     // Projected estimates use just the publisher's rates. Exposing
@@ -854,6 +895,36 @@ export class Hub {
       publisher.independent = Math.min(sum, ceiling)
       if (costs || anchor.partial) publisher.partialEstimate = true
     }
+  }
+
+  activityPreview(key, members, reports, viewer) {
+    if (reports.length !== members.length || reports.some(r=>r.points!=null || r.at < key[2]-604800000 || r.at >= key[2])) return
+    const pub = this.db.prepare("SELECT member,device FROM publications WHERE pool=? AND provider='codex'").get(key[0])
+    if (!pub || !reports.some(r=>sameDevice(r,pub)) || / · [TW]\d+/.test(key[1])) return
+    const weights = new Map()
+    for (const r of reports) {
+      if (this.rows(key,r.member).some(x=>x.device !== r.device || x.seen !== r.seen)) return
+      const data = this.db.prepare('SELECT data FROM activity_reports WHERE pool=? AND label=? AND reset=? AND member=? AND device=? AND seen=?')
+        .get(...key,r.member,r.device,r.seen)
+      if (data) weights.set(r.member,JSON.parse(data.data))
+    }
+    const sample = sampleFor(members,reports,weights,pub.member)
+    if (!sample) return
+    const row = this.db.prepare('SELECT state FROM meter_steps WHERE pool=? AND label=? AND reset=?').get(...key)
+    const prior = row && JSON.parse(row.state)
+    const step = advance(prior,sample)
+    if (!step) return
+    if (step !== prior) this.db.prepare('INSERT OR REPLACE INTO meter_steps VALUES (?,?,?,?)').run(...key,JSON.stringify(step))
+    const agent = step.shares[members.length]
+    for (const [i,m] of members.entries()) {
+      m.independent = step.shares[i]+(m.member===pub.member ? agent ?? 0 : 0)
+      m.partialEstimate = true
+      if (!weights.has(m.member)) m.projected = true
+    }
+    // The linked app is part of the publisher's seat. Only that device
+    // receives its separate percentage. No weights are returned to peers.
+    return {observed:step.observed,proxy:sample.proxy,meter:step.meter,
+      ...(agent && sameDevice(pub,viewer) && this.isAdmin(viewer) && {hermes:agent})}
   }
 
   snapshot(member, device, now, requested = new Map()) {
@@ -879,6 +950,7 @@ export class Hub {
       const eligible = readings.filter(r =>
         Object.hasOwn(plan,r.member) && plan[r.member].devices[r.device] === 100 && paired.get(r.member,r.device))
       const latest = eligible.sort((a,b)=>b.seen-a.seen)[0]
+      let activity
       if (latest && usage.split === 'waiting') {
         // Compare against the viewer's poll when available. An unrelated
         // newer counters-only upload must not move two reporters apart.
@@ -912,13 +984,13 @@ export class Hub {
         if (compatiblePrices && joint && alignedReports(comparable)) {
           const sameScale = comparable.every(r => r.scale === anchor.scale)
           if (sameScale || !priced.length)
-            this.modelPreview(key,usage.members,comparable,anchor.meter,sameScale)
+            activity = this.modelPreview(key,usage.members,comparable,anchor.meter,sameScale,{member,device})
         }
       }
       const preview = latest && usage.split === 'waiting' && eligible.length === 1 &&
         !latest.partial && latest.points > 0 && latest.points < latest.meter &&
         usage.members.every(m=>m.member===latest.member || !m.lastSeen || m.lastSeen<now-FRESH)
-      windows.push({pool, window, end: localEnd, ...usage,
+      windows.push({pool, window, end: localEnd, ...usage, ...(activity && {activity}),
         ...(latest && {meter:latest.meter}), ...(preview && {preview:{member:latest.member,used:latest.points}}),
         cap, deviceShare: devices[device], allowance: grants[device], version})
     }
@@ -989,6 +1061,8 @@ export class Hub {
       }
       const failed = new Set(rejected.map(i => JSON.stringify(resolve(payload.records[i]))))
       let savedReports = 0, missingPoints = 0, discardedPoints = 0
+      this.db.prepare('DELETE FROM meter_steps WHERE reset<=?').run(now)
+      this.db.prepare('DELETE FROM activity_reports WHERE seen<?').run(now-FRESH)
       this.db.prepare('DELETE FROM model_reference WHERE seen<?').run(now-FRESH)
       for (const id of accepted) {
         const key = JSON.parse(id)
@@ -996,16 +1070,26 @@ export class Hub {
         const publishing = this.db.prepare(
           "SELECT 1 FROM publications WHERE pool=? AND member=? AND device=? AND provider='codex'"
         ).get(key[0],member,device)
-        if (publishing) this.db.prepare('DELETE FROM model_reference WHERE pool=? AND label=? AND reset=?').run(...key)
+        this.db.prepare('DELETE FROM activity_reports WHERE pool=? AND label=? AND reset=? AND member=? AND device=?')
+          .run(...key,member,device)
+        this.db.prepare('DELETE FROM model_reference WHERE pool=? AND label=? AND reset=? AND member=? AND device=?')
+          .run(...key,member,device)
         if (!r) {
           this.db.prepare('DELETE FROM estimates WHERE pool=? AND label=? AND reset=? AND member=? AND device=?')
             .run(...key, member, device)
           continue
         }
         const rows = this.rows(key, member)
-        if (r.reference && publishing && !failed.has(id) && windows.get(id).devices[device] === 100 &&
+        if (r.activity && (!r.activity.agent || (publishing && this.isAdmin(owner))) && !failed.has(id) &&
+          windows.get(id).devices[device] === 100 && rows.every(x=>x.device===device && x.seen===now) &&
+          rows.reduce((n,x)=>n+x.tokens,0) === r.tokens &&
+          r.activity.models.every(x=>rows.some(y=>x.model===y.model && x.tokens<=y.tokens))) {
+          this.db.prepare('INSERT INTO activity_reports VALUES (?,?,?,?,?,?,?)')
+            .run(...key,member,device,now,JSON.stringify(r.activity))
+        }
+        if (r.reference && !failed.has(id) && windows.get(id).devices[device] === 100 &&
           rows.every(x => x.device === device && x.seen === now) && rows.reduce((n,x)=>n+x.tokens,0) === r.tokens) {
-          this.db.prepare('INSERT INTO model_reference VALUES (?,?,?,?,?)').run(...key,now,JSON.stringify(r.reference))
+          this.db.prepare('INSERT INTO model_reference VALUES (?,?,?,?,?,?,?)').run(...key,member,device,now,JSON.stringify(r.reference))
         }
         const usable = !failed.has(id) && windows.get(id).devices[device] === 100 &&
           rows.every(x => x.device === device && x.seen === now && x.used !== null) &&
@@ -1030,6 +1114,7 @@ export class Hub {
       const result = this.snapshot(member, device, now, requested)
       result.catalogV1 = true
       result.matchV1 = true
+      result.activityV1 = true
       result.contacts = this.contacts(owner)
       // The operator can distinguish successful uploads from usable estimates.
       // Keep only aggregates in history and do not expose them in sync replies.

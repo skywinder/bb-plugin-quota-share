@@ -56,10 +56,13 @@ export type UploadIssue = (typeof reasons)[number];
 export const splits = ["waiting", "incompatible", "partial", "weighted"] as const;
 export type Split = (typeof splits)[number];
 export type Member = {
+  // Kept only in the local window. Never used as a live share or grant.
+  lastEstimate?: { at: number; total: number; used: number; partial?: boolean };
   independent?: number;
   partialEstimate?: boolean;
   projected?: boolean;
   assumedAstra?: boolean;
+  overMeter?: boolean;
   previousShare?: number;
   // Local provenance of an idle owner's cached report after unlinking.
   // A new receipt replaces the row. Never used to compute an allowance.
@@ -74,6 +77,7 @@ export type Member = {
 // Ordered like the matching Hub roster. For display only.
 export type AppShares = { bb: number; desktop: number; hermes?: number; hermesTokens?: number };
 export type SavedSplit = {
+  activity?: { hermes?: number };
   at: number;
   total: number;
   shares: number[];
@@ -85,7 +89,7 @@ export type SavedSplit = {
 export type RemoteUsage = {
   estimate?: number;
   // Independent display estimate, never included in a member report.
-  preview?: { start: number; at: number; total: number; local: number; hermes: number };
+  preview?: { start: number; at: number; total: number; local: number; hermes: number; byPlan?: boolean };
   // Local evidence from the period request, independent of later syncs.
   zeroConfirmed?: true;
   // The provider confirmed an idle member, even though the agent's
@@ -96,6 +100,8 @@ export type RemoteUsage = {
   awaitingCalibration: boolean;
 };
 export type SharedWindow = {
+  lastActivity?: SavedSplit;
+  activity?: { start: number; at: number; meter: number; shares: number[]; observed: number; proxy: boolean; hermes?: number };
   remoteUsage?: RemoteUsage;
   apps?: AppShares;
   appsAt?: number;
@@ -178,6 +184,7 @@ export type MacUsage = {
   skipped: number;
   skippedTokens?: number;
   counterGaps?: number;
+  inheritedGaps?: number;
   duplicates: number;
   checkedAt: number | null;
   status: "ready" | "pending" | "partial" | "unavailable";
@@ -186,6 +193,7 @@ export type QuotaWindow = {
   invitedCap?: number;
   // Panel-only breakdown from the last aligned Codex sample.
   modelEstimate?: boolean;
+  activityEstimate?: { observed: number; proxy: boolean };
   latestTotal?: number;
   remoteUsage?: RemoteUsage;
   apps?: AppShares;
@@ -382,6 +390,7 @@ export type CompactWindow = Pick<
   | "localEstimate"
   | "partialLocal"
   | "modelEstimate"
+  | "activityEstimate"
   | "split"
   | "cap"
   | "invitedCap"
@@ -398,9 +407,14 @@ export type CompactWindow = Pick<
   // Shares in points of the plan, checked against the current reading.
   // Peers are omitted without other members and never carry a member ID.
   selfName?: string;
+  selfHint?: string;
+  ownPartialEstimate?: boolean;
   tokenReportState?: "delayed" | "invalid";
   hermesEstimate?: number;
   partialHermes?: number;
+  hermesByPlan?: boolean;
+  hermesConflict?: boolean;
+  overMeter?: boolean;
   // A dated preview during the gap between two client polls.
   partialHermesAt?: number;
   savedAt?: number;
@@ -411,9 +425,13 @@ export type CompactWindow = Pick<
   peers?: (Pick<Person, "name" | "color"> & {
     used: number | null;
     reported?: boolean;
+    partialEstimate?: boolean;
     cap?: number;
     newActivity?: boolean;
     previousUsed?: number;
+    previousAt?: number;
+    previousPartial?: boolean;
+    hint?: string;
   })[];
   // Unattributed usage after the displayed shares, including local estimates.
   others: number | null;

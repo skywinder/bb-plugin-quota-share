@@ -50,8 +50,9 @@ function group(env: Record<string, string> = {}) {
       host: "private-host-" + device,
       account: device + "@private.invalid",
     };
-    const limits = (end: number, used = 60) =>
+    const limits = (end: number, used = 60, planLabel?: string) =>
       ledger.limits({
+        planLabel,
         ...context,
         at: Date.now(),
         windows: [{ label: "7d", end, used }],
@@ -1064,4 +1065,86 @@ it("keeps the same shared plan scale through an unpriced model without enabling 
       members: [{ used: null }, { used: null, independent: 4 }] });
     expect(row.members[0].independent).toBeUndefined();
   }
+});
+
+it.each([false, true])("keeps an over-meter Pro estimate out of the split without rescaling it, unknown=%s", async (unknown) => {
+  const { hub, computer } = group();
+  hub.plan(pool, { alice: { cap: 70, devices: { mac: 100 } }, bob: { cap: 30, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100), b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    c.limits(start + week, 10, "Pro");
+    await c.connect();
+  }
+  a.ingest("known", 9600000, "gpt-6.3-astra"); // 24% by the plan prior alone
+  if (unknown) a.ingest("child", 10000, "unknown");
+  b.ingest("other", 800000, "gpt-6.3-astra");
+  await a.peer.sync();
+  await b.peer.sync();
+  await a.peer.sync();
+  const view = () => panelReading(a.ledger, withInsights(a.ledger, a.window()), undefined, "alice");
+  const row = view();
+  expect(row.meterCosts).toBeUndefined();
+  expect(row.localEstimate).toBeUndefined();
+  expect(row).toMatchObject({ split: "waiting", blocked: false, personalUsed: null,
+    members: [{ used: null }, { used: null, independent: 2 }] });
+  expect(a.packets.at(-1)).toMatchObject({ reports: [{ meter: 10, points: null }] });
+  expect(a.packets.at(-1)?.records.every((r) => r.used == null)).toBe(true);
+  for (const c of [a, b]) c.limits(start + week, 36, "Pro");
+  await b.peer.sync();
+  await a.peer.sync();
+  if (unknown) {
+    const panel = view();
+    expect(panel).toMatchObject({ localEstimate: 24, partialLocal: true, personalUsed: null, blocked: false });
+    expect(panel.models.find((r) => r.model === "unknown")?.portion).toBeUndefined();
+    expect(panel.models.find((r) => r.model === "gpt-6.3-astra")?.portion).toBe(24);
+    expect(a.packets.at(-1)).toMatchObject({ reports: [{ points: null }] });
+    expect(withInsights(a.ledger, a.window()).localEstimate).toBeUndefined();
+    for (const bad of [{ stale: true }, { incomplete: true }, { deviceShare: 50 }, { asOf: start - 1 }])
+      expect(panelReading(a.ledger, { ...a.window(), ...bad }, undefined, "alice").localEstimate).toBeUndefined();
+  } else {
+    expect(view()).toMatchObject({ split: "weighted", personalUsed: 24 });
+  }
+  expect(a.ledger.list("auto:")).toEqual([]);
+});
+
+it("prefers the guest's own weighted Astra subset to the publisher's average cost", async () => {
+  const { computer, hub } = group({ HUB_ADMIN: "alice/mac" });
+  hub.plan(pool, { alice: { cap: 85, devices: { mac: 100 } }, bob: { cap: 15, devices: { work: 100 } } });
+  const a = computer("alice", "mac", 100), b = computer("bob", "work", 100);
+  for (const c of [a, b]) {
+    c.configure(null);
+    c.limits(start + week, 25, "Pro");
+    await c.connect();
+    await c.peer.sync();
+  }
+  const model = "gpt-6.3-astra";
+  a.ingest("input", 800000, model);
+  b.ledger.ingest({
+    provider: "codex", host: "private-host-work", account: "work@private.invalid",
+    id: "cached", threadId: "private-thread", at: start, model, tokens: 800000, cacheRead: 800000,
+    input: 0, output: 0, cacheWrite: 0, reasoning: 0,
+  });
+  b.ingest("unidentified", 100000, "unknown");
+  await a.peer.sync();
+  await b.peer.sync();
+  await b.peer.sync();
+  await a.peer.sync();
+  expect(b.packets.at(-1)).toMatchObject({ reports: [{ points: null, partial: true,
+    reference: [{ model, points: 0.1, tokens: 800000 }] }] });
+  expect(b.packets.at(-1)?.records.every((row) => row.used === null)).toBe(true);
+  for (const c of [a, b]) {
+    const w = withInsights(c.ledger, c.window());
+    const guest = w.members.find((m) => m.member === "bob")!;
+    expect(guest).toMatchObject({ independent: 0.1, partialEstimate: true, used: null });
+    expect(guest.projected).toBeUndefined();
+    expect(w).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+  }
+  b.peer.setReports(false);
+  await b.peer.sync();
+  expect(b.packets.at(-1)).not.toHaveProperty("reports");
+  await a.peer.sync();
+  const peer = a.window().members.find((m) => m.member === "bob")!;
+  expect(peer.independent).toBeUndefined();
+  expect(peer.lastEstimate).toMatchObject({ at: start, used: 0.1, partial: true });
 });

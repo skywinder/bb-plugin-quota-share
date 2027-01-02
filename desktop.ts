@@ -21,6 +21,7 @@ type Native = {
 };
 type BBStep = Stat & {
   id: string;
+  gap: number;
   parentKey?: string;
   at: number;
   threadId: string;
@@ -119,7 +120,7 @@ async function safeFile(root: string, path: string) {
     throw Error();
   return f;
 }
-async function inventory(root: string, start: number): Promise<Native[]> {
+async function inventory(root: string, start: number, ids?: string[]): Promise<Native[]> {
   const path = join(root, "state_5.sqlite");
   await safeFile(root, path);
   const { DatabaseSync } = await import("node:sqlite");
@@ -132,10 +133,11 @@ async function inventory(root: string, start: number): Promise<Native[]> {
     return db
       .prepare(
         `SELECT id, creator_account_id account, rollout_path path, originator,
-      COALESCE(created_at_ms,created_at*1000) created, ${parent} parent FROM threads WHERE updated_at>=?
+      COALESCE(created_at_ms,created_at*1000) created, ${parent} parent FROM threads
+      WHERE ${ids ? "id IN (SELECT value FROM json_each(?))" : "updated_at>=?"}
       AND creator_account_id IS NOT NULL AND originator IN (${origins.map(() => "?").join()}) ORDER BY created, id`,
       )
-      .all(Math.floor(start / 1000) - 1, ...origins) as unknown as Native[];
+      .all(ids ? JSON.stringify(ids) : Math.floor(start / 1000) - 1, ...origins) as unknown as Native[];
   } finally {
     db.close();
   }
@@ -145,6 +147,7 @@ function bbSteps(l: Ledger, sub: string, start: number, until: number) {
   const events = l.db
     .prepare(
       `SELECT e.id,e.threadId, e.session,e.at,e.model,e.tokens,e.input,e.output,
+    EXISTS(SELECT 1 FROM aq_gaps g WHERE g.id=e.id AND g.sub=e.sub AND g.at=e.at) gap,
     e.cacheRead,e.cacheWrite,e.reasoning,json_extract(q.state,'$.providerThreadId') native
     FROM aq_events e LEFT JOIN qs_scan q ON q.thread=e.threadId
     WHERE e.sub=? AND e.at>=? AND e.at<=? ORDER BY e.at`,
@@ -164,11 +167,16 @@ function bbSteps(l: Ledger, sub: string, start: number, until: number) {
 // Only the current in-memory scan can confirm that a missing BB event
 // belongs to an excluded native step. Never persist failed matches.
 const exclusions = new WeakMap<Snapshot, { key: string | null; parentKey?: string; step: RolloutStep }[]>();
+// A partial snapshot can include entries retained from deleted files. Only
+// the prefix verified in this scan is eligible for a display subtotal.
+const scanned = new WeakMap<Snapshot, { length: number; gaps: Set<number>; inherited: Set<string> }>();
 
-function collect(files: FileData[], p: Period, plan: string, failed: boolean): Snapshot {
+function collect(files: FileData[], p: Period, plan: string, failed: boolean, forks: Map<RolloutStep, string>): Snapshot {
   const entries: Entry[] = [];
   const omitted: { key: string | null; parentKey?: string; step: RolloutStep }[] = [];
   const seen = new Set<string>();
+  const gaps = new Set<number>();
+  const inherited = new Set<string>();
   let skipped = 0,
     skippedTokens = 0,
     counterGaps = 0,
@@ -203,7 +211,9 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
         duplicates++;
         continue;
       }
-      if (step.missingPrefix) counterGaps++;
+      const fork = forks.get(step);
+      if (fork) inherited.add(fork);
+      else if (step.missingPrefix) counterGaps++;
       if (!verified(step, p, plan)) {
         omitted.push({ key: row.originator === "bb" ? key : null, parentKey, step });
         skipped++;
@@ -219,11 +229,13 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
       }
       seen.add(fingerprint);
       const { at, model, tokens, input, output, cacheRead, cacheWrite, reasoning } = step;
+      const meter = matchingReset(step, p)?.used;
+      if (step.missingPrefix && !fork && meter != null) gaps.add(Math.floor(meter));
       entries.push({
         key,
         parentKey,
         uid: fingerprint,
-        meter: matchingReset(step, p)?.used,
+        meter,
         at,
         model,
         tokens,
@@ -249,6 +261,7 @@ function collect(files: FileData[], p: Period, plan: string, failed: boolean): S
     partial,
   };
   if (omitted.length) exclusions.set(snapshot, omitted);
+  scanned.set(snapshot, { length: entries.length, gaps, inherited });
   return snapshot;
 }
 
@@ -454,6 +467,41 @@ export class DesktopUsage {
       this.flight = undefined;
     }));
   }
+  // A newly forked BB session can inherit an entire earlier conversation's
+  // counters. Only the increment is new. Require the explicit parent, the
+  // same verified profile, all counter categories and one exact BB event.
+  private async forkPrefixes(files: FileData[], events: BBStep[], live: Set<string>) {
+    const forks = new Map<RolloutStep, string>();
+    const byId = new Map(files.map((f) => [f.row.id, f]));
+    const children = files.filter(({ row, data }) => row.originator === "bb" && data.forkedFrom);
+    const older = children.map(({ data }) => data.forkedFrom!).filter((id) => !byId.has(id));
+    // A parent may have closed before this reset. Read it only as evidence,
+    // never add it to the files used to count this period's activity.
+    if (older.length) {
+      for (const row of await inventory(this.root, 0, older)) {
+        if (row.account !== children[0].row.account) continue;
+        try {
+          live.add(row.id);
+          byId.set(row.id, { row, data: await this.read(row) });
+        } catch {
+          this.controller.signal.throwIfAborted();
+        }
+      }
+    }
+    for (const { row, data } of children) {
+      const parent = byId.get(data.forkedFrom!);
+      const first = data.steps[0];
+      if (!parent || parent.row.account !== row.account || parent.row.created >= row.created ||
+          parent.data.invalid || data.invalid || first.at < row.created || first.total <= first.tokens ||
+          first.trigger !== null || !first.cumulative) continue;
+      const prior = parent.data.steps.filter((step) => step.at <= row.created).at(-1)?.cumulative;
+      if (!prior || !fields.every((k) => first.cumulative![k] === prior[k] + first[k])) continue;
+      const proof = events.filter((e) => e.gap && e.native === row.id && e.model === first.model &&
+        Math.abs(e.at - first.at) <= 1000 && sameCounts(e, first));
+      if (proof.length === 1) forks.set(first, proof[0].id);
+    }
+    return forks;
+  }
   private async scan() {
     const signal = this.controller.signal;
     const targets = this.ledger
@@ -519,8 +567,10 @@ export class DesktopUsage {
           )
         )
           throw Error();
+        const forks = await this.forkPrefixes(files, events, live);
+        signal.throwIfAborted();
         const windows = periods.map((p) => {
-          const next = collect(files, p, plan, failure);
+          const next = collect(files, p, plan, failure, forks);
           const old =
             saved?.plan === plan && saved.windows.find((w) => w.start === p.start && w.end === p.end);
           if (old) {
@@ -641,12 +691,18 @@ export class DesktopUsage {
     const grouped = new Map<string, Session>();
     // Unattributed steps outside the verified account/window stay excluded.
     // Their presence marks the report partial, but does not invalidate known bands.
-    const aligned =
-      win.checkedAt === p.asOf &&
-      !win.partial &&
-      !win.counterGaps &&
-      !state?.failed &&
-      now - win.checkedAt <= 180000;
+    const current = scanned.get(win);
+    const aligned = win.checkedAt === p.asOf && !state?.failed && now - win.checkedAt <= 180000;
+    if (aligned && current?.inherited.size)
+      mac.inheritedGaps = recorded.filter((r) => r.gap && current.inherited.has(r.id)).length;
+    const complete = !win.partial && !win.counterGaps;
+    // A gap in a cumulative counter is not a price for the missing work.
+    // Preserve verified last steps, but never learn a rate from a broken run
+    // or feed this subtotal to the guard or the complete report.
+    if (aligned && !complete && current && verifiedCosts) {
+      verifiedCosts.unlocated = true;
+      for (const band of current.gaps) verifiedCosts.incomplete.add(band);
+    }
     // A missing step can make a band too cheap to use as a rate sample.
     // Its verified neighbours still contribute to the displayed usage.
     const markGap = (meter?: number) => {
@@ -654,8 +710,18 @@ export class DesktopUsage {
       if (meter == null) verifiedCosts.unlocated = true;
       else verifiedCosts.incomplete.add(Math.floor(meter));
     };
-    let completeMeter = aligned && (!win.skipped || !!s.policy.shareCalibrated);
-    for (const e of win.entries) {
+    let completeMeter = aligned && complete && (!win.skipped || !!s.policy.shareCalibrated);
+    const addVerified = (row: Pick<Session, "threadId" | "session" | "model">, band: number, cost: number, n: number) => {
+      if (!verifiedCosts) return;
+      const key = sessionKey(row);
+      const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();
+      rows.set(key, (rows.get(key) ?? 0) + cost);
+      verifiedCosts.bands.set(band, rows);
+      const tokens = verifiedCosts.tokens.get(band) ?? new Map<string, number>();
+      tokens.set(key, (tokens.get(key) ?? 0) + n);
+      verifiedCosts.tokens.set(band, tokens);
+    };
+    for (const [index, e] of win.entries.entries()) {
       if (family && !matchesModel(e.model, family)) continue;
       const bb = matches.get(e);
       // BB owns its post-install events even before its stream catches up.
@@ -672,7 +738,7 @@ export class DesktopUsage {
       // Keep meter history local and aligned to the provider poll.
       if (
         meterCosts &&
-        (completeMeter || (aligned && verifiedCosts)) &&
+        (completeMeter || (aligned && verifiedCosts && (complete || index < (current?.length ?? 0)))) &&
         (e.model !== "codex-auto-review" || s.policy.modelWeights?.[e.model])
       ) {
         const cost = weightedUnits(e, s.policy.weights, s.policy.modelWeights);
@@ -686,15 +752,7 @@ export class DesktopUsage {
           // BB row also requires proof of the session and the model we priced.
           if (bb && ((!bb.native && !bb.parentKey) || bb.model !== e.model || !sameCounts(bb, e)))
             markGap(e.meter);
-          else if (verifiedCosts) {
-            const key = sessionKey(bb ?? local);
-            const rows = verifiedCosts.bands.get(band) ?? new Map<string, number>();
-            rows.set(key, (rows.get(key) ?? 0) + cost);
-            verifiedCosts.bands.set(band, rows);
-            const tokens = verifiedCosts.tokens.get(band) ?? new Map<string, number>();
-            tokens.set(key, (tokens.get(key) ?? 0) + e.tokens);
-            verifiedCosts.tokens.set(band, tokens);
-          }
+          else addVerified(bb ?? local, band, cost, e.tokens);
         }
       }
       if (bb) {
@@ -750,7 +808,22 @@ export class DesktopUsage {
         if (match < 0) {
           completeMeter = false;
           markGap();
-        } else skipped.splice(match, 1);
+        } else {
+          const [{ step }] = skipped.splice(match, 1);
+          // A tierless sample alone cannot prove a plan or teach a rate.
+          // Recover only the cost of the already recorded BB event with
+          // the exact same reset, session, categories and named model.
+          const reset = matchingReset(step, p);
+          if (aligned && !step.plan && step.trigger === null && r.native && r.model === step.model &&
+              reset?.end === p.end && reset.used != null && reset.used <= (p.used ?? -1)) {
+            const cost = weightedUnits(step, s.policy.weights, s.policy.modelWeights);
+            if (cost && cost > 0) {
+              completeMeter = false;
+              markGap(reset.used);
+              addVerified(r, Math.floor(reset.used), cost, step.tokens);
+            }
+          }
+        }
       }
       if (!completeMeter || skipped.length || mac.skipped !== win.skipped) meterCosts.clear();
     }

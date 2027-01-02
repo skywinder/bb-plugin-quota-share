@@ -1,10 +1,10 @@
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
-import { distribution } from "./distribution.js";
+import { distribution, matchesApps, ownPartial } from "./distribution.js";
 import { forecast } from "./insights.js";
 import { personalForecast } from "./personal.js";
 import { history } from "./history.js";
 import type { Ledger } from "./ledger.js";
-import type { Dashboard, Stat } from "./types.js";
+import type { Dashboard, QuotaWindow, Stat } from "./types.js";
 import { count, percent, portionPercent, ratio, resetIn } from "./ui/format.js";
 
 const json = { type: "boolean", description: "Print JSON" } as const;
@@ -39,7 +39,12 @@ function breakdown(models: Stat[]) {
   }));
 }
 
-export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Dashboard, panel = snapshot) {
+export function registerCli(
+  bb: BbPluginApi,
+  ledger: Ledger,
+  snapshot: () => Pick<Dashboard, "windows" | "now" | "since" | "unassigned">,
+  panel: () => Pick<Dashboard, "windows" | "now" | "hub">,
+) {
   bb.cli.register(
     defineCli({
       name: "quota-share-peers",
@@ -49,69 +54,71 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
           summary: "Show current plan and personal usage",
           options: { json },
           run({ options }) {
-            const data = options.json ? snapshot() : panel();
-            const windows = data.windows.map((w) => ({
-              provider: name(w.provider),
-              plan: plan(ledger.find(w.subscription)?.planLabel),
-              label: name(w.label),
-              asOf: w.asOf,
-              start: w.start,
-              end: w.end,
-              total: w.total,
-              personalUsed: w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed,
-              ...(!w.stale && w.localEstimate != null && { localEstimate: w.localEstimate }),
-              cap: w.cap,
-              allowance: w.allowance,
-              tokens: w.tokens,
-              ...(w.mac && { mac: w.mac }),
-              source: w.source,
-              budget: w.budget ?? w.policy.budget,
-              unit: w.policy.unit ?? "tokens",
-              action: w.policy.action ?? "wait",
-              split: w.split,
-              weighted: w.weighted,
-              ...(options.json && {
-                forecast: forecast(w),
-                personalForecast: personalForecast(w, w.mac?.checkedAt ? w.start : data.since),
-              }),
-              estimate: w.estimate && {
-                unitsPerPoint: w.estimate.unitsPerPoint,
-                method: w.estimate.method,
-                samples: w.estimate.samples,
-                points: w.estimate.points,
-                reliable: w.estimate.reliable,
-              },
-              incomplete: !!w.incomplete,
-              stale: w.stale,
-              warning: !!w.warning,
-              blocked: w.blocked,
-              models: breakdown(w.models),
-            }));
-            if (options.json)
+            const plans = new Map<string, string | null>();
+            const summary = (w: QuotaWindow) => {
+              if (!plans.has(w.subscription)) plans.set(w.subscription, plan(ledger.find(w.subscription)?.planLabel));
               return {
-                exitCode: 0,
-                stdout: JSON.stringify({ now: data.now, unassigned: data.unassigned, windows }),
+                provider: name(w.provider),
+                plan: plans.get(w.subscription),
+                label: name(w.label),
+                personalUsed: w.source === "unknown" && !(w.shared && w.personalUsed) ? null : w.personalUsed,
+                ...(!w.stale && w.localEstimate != null && { localEstimate: w.localEstimate }),
+                action: w.policy.action ?? "wait",
               };
-            const lines = windows.map((w, i) => {
-              const row = data.windows[i];
-              const pending = row.split === "waiting" ? distribution({ w: row, now: data.now, hub: data.hub }) : undefined;
-              const estimate = pending?.me ?? w.localEstimate;
-              const partial = pending && "ownPartialEstimate" in pending
-                ? pending.ownPartialEstimate
-                : row.partialLocal;
-              const appsPartial = partial || row.partialLocal;
-              const parts = pending?.apps ?? row.apps;
-              const apps = !row.stale && !data.hub?.error && parts &&
-                (pending?.me == null || Math.abs(pending.me - parts.bb - parts.desktop - (parts.hermes ?? 0)) < 1e-8)
+            };
+            if (options.json) {
+              const { windows: rows, now, since, unassigned } = snapshot();
+              const windows = rows.map((w) => ({
+                ...summary(w),
+                asOf: w.asOf,
+                start: w.start,
+                end: w.end,
+                total: w.total,
+                cap: w.cap,
+                allowance: w.allowance,
+                tokens: w.tokens,
+                ...(w.mac && { mac: w.mac }),
+                source: w.source,
+                budget: w.budget ?? w.policy.budget,
+                unit: w.policy.unit ?? "tokens",
+                split: w.split,
+                weighted: w.weighted,
+                forecast: forecast(w),
+                personalForecast: personalForecast(w, w.mac?.checkedAt ? w.start : since),
+                estimate: w.estimate && {
+                  unitsPerPoint: w.estimate.unitsPerPoint,
+                  method: w.estimate.method,
+                  samples: w.estimate.samples,
+                  points: w.estimate.points,
+                  reliable: w.estimate.reliable,
+                },
+                incomplete: !!w.incomplete,
+                stale: w.stale,
+                warning: !!w.warning,
+                blocked: w.blocked,
+                models: breakdown(w.models),
+              }));
+              return { exitCode: 0, stdout: JSON.stringify({ now, unassigned, windows }) };
+            }
+            const { windows, now, hub } = panel();
+            const lines = windows.map((w) => {
+              const row = summary(w);
+              // The CLI uses current estimates only, never a panel's saved split.
+              const pending = w.split === "waiting" ? distribution({ w, now, hub }) : undefined;
+              const estimate = pending?.me ?? row.localEstimate;
+              const partial = pending?.me != null ? ownPartial(pending) : w.partialLocal;
+              const parts = pending?.apps ?? w.apps;
+              const apps = !w.stale && !hub?.error && parts &&
+                (pending?.me == null || matchesApps(pending.me, parts))
                 ? parts
                 : undefined;
               return [
-                w.provider,
-                w.plan,
-                w.label,
-                "plan " + percent(row.latestTotal ?? w.total),
+                row.provider,
+                row.plan,
+                row.label,
+                "plan " + percent(w.latestTotal ?? w.total),
                 apps
-                  ? (appsPartial ? "this device partial estimate " : "this device ") +
+                  ? (partial ? "this device partial estimate " : "this device ") +
                     portionPercent(apps.bb + apps.desktop, true)
                   : (estimate != null
                       ? partial
@@ -120,12 +127,12 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                       : w.source === "budget"
                         ? "my budget "
                         : "my usage ") +
-                    percent(estimate ?? w.personalUsed, w.source !== "budget") +
+                    percent(estimate ?? row.personalUsed, w.source !== "budget") +
                     " of " +
                     percent(w.cap),
                 apps?.hermes != null && "Hermes " + portionPercent(apps.hermes, true),
                 apps &&
-                  (appsPartial ? "my quota partial estimate " : "my quota ") +
+                  (partial ? "my quota partial estimate " : "my quota ") +
                     portionPercent(apps.bb + apps.desktop + (apps.hermes ?? 0), true) +
                     " of " +
                     percent(w.cap),
@@ -134,10 +141,10 @@ export function registerCli(bb: BbPluginApi, ledger: Ledger, snapshot: () => Das
                   : w.estimate?.method === "observed"
                     ? "observed rate"
                     : null,
-                resetIn(w.end, data.now),
+                resetIn(w.end, now),
                 w.incomplete && "partial",
                 w.stale && "stale",
-                w.blocked ? (w.action === "reject" ? "rejected" : "paused") : w.warning ? "near cap" : null,
+                w.blocked ? (row.action === "reject" ? "rejected" : "paused") : w.warning ? "near cap" : null,
               ]
                 .filter(Boolean)
                 .join(" · ");

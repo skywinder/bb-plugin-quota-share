@@ -30,8 +30,8 @@ import {
   receipt,
 } from "./sync.js";
 import { Guard } from "./guard.js";
-import { modelPanel, panelReading, withInsights } from "./insights.js";
-import { activityReportState, panelUsage, planComponents, previousEstimates, waitingPeers } from "./distribution.js";
+import { activityPanel, modelPanel, panelReading, withInsights } from "./insights.js";
+import { panelUsage } from "./distribution.js";
 import { history } from "./history.js";
 import { registerCli } from "./cli.js";
 
@@ -180,6 +180,7 @@ const paused = z.object({
   count: amount,
 });
 const member = z.object({
+  lastEstimate: z.object({ at: amount, total: amount.max(100), used: amount.max(100), partial: z.boolean().optional() }).optional(),
   member: z.string(),
   cap: amount,
   tokens: amount,
@@ -188,6 +189,7 @@ const member = z.object({
   partialEstimate: z.boolean().optional(),
   projected: z.boolean().optional(),
   assumedAstra: z.boolean().optional(),
+  overMeter: z.boolean().optional(),
   previousShare: amount.optional(),
   lastSeen: nullable,
   models: z.array(stat.pick({ model: true, tokens: true })),
@@ -216,6 +218,7 @@ const windowSummary = z.object({
   localEstimate: amount.max(100).optional(),
   partialLocal: z.boolean().optional(),
   modelEstimate: z.boolean().optional(),
+  activityEstimate: z.object({ observed: amount.max(100), proxy: z.boolean() }).optional(),
   latestTotal: amount.optional(),
   invitedCap: amount.optional(),
   cap: amount,
@@ -227,7 +230,7 @@ const windowSummary = z.object({
   shared: z.boolean(),
   split: split.optional(),
 });
-const compactSummary = windowSummary.omit({ used: true, allowance: true, tokens: true });
+const compactSummary = windowSummary.omit({ used: true, allowance: true, tokens: true, latestTotal: true });
 const compact = z.strictObject({
   revision: amount,
   guests: z
@@ -244,17 +247,23 @@ const compact = z.strictObject({
   windows: z.array(
     compactSummary
       .extend({
+        latestTotal: amount.optional(),
         action: z.enum(["wait", "reject", "notify"]),
         partial: z.boolean(),
         budgetWeighted: z.boolean(),
         estimated: z.boolean(),
         normalized: z.boolean().optional(),
         selfName: z.string().optional(),
+        selfHint: z.string().optional(),
+        ownPartialEstimate: z.boolean().optional(),
         tokenReportState: z.enum(["delayed", "invalid"]).optional(),
         savedAt: amount.optional(),
         previous: z.strictObject({ at: amount, me: amount.optional(), hermes: amount.optional() }).optional(),
         hermesEstimate: amount.optional(),
         partialHermes: amount.max(100).optional(),
+        hermesByPlan: z.boolean().optional(),
+        hermesConflict: z.boolean().optional(),
+        overMeter: z.boolean().optional(),
         partialHermesAt: amount.optional(),
         apps: appShares.omit({ hermesTokens: true }).optional(),
         me: nullable,
@@ -265,9 +274,13 @@ const compact = z.strictObject({
               .extend({
                 used: nullable,
                 reported: z.boolean().optional(),
+                partialEstimate: z.boolean().optional(),
                 cap: amount.optional(),
                 newActivity: z.boolean().optional(),
                 previousUsed: amount.optional(),
+                previousAt: amount.optional(),
+                previousPartial: z.boolean().optional(),
+                hint: z.string().optional(),
               })
               .strict(),
           )
@@ -296,6 +309,7 @@ const dashboard = z.object({
             total: amount.max(100),
             local: amount.max(100),
             hermes: amount.max(100),
+            byPlan: z.boolean().optional(),
           }).optional(),
           tokens: amount,
           unpriced: z.boolean(),
@@ -308,6 +322,7 @@ const dashboard = z.object({
           at: amount,
           total: amount.max(100),
           shares: z.array(amount.max(100)),
+          activity: z.object({ hermes: amount.max(100).optional() }).optional(),
           counts: z.array(amount).optional(),
           apps: appShares.optional(),
         })
@@ -330,6 +345,7 @@ const dashboard = z.object({
           skipped: amount,
           skippedTokens: amount.optional(),
           counterGaps: amount.optional(),
+          inheritedGaps: amount.optional(),
           duplicates: amount,
           checkedAt: nullable,
           status: z.enum(["ready", "partial", "pending", "unavailable"]),
@@ -558,9 +574,11 @@ export default async function plugin(bb: BbPluginApi) {
       ) {
         const stored = ledger.get<SharedWindow>("hubwin:" + windowKey(w.policy.pool, w.label, w.end));
         const modeled = stored && !connection.error && !connection.hermesUnavailable
-          ? modelPanel(ledger, aligned, stored, connection.member, Date.now(), prior)
+          ? activityPanel(w, stored, connection, Date.now()) ?? modelPanel(ledger, aligned, stored, connection.member, Date.now(), prior)
           : undefined;
-        const last = stored && w.split !== "incompatible" && savedSplit(stored, connection.member);
+        const saved = stored && savedSplit(stored, connection.member);
+        const activity = w.split === "waiting" && stored?.lastActivity;
+        const last = w.split !== "incompatible" && (activity && activity.at > (saved?.at ?? 0) ? activity : saved);
         if (
           last &&
           last.at >= w.start &&
@@ -590,6 +608,7 @@ export default async function plugin(bb: BbPluginApi) {
       bindings,
       autoPools,
       matchV1,
+      activityV1,
       legacyPools,
       unmappedLegacy,
       suggestions,
@@ -643,64 +662,14 @@ export default async function plugin(bb: BbPluginApi) {
       paused: guard.paused.length,
       windows: visible.map((row) => {
         const w = checkedHermes(row, hub, row.reportAppsAt);
-        const { d, saved } = panelUsage({ w, now, hub });
-        const { me, peers, others } = d;
-        const reportState = !saved && activityReportState({ w, now, hub });
-        const { apps, hermesEstimate: hermes } = d;
-        const historical = !saved ? previousEstimates({ w, now, hub }) : undefined;
-        const partialHermes = d.partialHermes;
-        const parts = planComponents(me, apps, hermes);
-        const previousMe = parts.local == null ? historical?.me : undefined;
-        const previousHermes = parts.hermes == null && partialHermes == null ? historical?.hermes : undefined;
-        const people = [
-          ...peers.map((p) => {
-            const previousUsed = p.used == null ? historical?.peer(p.member) : undefined;
-            return {
-              name: p.name,
-              color: p.color,
-              used: p.used,
-              ...(p.tokens != null && { reported: true }),
-              cap: p.cap,
-              ...(previousUsed != null && { previousUsed }),
-              ...("newActivity" in p && p.newActivity && { newActivity: true }),
-            };
-          }),
-          ...(saved ? [] : waitingPeers(w, hub)).map(({ member, name, color, used, cap }) => {
-            const previousUsed = historical?.peer(member);
-            return { name, color, used, cap, ...(previousUsed != null && { previousUsed }) };
-          }),
-        ];
+        const stale = isStale(w, now);
+        const { reading } = panelUsage({ w: stale === w.stale ? w : { ...w, stale }, now, hub });
         return {
           ...compactSummary.parse(w),
-          ...(reportState && { tokenReportState: reportState }),
-          ...(d.scale < 1 && { normalized: true }),
+          ...reading,
           ...invitedQuota(w, connection),
-          ...(hermes != null && { hermesEstimate: hermes }),
-          ...(partialHermes != null && { partialHermes }),
-          ...(d.partialHermesAt != null && { partialHermesAt: d.partialHermesAt }),
-          ...(apps &&
-            me != null && {
-              apps: {
-                bb: apps.bb,
-                desktop: apps.desktop,
-                ...(apps.hermes != null && { hermes: apps.hermes }),
-              },
-            }),
-          ...(saved && {
-            savedAt: saved.at,
-            total: saved.total,
-            ...(w.total != null && w.total !== saved.total && !isStale(w, now) && { latestTotal: w.total }),
-          }),
-          ...(historical && (previousMe != null || previousHermes != null || people.some((p) => "previousUsed" in p)) && {
-            previous: {
-              at: historical.at,
-              ...(previousMe != null && { me: previousMe }),
-              ...(previousHermes != null && { hermes: previousHermes }),
-            },
-          }),
-          ...(hub?.selfName && hub.selfName !== "Me" && { selfName: hub.selfName }),
           label: displayLabel(w.label),
-          stale: isStale(w, now),
+          stale,
           action: w.policy.action ?? "wait",
           partial:
             !!w.partialLocal ||
@@ -709,23 +678,17 @@ export default async function plugin(bb: BbPluginApi) {
             (!!w.mac && w.mac.status !== "ready"),
           budgetWeighted: w.policy.unit === "weighted",
           estimated: !!w.modelEstimate || w.localEstimate != null || w.estimate?.reliable === false,
-          ...(people.length && { peers: people }),
-          me,
-          others,
         };
       }),
     };
   };
-  const snapshot = (view = displayed): Dashboard & { revision: number } => {
+  const windowView = (view: typeof windows) => {
+    const now = Date.now();
     const connection = peer.connection();
     const hub = hubView(connection);
     return {
-      revision,
-      display,
-      ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
-      since,
-      // History uses local calendar midnights on the server.
-      historyRevision: new Date().toDateString() + "/" + ledger.historyRevision,
+      now,
+      hub,
       windows: view.map(
         ({
           group,
@@ -745,13 +708,23 @@ export default async function plugin(bb: BbPluginApi) {
           ...checkedHermes(w, hub, reportAppsAt),
           ...invitedQuota(w, connection),
           label: displayLabel(w.label),
-          stale: isStale(w, Date.now()),
+          stale: isStale(w, now),
         }),
       ),
+    };
+  };
+  const snapshot = (): Dashboard & { revision: number } => {
+    const view = windowView(displayed);
+    return {
+      ...view,
+      revision,
+      display,
+      ...(peer.emails.size && { emails: Object.fromEntries(peer.emails) }),
+      since,
+      // History uses local calendar midnights on the server.
+      historyRevision: new Date(view.now).toDateString() + "/" + ledger.historyRevision,
       paused: guard.paused,
       unassigned: ledger.unassigned(),
-      hub,
-      now: Date.now(),
       error,
     };
   };
@@ -765,8 +738,8 @@ export default async function plugin(bb: BbPluginApi) {
   registerCli(
     bb,
     ledger,
-    () => snapshot(windows),
-    () => snapshot(),
+    () => ({ ...windowView(windows), since, unassigned: ledger.unassigned() }),
+    () => windowView(displayed),
   );
   const recompute = (stage = false, learn = false) => {
     if (disposed) return;

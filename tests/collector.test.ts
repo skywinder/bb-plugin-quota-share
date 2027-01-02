@@ -827,3 +827,78 @@ describe("Codex delegation and provisioning", () => {
     expect(f.events[0]).toMatchObject({ model: "gpt-a", account: null, ambiguous: true });
   });
 });
+
+it("binds only an explicit Codex spawn to its child across restarts and late replays", async () => {
+  const f = fixture();
+  const first = f.start();
+  f.request("parent-model");
+  const launch = (id: string, model?: string, providerThreadId = "x") =>
+    f.push("item/started", { providerThreadId, item: {
+      type: "toolCall", id, tool: "spawn_agent", arguments: { model, prompt: "never save this" },
+    } });
+  launch("a", "gpt-6.2-sol");
+  launch("b");
+  launch("c", "gpt-6.2-sol", "other");
+  launch("d", "default");
+  launch("e", "first");
+  launch("e", "second");
+  for (const id of ["a", "b", "c", "d", "e"])
+    f.push("turn/started", { providerThreadId: "x", parentToolCallId: id }, id);
+  await first.refresh();
+  first.dispose();
+  const second = f.start();
+  for (const id of ["b", "a", "c", "d", "e"]) f.usage(10, 10, id);
+  f.push("provider/modelFallback", { providerThreadId: "x", fallbackModel: "gpt-6.3-astra" }, "a");
+  f.usage(20, 10, "a");
+  f.push("turn/completed", {}, "a");
+  f.usage(20, 10, "a");
+  f.usage(30, 10, "a");
+  f.usage(30, 30);
+  await second.refresh();
+  expect(f.events.map((r) => r.model)).toEqual([
+    "unknown", "gpt-6.2-sol", "unknown", "unknown", "unknown", "gpt-6.3-astra", "gpt-6.3-astra", "parent-model",
+  ]);
+  expect(f.db.prepare("SELECT state FROM qs_scan").pluck().get()).not.toContain("never save this");
+});
+
+it("requires the child's actual session and turn on a context response, never the delegation label", async () => {
+  const f = fixture();
+  const run = f.start();
+  f.request("parent");
+  f.push("item/started", { providerThreadId: "x", item: {
+    type: "delegation", childRef: "session", id: "a", label: "gpt-6.3-astra",
+  } });
+  f.push("turn/started", { providerThreadId: "x", parentToolCallId: "a" }, "child");
+  f.usage(10, 10, "child");
+  const snapshot = (providerSessionId: string, providerTurnId: string, estimated: boolean) =>
+    f.push("thread/contextWindowUsage/updated", {
+      providerThreadId: "x", contextWindowUsage: { snapshot: {
+        providerSessionId, providerTurnId, estimated, model: "gpt-6.2-sol",
+      } },
+    }, "child");
+  snapshot("x", "child", false);
+  snapshot("session", "other", false);
+  snapshot("session", "child", true);
+  f.usage(20, 10, "child");
+  snapshot("session", "child", false);
+  f.usage(30, 10, "child");
+  f.usage(10, 10, "child", "wrong");
+  f.usage(100, 100);
+  await run.refresh();
+  expect(f.events.map((r) => r.model)).toEqual(["unknown", "unknown", "gpt-6.2-sol", "unknown", "parent"]);
+});
+
+it("does not reuse a previous parent's tool id after a new turn", async () => {
+  const f = fixture();
+  const run = f.start();
+  f.request("parent");
+  f.push("item/started", { providerThreadId: "x",
+    item: { type: "toolCall", id: "old", tool: "spawn_agent", arguments: { model: "gpt-6.2-sol" } },
+  });
+  f.push("turn/completed", {});
+  f.request("new-parent", "new");
+  f.push("turn/started", { providerThreadId: "x", parentToolCallId: "old" }, "child");
+  f.usage(10, 10, "child");
+  await run.refresh();
+  expect(f.events).toMatchObject([{ model: "unknown" }]);
+});

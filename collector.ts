@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { childLaunches, childResponse, type ChildLaunch } from "./childModels.js";
 import { createHash } from "node:crypto";
 import type { CollectorSink, Limits, UsageEvent } from "./types.js";
 
@@ -41,6 +42,7 @@ type Cursor = {
   opening?: { seq: number; providerThreadId: string; previousModel: string };
   changed?: boolean;
   resumed?: boolean;
+  launch?: ChildLaunch;
   children?: Cursor[];
   recentChildren?: Cursor[];
   completedTurn?: string;
@@ -51,6 +53,7 @@ const types = [
   "client/turn/requested",
   "client/turn/start",
   "provider/modelFallback",
+  "thread/contextWindowUsage/updated",
   "thread/tokenUsage/updated",
   "turn/started",
   "turn/input/accepted",
@@ -276,9 +279,11 @@ export function startCollector(
 
   // Only store the numeric running total, provider/model identifiers and
   // sequence. Never persist client/turn/requested bodies or provider errors.
-  function consume(thread: Thread, host: string, root: Cursor, rows: Row[]) {
+  async function consume(thread: Thread, host: string, root: Cursor, rows: Row[]) {
+    const launches = thread.providerId === "codex" ? await childLaunches(bb, thread.id, rows, signal) : undefined;
+    if (signal.aborted) return;
     try {
-      processPage(thread, host, root, rows);
+      processPage(thread, host, root, rows, launches);
     } finally {
       // Publish committed deltas even if a later row fails. Never advance the
       // cursor until quota checks and staging have seen this page.
@@ -287,7 +292,7 @@ export function startCollector(
     save.run(thread.id, JSON.stringify(root));
   }
 
-  function processPage(thread: Thread, host: string, root: Cursor, rows: Row[]) {
+  function processPage(thread: Thread, host: string, root: Cursor, rows: Row[], launches?: Map<number, ChildLaunch>) {
     let cur = root;
     const provider = thread.providerId;
     const current = binding.get(provider, host) as Binding | undefined;
@@ -333,7 +338,13 @@ export function startCollector(
       if (provider === "codex" && turnId) {
         let child = root.children?.find((c) => c.turnId === turnId);
         if (!child && row.type === "turn/started" && row.data.parentToolCallId) {
-          child = { seq: 0, model: "unknown", turnId };
+          const source = launches?.get(row.seq);
+          // A retained tool start can belong to an earlier turn on this
+          // session. Check the active parent, including nested delegations.
+          const launch = source?.parentTurn &&
+            (source.parentTurn === root.turnId || root.children?.some((c) => c.turnId === source.parentTurn))
+            ? source : { session: row.data.providerThreadId };
+          child = { seq: 0, model: launch.model ?? "unknown", turnId, launch };
           root.children = [...(root.children ?? []), child];
           cur = child;
           bindTurn(at);
@@ -442,6 +453,9 @@ export function startCollector(
             cur.ambiguous = true;
           }
         }
+      } else if (cur.launch && (row.type === "provider/modelFallback" || row.type === "thread/contextWindowUsage/updated")) {
+        const model = childResponse(row, cur.launch);
+        if (model) selectModel(model);
       } else if (row.type === "provider/modelFallback") {
         if (!turnId || turnId === cur.turnId) selectModel(row.data.fallbackModel);
       } else if (row.type === "thread/tokenUsage/updated") {
@@ -481,7 +495,7 @@ export function startCollector(
             title: thread.title ?? undefined,
             provider,
             host,
-            model: cur.model,
+            model: cur.launch && cur.launch.session !== providerThreadId ? "unknown" : cur.model,
             account: ambiguous ? null : account,
             ambiguous,
           };
@@ -590,7 +604,7 @@ export function startCollector(
         if (!page.length || signal.aborted) break;
         const oldest = page[page.length - 1];
         if (page.length < 100 || oldest.createdAt < installed) {
-          consume(thread, host, cur, page.reverse());
+          await consume(thread, host, cur, page.reverse());
           break;
         }
         if (beforeSeq !== undefined && oldest.seq >= beforeSeq) throw Error("Non-paging BB history");
@@ -608,7 +622,7 @@ export function startCollector(
       });
       if (!page.length || signal.aborted) return;
       const seq = cur.seq;
-      consume(thread, host, cur, page);
+      await consume(thread, host, cur, page);
       if (page.length < 100 || cur.seq <= seq) return;
     }
   }

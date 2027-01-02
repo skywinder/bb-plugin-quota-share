@@ -4,7 +4,7 @@ import { resolve4 } from "node:dns";
 import { request } from "node:https";
 import { Readable } from "node:stream";
 import { localShare, sharedPlanRate } from "./estimate.js";
-import { modelReference, partialHermesReading, withInsights } from "./insights.js";
+import { bbPlanPreview, modelReference, partialHermesReading, withInsights } from "./insights.js";
 import { weightedUnits, weightSignature } from "./weights.js";
 import { z } from "zod";
 import { Ledger, matches, STALE_MS, windowKey, type LocalWindow } from "./ledger.js";
@@ -116,6 +116,7 @@ export const remote = z.array(
         partialEstimate: z.boolean().optional(),
         projected: z.boolean().optional(),
         assumedAstra: z.boolean().optional(),
+        overMeter: z.boolean().optional(),
       }),
     ),
   }),
@@ -123,6 +124,7 @@ export const remote = z.array(
 const response = identity.extend({
   catalogV1: z.boolean().optional(),
   matchV1: z.boolean().optional(),
+  activityV1: z.boolean().optional(),
   contacts: z.array(id).optional(),
   weightedV1: z.boolean().optional(),
   roster: z
@@ -150,6 +152,7 @@ const response = identity.extend({
       window: z.string().min(1).max(100),
       end: counter,
       ...overview,
+      activity: z.object({ meter: pct, observed: pct, proxy: z.boolean(), hermes: pct.optional() }).optional(),
       split: split.optional(),
       version: counter,
       allowance: pct,
@@ -164,6 +167,7 @@ const response = identity.extend({
           partialEstimate: z.boolean().optional(),
           projected: z.boolean().optional(),
           assumedAstra: z.boolean().optional(),
+          overMeter: z.boolean().optional(),
           tokens: counter,
           lastSeen: counter.nullable(),
           models: z.array(z.object({ model: z.string().max(128), tokens: counter })),
@@ -178,6 +182,7 @@ const RECEIPT_LIFETIME = 120000;
 type Connection = NonNullable<Dashboard["hub"]> & {
   recentAllocations?: RecentAllocation[];
   matchV1?: boolean;
+  activityV1?: boolean;
   autoPools?: string[];
   legacyPools?: string[];
   unmappedLegacy?: boolean;
@@ -189,14 +194,15 @@ type Connection = NonNullable<Dashboard["hub"]> & {
 // Hub 0.11.13 can omit a superseded reset from /sync while /member can
 // still lower its cap. Remember only the affected keys and headroom, even
 // across a policy edit. Use the Hub's clock for both sides of the cutoff.
+type AllocationWindow = Pick<SharedWindow, "members" | "pool" | "window" | "end">;
 function recentAllocations(
   ledger: Ledger,
   connection: Connection,
-  windows: SharedWindow[],
+  windows: AllocationWindow[],
   local: Map<string, LocalWindow>,
 ) {
   const recent = new Map(connection.recentAllocations?.map((r) => [r.id, r]));
-  const remember = (w: SharedWindow, id: string) => {
+  const remember = (w: AllocationWindow, id: string) => {
     const seen = w.members.find((m) => m.member === connection.member)?.lastSeen;
     if (!seen) return;
     const allocated = w.members.reduce((sum, m) => sum + m.cap, 0);
@@ -249,6 +255,12 @@ type Report = Pick<SharedRecord, "pool" | "window" | "end" | "tokens"> & {
   meter: number | null;
   points: number | null;
   partial: boolean;
+  activity?: {
+    signature: string;
+    models: { model: string; tokens: number; units: number }[];
+    unpriced: number;
+    agent?: { key: string; units: number };
+  };
   reference?: { model: string; points: number; tokens: number }[];
 };
 type Packet = {
@@ -290,6 +302,36 @@ export function savedSplit(sw: SharedWindow, member: string) {
 
 function uploadView(ledger: Ledger, w: LocalWindow) {
   return withInsights(ledger, w, false, undefined, true);
+}
+
+// Independent estimates can arrive without any complete saved split. Date
+// each one by its own Hub receipt, never by a later local refresh.
+function rememberPeers(
+  next: SharedWindow, previous: SharedWindow | undefined, w: LocalWindow,
+  member: string, publisher: string | undefined, accepted: boolean,
+) {
+  const now = Date.now();
+  const { total, asOf } = w;
+  const fresh = (at: number | null) => at != null && at >= w.start && at <= now &&
+    now - at <= 120_000 && asOf != null && Math.abs(at - asOf) <= 120_000;
+  const anchor = next.members.find((m) => m.member === publisher);
+  const canSave = accepted && next.split === "waiting" && !w.stale && !w.inactive &&
+    !w.approximateStart && !w.calibrating && asOf != null && asOf >= w.start && asOf <= now &&
+    now - asOf <= STALE_MS && now < next.end && total != null &&
+    next.members.some((m) => m.member === member && fresh(m.lastSeen)) &&
+    next.members.reduce((n, m) => n + (m.independent ?? 0), 0) <= total + 1e-9;
+  for (const m of next.members) {
+    if (m.member === member) continue;
+    const prior = previous?.members.find((p) => p.member === m.member)?.lastEstimate;
+    if (prior && prior.at >= w.start && prior.at <= now && (total == null || total >= prior.total) &&
+        (prior.used > 0 || !m.tokens)) m.lastEstimate = prior;
+    const used = m.independent;
+    if (!canSave || total == null || used == null || m.assumedAstra || m.overMeter ||
+        m.lastSeen == null || !fresh(m.lastSeen) || m.lastSeen < (m.lastEstimate?.at ?? 0) ||
+        (used === 0 ? m.tokens > 0 || m.partialEstimate || m.projected : !m.tokens || used > total) ||
+        (m.projected && (!anchor?.independent || anchor.projected || !fresh(anchor.lastSeen)))) continue;
+    m.lastEstimate = { at: m.lastSeen, total, used, ...(m.partialEstimate && { partial: true }) };
+  }
 }
 type TokenStore = {
   read(): Promise<string>;
@@ -545,7 +587,7 @@ export class Peer {
     // Invalidate attribution, never the allocation, publication or queued counters.
     for (const w of this.ledger.list<SharedWindow>("hubwin:")) {
       if (w.pool !== hermesQuota?.pool && (!sub || w.pool !== sub.policy.pool)) continue;
-      const { apps, appsAt, savedSplit, reading, remoteUsage, ...rest } = w;
+      const { apps, appsAt, savedSplit, reading, remoteUsage, activity, lastActivity, ...rest } = w;
       // Preserve the status of the last owner report when Separate clears
       // the app breakdown. The next sync could fail while BB is offline.
       const [owner] = rest.members;
@@ -1272,6 +1314,7 @@ export class Peer {
             apps = { bb, desktop: points - bb };
           }
           let unmeasuredRemote = false;
+          let agentWeight: NonNullable<Report["activity"]>["agent"];
           const binding = c.hermesQuota;
           const agent = binding && c.hermes?.find((h) => h.id === binding.id && h.pendingUntil === null);
           // A pending BB child can delay a complete upload, but it does
@@ -1317,6 +1360,11 @@ export class Peer {
               // owner's quota. Keep known local points as a subtotal. For
               // an idle Mac the Hub checks used directly, so withhold the
               // zero sentinel unless the provider also confirms zero.
+              if (checkedIn && cost > 0 && !unpriced)
+                agentWeight = {
+                  key: createHash("sha256").update(binding.id).digest("hex").slice(0, 16),
+                  units: cost,
+                };
               const idle = !tokens && !w.tokens && w.total === 0 && checkedIn && !partial;
               const preview = !apps && tokens && !unpriced && checkedIn
                 ? partialHermesReading(w, sub.planLabel ?? "", cost)
@@ -1374,22 +1422,55 @@ export class Peer {
           // The calibrated publisher can have verified completed intervals
           // during a gap. These opt-in per-model subtotals are for display
           // only. Never substitute them for points or counter.used.
-          const reference =
-            c.matchV1 &&
-            ((c.admin && !w.policy.pool.startsWith("s.")) ||
-              c.roster?.some((r) => r.pool === w.policy.pool && r.publishing && r.publisher === c.member)) &&
-            calibrated &&
-            aligned &&
-            w.deviceShare === 100 &&
-            points == null &&
-            w.mac?.checkedAt === w.asOf &&
-            !w.calibrating &&
-            !w.inactive
-              ? modelReference(w, sub.planLabel ?? "")?.map((row) => ({
-                  ...row,
-                  model: publicLabel(row.model, 128),
-                }))
-              : undefined;
+          const publisher = c.roster?.find((r) => r.pool === w.policy.pool)?.publisher;
+          // With weighted reports enabled a BB guest can price its own
+          // complete model rows, even when a different model is unknown.
+          const guest = c.matchV1 && publisher && publisher !== c.member && complete && points == null
+            ? bbPlanPreview(this.ledger, w) : undefined;
+          const publishing = (c.admin && !w.policy.pool.startsWith("s.")) ||
+            c.roster?.some((r) => r.pool === w.policy.pool && r.publishing && r.publisher === c.member);
+          let candidates: Report["reference"];
+          if (guest) {
+            candidates = guest.models.flatMap(({ model, tokens, portion }) =>
+              tokens && portion && portion > 0 ? [{ model, tokens, points: portion }] : []);
+          } else if (c.matchV1 && publishing && calibrated && (aligned || previewOnly) &&
+              w.deviceShare === 100 && points == null && w.mac?.checkedAt === w.asOf &&
+              !w.calibrating && !w.inactive) {
+            candidates = modelReference(w, sub.planLabel ?? "");
+          }
+          // A queued child has no published model yet. It must not erase
+          // the verified costs of other models, nor supply their denominator.
+          const reference = candidates?.flatMap((row) => {
+            const model = publicLabel(row.model, 128);
+            const record = packet.records.find((r) => r.pool === w.policy.pool && r.window === label &&
+              r.end === w.end && r.model === model);
+            return record && record.tokens >= row.tokens ? [{ ...row, model }] : [];
+          });
+          // Only new Hubs accept this display-only evidence. Cut the weights
+          // at the provider poll, even if the durable upload is already ahead.
+          const linked = binding?.subscription === w.subscription && binding.pool === w.policy.pool;
+          let activity: Report["activity"];
+          if (c.activityV1 && points == null && w.provider === "codex" && w.total &&
+              w.asOf && w.end && w.end - w.start === 604800000 && !w.stale && !w.approximateStart &&
+              w.asOf >= w.start && w.asOf < w.end && w.deviceShare === 100 && !w.inactive && !w.calibrating &&
+              (!linked || agentWeight) && (!w.mac && !w.policy.includeDesktop ||
+                calibrated && w.mac?.checkedAt === w.asOf)) {
+            const dated = w.sessions.some(x => x.last > w.asOf!)
+              ? this.ledger.windows(w.asOf, c.member, w.subscription, w.id)[0] : w;
+            const models: NonNullable<Report["activity"]>["models"] = [];
+            let unpriced = 0;
+            for (const row of dated?.models ?? []) {
+              if (!row.tokens || row.model === "codex-auto-review") continue;
+              const units = weightedUnits(row, w.policy.weights, w.policy.modelWeights);
+              if (units == null || units <= 0) unpriced += row.tokens;
+              else models.push({ model: publicLabel(row.model,128), tokens: row.tokens, units });
+            }
+            if (models.length && models.length <= 512 && unpriced <= sent.get(key)!)
+              activity = {
+                signature: createHash("sha256").update(weightSignature(w.policy)).digest("hex").slice(0,16),
+                models, unpriced, ...(agentWeight && { agent: agentWeight }),
+              };
+          }
           (packet.reports ??= []).push({
             pool: w.policy.pool,
             window: label,
@@ -1399,7 +1480,8 @@ export class Peer {
             at: w.asOf ?? 0,
             meter: w.total,
             points,
-            partial: partial || !!reference?.length,
+            partial: partial || !!reference?.length || !!activity,
+            ...(activity && { activity }),
             ...(reference?.length && { reference }),
           });
         }
@@ -1521,7 +1603,12 @@ export class Peer {
           const slot = "hubwin:" + windowKey(sw.pool, w.label, w.end!);
           const previous = this.ledger.get<SharedWindow>(slot);
           if ((previous?.version ?? 0) > sw.version) continue;
-          const { meter, preview, ...matched } = sw;
+          const { meter, preview, activity, ...matched } = sw;
+          // Keep display weights out of ledger estimates, dated splits and guards.
+          const shares = matched.members.map(m => m.independent ?? 0);
+          if (activity) {
+            matched.members = matched.members.map(({ independent, partialEstimate, projected, ...m }) => m);
+          }
           const apps = breakdown.get(key);
           const remoteUsage = remote.get(key);
           if (remoteUsage?.preview &&
@@ -1561,8 +1648,18 @@ export class Peer {
               matched.split = agrees ? (report.partial ? "partial" : "weighted") : "waiting";
             }
           }
+          const linked = c.hermesQuota?.subscription === w.subscription && c.hermesQuota.pool === w.policy.pool;
+          const mine = shares[matched.members.findIndex(m => m.member === c.member)];
           const next: SharedWindow = {
             ...matched,
+            ...(activity && reportsSent && !!result.receipt?.accepted && !rejected.has(key) &&
+              matched.split === "waiting" && w.asOf && meter === w.total && activity.meter === meter &&
+              shares.every(n => n > 0) && shares.reduce((a,b) => a+b, 0) <= meter + 1e-8 &&
+              (linked ? result.admin && activity.hermes && activity.hermes < mine && remoteUsage?.tokens &&
+                result.hermes?.some(h => h.id === c.hermesQuota?.id && hermesContact(h, w.start, Date.now()))
+                : !activity.hermes) && {
+                activity: { ...activity, shares, at: w.asOf, start: w.start },
+              }),
             ...(remoteUsage && {
               remoteUsage: {
                 ...remoteUsage,
@@ -1587,19 +1684,33 @@ export class Peer {
           }
           // A missing heartbeat or a scan gap must not overwrite the last
           // usable split. Never carry it across changes of seat or quota.
-          if (c.reportsEnabled && matched.split && matched.split !== "incompatible" && !rejected.has(key)) {
-            const last =
+          if (c.reportsEnabled && matched.split && matched.split !== "incompatible") {
+            const sameSeats =
               previous &&
               previous.members.length === sw.members.length &&
               previous.members.every(
                 (m, i) => m.member === sw.members[i].member && m.cap === sw.members[i].cap,
               ) &&
               previous.deviceShare === sw.deviceShare &&
-              previous.allowance === sw.allowance
-                ? savedSplit(previous, c.member)
-                : undefined;
+              previous.allowance === sw.allowance;
+            const last = sameSeats ? savedSplit(previous, c.member) : undefined;
+            const accepted = !rejected.has(key) && !!result.receipt?.accepted &&
+              !!reportsSent?.some((r) => windowKey(r.pool, r.window, r.end) === key);
+            if (w.deviceShare === 100 && sw.deviceShare === 100 && !w.budget && w.policy.automatic !== false)
+              rememberPeers(next, sameSeats ? previous : undefined, w, c.member,
+                result.roster?.find((r) => r.pool === sw.pool)?.publisher, accepted);
+            // A meter can tick on one device before the other. Only the
+            // panels see this fallback, with the time of the matched poll.
+            if (next.activity) {
+              const { at, meter: total, shares, hermes } = next.activity;
+              next.lastActivity = { at, total, shares, activity: hermes ? { hermes } : {} };
+            } else if (sameSeats && matched.split === "waiting" && previous.lastActivity &&
+                !!previous.lastActivity.activity?.hermes === linked &&
+                (w.total == null || w.total >= previous.lastActivity.total)) {
+              next.lastActivity = previous.lastActivity;
+            }
             const reading = savedSplit(next, c.member);
-            if (reading && w.asOf) {
+            if (reading && w.asOf && !rejected.has(key)) {
               // Disconnect can remove the live estimate while repeating
               // exactly the same dated reading. Keep its measured zero.
               const keepZero =
@@ -1621,6 +1732,7 @@ export class Peer {
                 ...(apps && { apps: keepZero ? last.apps : apps }),
                 ...((apps?.hermes === 0 || keepZero) && { hermesZeroConfirmed: true }),
               };
+              for (const m of next.members) delete m.lastEstimate;
             } else if (last && (w.total == null || w.total >= last.total)) {
               next.savedSplit = last;
             }
@@ -1652,6 +1764,7 @@ export class Peer {
           keyStatus: "accepted",
           catalogV1: !!result.catalogV1,
           matchV1: !!result.matchV1,
+          activityV1: !!result.activityV1,
           contacts: result.contacts,
           weightedV1: !!result.weightedV1,
           issue: empty,

@@ -4,7 +4,7 @@ See how much of your subscription you and other members have used. Check percent
 
 Quota Share starts locally. On a Mac you can include Codex used outside BB. A self-hosted HTTPS Hub lets trusted participants compare usage across separate networks without sharing credentials.
 
-[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.11.18) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.18/Quota-Share-demo.html)
+[User guide](docs/GUIDE.md) · [Budgets and estimates](docs/MEASUREMENT.md) · [Hub setup](hub/README.md) · [Plugin overview](PLUGIN_OVERVIEW.md) · [Release files](https://github.com/skywinder/bb-plugin-quota-share/releases/tag/v0.11.19) · [Interactive demo with sample data](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.19/Quota-Share-demo.html)
 
 ![Quota Share in BB with sample usage data](docs/preview.png)
 
@@ -15,13 +15,13 @@ Quota Share starts locally. On a Mac you can include Codex used outside BB. A se
 Start BB 0.52 or later. Run these commands on the computer hosting the BB server with Git and the BB CLI installed. Confirm the repository when prompted.
 
 ```sh
-bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.18'
+bb plugin install 'git:github.com/skywinder/bb-plugin-quota-share@^0.11.19'
 bb quota-share-peers status --json
 ```
 
-**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.18'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
+**Already installed?** To update an existing Git install, run `bb plugin update quota-share-peers --range '^0.11.19'`. Your settings and history are kept. Check `bb plugin list` if you have another build. Update local builds in place to preserve their ledgers. Two active copies may both intercept sends. Uninstalling deletes the plugin's settings and history.
 
-**Without Git**, extract [Quota-Share-0.11.18.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.18/Quota-Share-0.11.18.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
+**Without Git**, extract [Quota-Share-0.11.19.zip](https://github.com/skywinder/bb-plugin-quota-share/releases/download/v0.11.19/Quota-Share-0.11.19.zip) to a permanent location. On a Mac, open a terminal in the extracted `bb-plugin-quota-share-peers` folder containing `package.json` and run `bb plugin install "$PWD"`. Use `"$HOME/.bb/bin/bb"` if `bb` is missing from your path.
 
 ## Track Hermes Agent usage
 
@@ -37,12 +37,12 @@ After pairing, the Hub admin can select a shared Codex account under **Settings 
 
 - Green is **Me**, each person has a name and a color of their own, grey is **Others**. The tick is your quota. The number on the right is how much of the plan is gone.
 - The footer and dashboard use one percentage per participant. When estimates exceed the provider’s total, the plugin scales them down proportionally. For example, estimates of 40% and 10% against 40% total usage appear as ≈32% and ≈8%. Only the display changes. Quotas and automatic pauses keep their original inputs.
-- **Others** is the estimated remainder of an attributable plan reading. It can include your own untracked work, missing events and rounding. Lime green shows usage awaiting attribution. An ≈ marks an estimate.
+- **Others** is the estimated remainder of an attributable plan reading. It can include your own untracked work, missing events and rounding. Yellow-green **Unassigned** shows how much plan usage still lacks a matching estimate. Hover over any segment for its label and percentage.
 - If the provider reports several periods, choose one next to the name. The bar and all figures follow it. Overlapping periods are never added together.
-- Peer estimates come from the Hub. A clock marks an older value. Hover to see its timestamp. A missing price stays unavailable until a report arrives.
+- Peer estimates come from the Hub. A clock marks an older value. Hover to see its timestamp. On the dashboard, **≈** marks an estimate. In both panels, **—** beside a cap means that the participant has reported but no usable percentage is available. **0%** means confirmed zero usage.
 - **Details** shows sync times, sessions, models and the split between BB and Codex outside BB. Rows can show a percentage of the full plan and a percentage of your own usage in parentheses. Linked Hermes usage appears separately in the main view and counts toward your combined quota once. Expand a row for its composition by percentage. **History** covers 7 or 30 days from the BB ledger and shows shares of recorded activity.
 
-By default, open **Quota Share** at the bottom left of BB. To move the summary above the provider limits, choose **Provider Usage** under **BB Settings → Quota Share → Display** and apply the change. The summary also appears on the Provider Usage settings page in this mode. Select a period to open its models and sessions.
+Open **Quota Share** at the bottom left of BB. Select a period to see its models and sessions. For a dashboard shortcut, enable **Left navigation shortcut** under **BB Settings → Quota Share → Display** and choose **Apply and reload**.
 
 ## Check your connection
 
@@ -153,7 +153,7 @@ After installing, compare the provider, period, reset and total with BB's Provid
 
 ## Updating a shared installation
 
-Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows `quota-share-peers@0.11.18` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
+Update Quota Share on each computer and select **Refresh**. Check that `bb plugin list` shows `quota-share-peers@0.11.19` running on each BB server. Your pairing and quota settings carry over. A clock marks a saved percentage from this period. Hover for the timestamp. Saved shares never trigger a pause.
 
 Open **Quota Share → Settings**. Use **Rename** beside yourself or a friend to set a private name on this computer. **Share** controls publishing. **Show** only changes your own display. The owner can enable **Show my email** on a shared subscription. This sends the account email to the Hub and members of that subscription, including future members. Otherwise the provider and shared pool identify the account. Turning sharing off removes the listing on successful sync. Already received data may remain in local history or backups.
 
