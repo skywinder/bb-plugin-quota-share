@@ -2504,3 +2504,14 @@ it("keeps a dated guest subtotal across an over-meter report while a child is pe
   await restarted.sync();
   expect(guest().lastEstimate).toBeUndefined();
 });
+
+it("restores the original counters when a legacy Hub cannot accept calibrated reports", async () => {
+  const { ledger, packets, peer, hub, read } = await sharedBands();
+  ledger.configure(key, { ...read(now).policy, shareCalibrated: true });
+  vi.spyOn(hub, "sync").mockImplementationOnce(() => { throw Error("HTTP 400"); });
+  await peer.sync();
+  const [first, retry] = packets.slice(-2) as { records: SharedRecord[]; reports?: object[] }[];
+  expect(first.reports).toMatchObject([{ points: 1.5, meter: 6 }]);
+  expect(retry).not.toHaveProperty("reports");
+  expect(retry.records.reduce((sum, row) => sum + row.used!, 0)).toBeCloseTo(6);
+});

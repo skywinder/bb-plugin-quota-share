@@ -1516,7 +1516,9 @@ export class Peer {
           } else {
             if (!(attempt.reports || attempt.empty) || packet.records.some(r => r.match)) throw e;
             reportsSent = undefined;
-            attempt = { records: packet.records, ack: packet.ack };
+            // Calibration only applies with reports. Reload the original
+            // counters so an older Hub cannot mistake a share for usage.
+            attempt = { records: queued.map(r => JSON.parse(r.body)), ack: packet.ack };
           }
         }
       }
