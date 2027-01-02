@@ -1199,3 +1199,47 @@ it("can fall back to counters alone on a legacy unbound Hub", async () => {
   expect(calls[2]).toEqual({ records: expect.any(Array), ack: expect.any(Array) });
   expect(c.peer.connection()).toMatchObject({ error: null });
 });
+
+it("retains a dated self projection through publisher silence without a saved split", async () => {
+  const { computer, hub } = group({ HUB_ADMIN: "alice/mac" });
+  hub.plan(pool, { alice: { cap: 70, devices: { mac: 100 } }, bob: { cap: 30, devices: { work: 100 } } });
+  const publisher = hub.join(hub.invite("alice", "mac")).token;
+  const key = { pool, window: "7d", end: start + week };
+  const model = "gpt-6.3-astra";
+  const publish = (seq: number, meter: number, points: number) => hub.sync(publisher, {
+    catalog: [{ pool, provider: "codex" }],
+    records: [{ ...key, seq, tokens: 1000, model, used: null }],
+    reports: [{ ...key, tokens: 1000, points: null, partial: true, meter, at: Date.now(),
+      scale: "a".repeat(16), reference: [{ model, tokens: 1000, points }] }],
+  });
+  publish(1, 30, 10);
+  const b = computer("bob", "work", 100);
+  b.configure(null);
+  b.limits(key.end, 30);
+  b.ingest("named", 200, model);
+  b.ingest("other", 20, "unknown");
+  await b.connect();
+  const poll = async (seconds: number, total: number) => {
+    vi.setSystemTime(start + seconds * 1000);
+    b.limits(key.end, total);
+    await b.peer.sync();
+    const w = b.window();
+    expect(w).toMatchObject({ split: "waiting", personalUsed: null, blocked: false });
+    const stored = b.ledger.list<SharedWindow>("hubwin:")[0];
+    expect(stored.savedSplit).toBeUndefined();
+    expect(stored.lastActivity).toBeUndefined();
+    return w.members.find(m => m.member === "bob")!;
+  };
+  for (const t of [0, 119, 120])
+    expect(await poll(t, 30)).toMatchObject({ independent: 2, projected: true, partialEstimate: true });
+  const stale = await poll(121, 31);
+  expect(stale.independent).toBeUndefined();
+  expect(stale.lastEstimate).toEqual({ at: start + 120000, total: 30, used: 2, partial: true });
+  expect((await poll(170, 31)).lastEstimate).toEqual(stale.lastEstimate);
+  publish(2, 31, 15);
+  expect(await poll(171, 31)).toMatchObject({ independent: 3, lastEstimate: { used: 3, at: start + 171000 } });
+  expect(JSON.stringify(b.packets)).not.toContain("lastEstimate");
+  b.peer.setReports(false);
+  await b.peer.sync();
+  expect(b.window().members.find(m => m.member === "bob")?.lastEstimate).toBeUndefined();
+});

@@ -494,9 +494,11 @@ function previousEstimates(w: QuotaWindow, prior: ReturnType<typeof datedSplit>)
   };
 }
 
-function lastPeer({ w, now, hub }: Props, m: Member) {
+function lastEstimate({ w, now, hub }: Props, m: Member) {
   const last = m.lastEstimate;
-  if (last && w.shared && hub && hub.reportsEnabled !== false && m.member !== hub.member &&
+  if (m.member === hub?.member && (w.remoteUsage || !last?.used ||
+      (hub.hermesQuota?.subscription === w.subscription && hub.hermesQuota.pool === w.policy.pool))) return;
+  if (last && w.shared && hub && hub.reportsEnabled !== false &&
       w.deviceShare === 100 && w.policy.automatic !== false && !w.budget && !w.inactive && !w.calibrating &&
       w.source !== "budget" && w.split !== "incompatible" && w.end && now < w.end &&
       last.at >= w.start && last.at <= now && last.at > (w.savedSplit?.at ?? 0) &&
@@ -516,7 +518,7 @@ function selectReading(props: Props) {
   if (
     !prior ||
     !hub ||
-    w.members.some((m) => lastPeer(props, m)) ||
+    w.members.some((m) => lastEstimate(props, m)) ||
     d.scale < 1 ||
     (hasPrice && !hub.error) ||
     (d.me != null && d.others != null && w.localEstimate != null)
@@ -577,12 +579,16 @@ export function panelUsage(props: Props) {
   const { local, hermes } = planComponents(d.me, d.apps, d.hermesEstimate);
   const self = w.members.find((m) => m.member === hub?.member);
   const selfHint = !saved && self && local == null ? memberHint(props, self, null) : undefined;
-  const previousMe = local == null ? history?.me : undefined;
+  const lastMe = !saved && local == null && self ? lastEstimate(props, self) : undefined;
+  const previousMe = local == null ? lastMe?.used ?? history?.me : undefined;
+  const previousAt = lastMe?.at ?? history?.at;
   const previousHermes = hermes == null && d.partialHermes == null ? history?.hermes : undefined;
   const peers: NonNullable<CompactWindow["peers"]> = [];
   function addPeer(p: Member & Person & { newActivity?: boolean }, reported: boolean) {
-    const last = !saved && p.used == null ? lastPeer(props, p) : undefined;
+    const last = !saved && p.used == null ? lastEstimate(props, p) : undefined;
     const previousUsed = p.used == null ? last?.used ?? history?.peer(p.member) : undefined;
+    // A newer self estimate must not redate a peer from an older split.
+    const peerAt = last?.at ?? (lastMe && previousUsed != null ? history?.at : undefined);
     const hint = saved ? undefined : memberHint(props, p, p.used);
     peers.push({
       name: p.name,
@@ -592,7 +598,7 @@ export function panelUsage(props: Props) {
       ...(reported && { reported: true }),
       ...(!saved && p.partialEstimate && p.used != null && { partialEstimate: true }),
       ...(previousUsed != null && { previousUsed }),
-      ...(last && { previousAt: last.at }),
+      ...(peerAt != null && { previousAt: peerAt }),
       ...(last?.partial && { previousPartial: true }),
       ...(hint && { hint }),
       ...(p.newActivity && { newActivity: true }),
@@ -626,9 +632,9 @@ export function panelUsage(props: Props) {
     ...(selfHint && { selfHint }),
     ...(!saved && d.scale === 1 && ownPartial(d) && { ownPartialEstimate: true }),
     ...(peers.length && { peers }),
-    ...(history && (previousMe != null || previousHermes != null || peers.some((p) => p.previousUsed != null && p.previousAt == null)) && {
+    ...(previousAt != null && (previousMe != null || previousHermes != null || peers.some((p) => p.previousUsed != null && p.previousAt == null)) && {
       previous: {
-        at: history.at,
+        at: previousAt,
         ...(previousMe != null && { me: previousMe }),
         ...(previousHermes != null && { hermes: previousHermes }),
       },

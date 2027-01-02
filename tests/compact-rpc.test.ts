@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 const meta = { provider: "codex", host: "private-host", account: "private-account" };
-function fixture() {
+function fixture(model = "gpt-6.3-astra") {
   // The collector's boot timer must not run during a read-only RPC.
   vi.useFakeTimers();
   const usageLimits = vi.fn(async () => ({}));
@@ -51,7 +51,7 @@ function fixture() {
     threadId: "private-thread",
     session: "private-session",
     title: "private-title",
-    model: "gpt-6.3-astra",
+    model,
     tokens: 100000,
     input: 100000,
     cacheRead: 0,
@@ -1469,4 +1469,53 @@ it.each([true, false])("preserves the estimate flag without adding it to the mem
     expect(text).toMatch(/guest ≈?5%/);
   }
   expect(compute).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])("dates the last self estimate independently of an older split (%s)", async (older) => {
+  const { bb, harness, ledger, read, now } = fixture("unknown");
+  ledger.configure(subKey(meta), { ...DEFAULT_POLICY, pool: "team" });
+  const w = ledger.windows(now)[0];
+  ledger.set("connection", {
+    member: "guest", device: "work", url: "https://example.org", lastSync: now, reportsEnabled: true, error: null,
+  });
+  const at = now - 300000;
+  const before = now - 900000;
+  const seat = { tokens: 100000, used: null, models: [] };
+  ledger.set("hubwin:" + windowKey("team", w.label, w.end!), {
+    pool: "team", window: w.label, end: w.end, cap: 30, deviceShare: 100, allowance: 30, version: 1,
+    split: "waiting", members: [
+      { ...seat, member: "guest", cap: 30, lastSeen: now, lastEstimate: { at, total: 60, used: 7, partial: true } },
+      { ...seat, member: "publisher", cap: 70, lastSeen: before },
+    ],
+    ...(older && { savedSplit: { at: before, total: 50, shares: [3, 19] } }),
+  });
+  await plugin(bb);
+  const rail = (await read()).windows.find((row) => row.id === w.id)!;
+  expect(rail).toMatchObject({ total: 78, me: null, previous: { at, me: 7 }, blocked: false });
+  expect(rail.savedAt).toBeUndefined();
+  expect(rail.peers?.[0].used).toBeNull();
+  if (older) expect(rail.peers?.[0]).toMatchObject({ previousAt: before, previousUsed: 19 });
+  else expect(rail.peers?.[0].previousUsed).toBeUndefined();
+  const compact = renderToStaticMarkup(createElement(UsageGrid, { windows: [rail], now, onSelect: () => {} }));
+  expect(compact).toContain("5m ago");
+  if (older) expect(compact).toContain("15m ago");
+  const data = await harness.callRpc("dashboard") as Dashboard;
+  const card = renderToStaticMarkup(createElement(DashboardView, {
+    data, detailId: w.id, openSettings: () => {}, openThread: () => {}, act: async () => {},
+  }));
+  for (const html of [compact, card]) {
+    expect(html).toContain("Saved · " + dateTime(at));
+    expect(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toMatch(/Me ≈?7%/);
+    expect(html).not.toContain("Pending");
+  }
+  const window = data.windows.find(row => row.id === w.id)!;
+  const view = (overrides: Partial<typeof window>) => pricing.panelUsage({ w: { ...window, ...overrides }, hub: data.hub, now }).reading;
+  const fresh = view({ members: window.members.map(m => m.member === "guest" ? { ...m, independent: 9 } : m) });
+  expect(fresh.me).toBe(9);
+  expect(fresh.previous?.me).toBeUndefined();
+  if (!older) {
+    expect(view({ start: at + 1 }).previous).toBeUndefined();
+    expect(view({ total: 55 }).previous).toBeUndefined();
+    expect(view({ split: "incompatible" }).previous).toBeUndefined();
+  }
 });

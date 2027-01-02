@@ -132,6 +132,12 @@ function syncLabel(w: CompactWindow, now: number) {
   return readingStatus(w, now, w.shared && w.me == null);
 }
 export const savedTitle = (at: number) => "Saved · " + dateTime(at);
+function savedAge(at: number, now: number) {
+  const minutes = Math.floor((now - at) / 60000);
+  if (minutes < 1) return "<1m ago";
+  if (minutes < 60) return minutes + "m ago";
+  return minutes < 1440 ? Math.floor(minutes / 60) + "h ago" : Math.floor(minutes / 1440) + "d ago";
+}
 export function SavedMark({ at, value }: { at: number; value?: string }) {
   const label = value ? savedTitle(at) + " · " + value : savedTitle(at);
   return (
@@ -544,6 +550,9 @@ export function UsageGrid({ windows, now, onSelect }: GridProps) {
                       .filter((p) => !p.reported && p.used == null && !p.newActivity)
                       .map((p) => ({ color: p.color, name: p.name, value: waiting(p.cap), savedAt: undefined, hint: p.hint }))
                   : [];
+              const firstAt = legend[0]?.savedAt;
+              const commonAt = savedAt ?? (firstAt && legend.every(p => p.savedAt === firstAt || p.color === "aq-unknown")
+                ? firstAt : undefined);
               const preview = shared && !stale && !savedAt ? w.partialHermes : undefined;
               const shares = legend.map((p) =>
                 p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
@@ -610,9 +619,11 @@ export function UsageGrid({ windows, now, onSelect }: GridProps) {
                             {/* Keep the estimate marker in accessible labels and hover text. */}
                             {(!savedAt || !normalized) && value.replace(/^≈/, "")}
                             {savedAt && <SavedMark at={savedAt} value={normalized ? value : undefined} />}
+                            {savedAt && !normalized && !commonAt && <span> {savedAge(savedAt, now)}</span>}
                           </strong>
                         </span>
                       ))}
+                      {commonAt && <small title={savedTitle(commonAt)}>{savedAge(commonAt, now)}</small>}
                       {preview != null && (
                         <span className="qs-no-estimate" title={previewHint}>
                           <ColorDot color="aq-source-2" />

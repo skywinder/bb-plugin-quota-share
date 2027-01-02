@@ -306,9 +306,9 @@ function uploadView(ledger: Ledger, w: LocalWindow) {
 
 // Independent estimates can arrive without any complete saved split. Date
 // each one by its own Hub receipt, never by a later local refresh.
-function rememberPeers(
+function rememberEstimates(
   next: SharedWindow, previous: SharedWindow | undefined, w: LocalWindow,
-  member: string, publisher: string | undefined, accepted: boolean,
+  member: string, publisher: string | undefined, accepted: boolean, linked: boolean,
 ) {
   const now = Date.now();
   const { total, asOf } = w;
@@ -321,14 +321,16 @@ function rememberPeers(
     next.members.some((m) => m.member === member && fresh(m.lastSeen)) &&
     next.members.reduce((n, m) => n + (m.independent ?? 0), 0) <= total + 1e-9;
   for (const m of next.members) {
-    if (m.member === member) continue;
+    // A linked seat includes Hermes. Only a split with app components
+    // can provide the local portion of that seat.
+    if (m.member === member && (linked || next.remoteUsage)) continue;
     const prior = previous?.members.find((p) => p.member === m.member)?.lastEstimate;
     if (prior && prior.at >= w.start && prior.at <= now && (total == null || total >= prior.total) &&
         (prior.used > 0 || !m.tokens)) m.lastEstimate = prior;
     const used = m.independent;
     if (!canSave || total == null || used == null || m.assumedAstra || m.overMeter ||
         m.lastSeen == null || !fresh(m.lastSeen) || m.lastSeen < (m.lastEstimate?.at ?? 0) ||
-        (used === 0 ? m.tokens > 0 || m.partialEstimate || m.projected : !m.tokens || used > total) ||
+        (used === 0 ? m.member === member || m.tokens > 0 || m.partialEstimate || m.projected : !m.tokens || used > total) ||
         (m.projected && (!anchor?.independent || anchor.projected || !fresh(anchor.lastSeen)))) continue;
     m.lastEstimate = { at: m.lastSeen, total, used, ...(m.partialEstimate && { partial: true }) };
   }
@@ -1701,8 +1703,8 @@ export class Peer {
             const accepted = !rejected.has(key) && !!result.receipt?.accepted &&
               !!reportsSent?.some((r) => windowKey(r.pool, r.window, r.end) === key);
             if (w.deviceShare === 100 && sw.deviceShare === 100 && !w.budget && w.policy.automatic !== false)
-              rememberPeers(next, sameSeats ? previous : undefined, w, c.member,
-                result.roster?.find((r) => r.pool === sw.pool)?.publisher, accepted);
+              rememberEstimates(next, sameSeats ? previous : undefined, w, c.member,
+                result.roster?.find((r) => r.pool === sw.pool)?.publisher, accepted, linked);
             // A meter can tick on one device before the other. Only the
             // panels see this fallback, with the time of the matched poll.
             if (next.activity) {

@@ -713,6 +713,7 @@ it("keeps both caps with reported but unpriced seats", () => {
     const saved = render([{ ...row, previous: { at: now - 1000, me: 4 },
       peers: [{ ...row.peers[0], previousUsed: 2 }] }]);
     expect(text(saved)).toContain("Me 4% P1 2%");
+    expect(text(saved).match(/1m ago/g)).toHaveLength(1);
     expect(saved).toContain("Saved ·");
   }
 });
