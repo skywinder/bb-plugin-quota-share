@@ -383,6 +383,13 @@ export function Styles() {
   content:""; width:12px; height:12px; background:currentColor; border:0; border-radius:50%; transform:none
 }
 .aqs .qs-toggles input[role=switch]:checked {background:var(--qs-accent); justify-content:end}
+@supports not (color:contrast-color(white)) {
+  /* The host can change theme independently of the browser color scheme. */
+  .aqs button.primary,.aqs button.primary:hover:not(:disabled),
+  .aqs input[type=checkbox]:checked,.aqs .qs-toggles input[role=switch]:checked {
+    background:#136657; border-color:#136657; color:white
+  }
+}
 @media (forced-colors:active) {
   .aqs input[type=checkbox],.aqs .qs-toggles input[role=switch] {appearance:auto}
   .aqs input[type=checkbox]::after {display:none}

@@ -1148,3 +1148,54 @@ it("prefers the guest's own weighted Astra subset to the publisher's average cos
   expect(peer.independent).toBeUndefined();
   expect(peer.lastEstimate).toMatchObject({ at: start, used: 0.1, partial: true });
 });
+
+it.each([false, true])("retries a matched pool after a Hub downgrade (review override %s)", async override => {
+  const { computer, hub } = group();
+  const c = computer("bob", "work", 100);
+  c.configure(null);
+  await c.connect();
+  c.ingest("known", 1e6, "gpt-6.3-astra");
+  c.ingest("unpriced", 10, "unknown");
+  if (override) {
+    const w = c.window();
+    c.ledger.configure(w.subscription, {
+      ...w.policy, modelWeights: { "codex-auto-review": { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+    });
+  }
+  c.ingest("review", 15, "codex-auto-review");
+  const match = "a".repeat(64);
+  c.ledger.set("connection", { ...c.peer.connection(), activityV1: true, bindings: { [pool]: match } });
+  hub.db.prepare("INSERT INTO account_matches VALUES (?,?)").run(pool, match);
+  const send = c.request.getMockImplementation()!;
+  c.request.mockRejectedValueOnce(Error("HTTP 400")).mockImplementationOnce(async (...args) => {
+    const { activityV1, ...legacy } = await send(...args);
+    return legacy;
+  });
+  const before = c.request.mock.calls.length;
+  await c.peer.sync();
+  const [first, second] = c.request.mock.calls.slice(before).map(call => call[2] as {
+    reports: unknown[]; records: { match?: string }[];
+  });
+  expect(first).toMatchObject({ reports: [{ activity: { unpriced: override ? 10 : 25 } }] });
+  expect(second).toMatchObject({ reports: [{ points: null }] });
+  expect(second.reports[0]).not.toHaveProperty("activity");
+  expect(second.records).toEqual(first.records);
+  expect(second.records[0].match).toBe(match);
+  expect(c.peer.connection()).toMatchObject({ error: null, activityV1: false });
+});
+
+it("can fall back to counters alone on a legacy unbound Hub", async () => {
+  const c = group().computer("bob", "work", 100);
+  c.configure(null);
+  await c.connect();
+  c.ingest("known", 1e6, "gpt-6.3-astra");
+  c.ingest("unpriced", 10, "unknown");
+  c.ledger.set("connection", { ...c.peer.connection(), activityV1: true });
+  c.request.mockRejectedValueOnce(Error("HTTP 400")).mockRejectedValueOnce(Error("HTTP 400"));
+  const before = c.request.mock.calls.length;
+  await c.peer.sync();
+  const calls = c.request.mock.calls.slice(before).map(call => call[2]);
+  expect(calls).toHaveLength(3);
+  expect(calls[2]).toEqual({ records: expect.any(Array), ack: expect.any(Array) });
+  expect(c.peer.connection()).toMatchObject({ error: null });
+});

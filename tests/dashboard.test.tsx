@@ -189,6 +189,13 @@ describe("usage", () => {
     }
   });
 
+  it("withholds an assumed model price from Last reports on legacy Hubs", () => {
+    const peer = { ...friend, used: null, independent: 7.4, projected: true, assumedAstra: true };
+    const page = render({ hub, windows: [{ ...pooled, members: [member, peer] }] });
+    const reports = plain(page).split("Last reports")[1];
+    expect(reports).not.toContain("7.4%");
+    expect(reports).toContain("friend · quota 15% —");
+  });
   it("distinguishes an unknown member total from a measured zero in Last reports", () => {
     const reports = plain(
       render({

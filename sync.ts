@@ -1460,8 +1460,9 @@ export class Peer {
             const models: NonNullable<Report["activity"]>["models"] = [];
             let unpriced = 0;
             for (const row of dated?.models ?? []) {
-              if (!row.tokens || row.model === "codex-auto-review") continue;
-              const units = weightedUnits(row, w.policy.weights, w.policy.modelWeights);
+              if (!row.tokens) continue;
+              const units = row.model === "codex-auto-review" && !w.policy.modelWeights?.[row.model]
+                ? null : weightedUnits(row, w.policy.weights, w.policy.modelWeights);
               if (units == null || units <= 0) unpriced += row.tokens;
               else models.push({ model: publicLabel(row.model,128), tokens: row.tokens, units });
             }
@@ -1500,23 +1501,24 @@ export class Peer {
       // across restart, queue cleanup, or a policy change during the POST.
       const before = this.receiptGap ? "pending" : this.ledger.get<AdmissionBarrier>("admissionBarrier");
       if (sent.size) this.ledger.set("admissionBarrier", "pending");
-      try {
-        raw = await this.request(c.url, "/v1/sync", packet, token);
-      } catch (e) {
-        // An older Hub rejects unknown fields before accepting any counters.
-        if (
-          !(e instanceof Error && e.message === "HTTP 400" && (packet.reports || packet.empty)) ||
-          this.epoch !== epoch ||
-          packet.records.some((r) => r.match)
-        )
-          throw e;
-        reportsSent = undefined;
-        raw = await this.request(
-          c.url,
-          "/v1/sync",
-          { records: queued.map((r) => JSON.parse(r.body)), ack: packet.ack },
-          token,
-        );
+      // Older Hubs reject unknown fields before accepting any counters.
+      // Remove at most two optional extensions, never the account match.
+      let attempt = packet;
+      for (;;) {
+        try {
+          raw = await this.request(c.url, "/v1/sync", attempt, token);
+          break;
+        } catch (e) {
+          if (!(e instanceof Error && e.message === "HTTP 400") || this.epoch !== epoch) throw e;
+          if (reportsSent?.some(r => r.activity)) {
+            reportsSent = reportsSent.map(({ activity, ...report }) => report);
+            attempt = { ...packet, reports: reportsSent };
+          } else {
+            if (!(attempt.reports || attempt.empty) || packet.records.some(r => r.match)) throw e;
+            reportsSent = undefined;
+            attempt = { records: packet.records, ack: packet.ack };
+          }
+        }
       }
       const result = response.parse(raw);
       if (this.epoch !== epoch) return;

@@ -2,12 +2,12 @@
 // separate rate for each person. A legacy device has only counts per model.
 // Price its *increment* at the matching model's mean; never reprice its past.
 const sum = xs => xs.reduce((a,b) => a+b,0)
-const unnamed = name => ['unknown','auto','default','inherit','codex-auto-review'].includes(name.trim().toLowerCase())
+const unnamed = name => ['unknown','auto','default','inherit'].includes(name.trim().toLowerCase())
 
 export function sampleFor(members, reports, weights, publisher) {
   const source = weights.get(publisher)
   if (!source || reports.length !== members.length || !members.length) return
-  const rates = new Map(source.models.filter(x=>!unnamed(x.model)).map(x=>[x.model,x.units/x.tokens]))
+  const rates = new Map(source.models.filter(x=>!unnamed(x.model) && x.model !== "codex-auto-review").map(x=>[x.model,x.units/x.tokens]))
   const scope = [publisher,source.signature,source.agent?.key ?? null]
   const inputs = []
   let proxy = false
@@ -41,9 +41,19 @@ export function advance(previous, sample) {
   // distinct from observed changes, including across server restarts.
   const old = previous?.scope === scope ? previous : undefined
   if (old && (at < old.last || meter < old.meter)) return
-  // Heartbeats keep the pair fresh without moving the activity baseline.
-  if (old && meter === old.meter) return at > old.last ? {...old,last:at} : old
+  // Direct weights are in TEMP storage. On restart the meter can be
+  // readable before the guest has uploaded its weights again. Do not
+  // replace that seat's direct checkpoint with a legacy proxy.
+  if (!old && previous && sample.proxy) {
+    const prior = JSON.parse(previous.scope).slice(3)
+    const seats = JSON.parse(scope).slice(3)
+    if (seats.some(([member,,device,direct]) => !direct && prior.some(
+      ([id,,source,priced]) => priced && id === member && device === source))) return
+  }
   let gap = old && at-old.last > 30*60_000
+  // The first flat poll after a gap anchors new counters. Otherwise
+  // keep accumulating work until the meter actually moves.
+  if (old && meter === old.meter && !gap) return at > old.last ? {...old,last:at} : old
   const work = inputs.map(({parts,missing},i) => {
     const before = old?.inputs[i]
     if (before && missing !== before.missing) gap = true

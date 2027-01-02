@@ -305,10 +305,11 @@ export function autoEstimate(
   // Positive local work and a still-zero provider meter give no
   // attributable share yet. Never claim a measured zero or stop on it.
   if (cost > 0 && total === 0) return null;
-  // A pooled BB-only client has no bands to justify capping its model cost
-  // at the whole plan reading. Withhold both the price and its contributions.
-  // A calibrated Mac still needs the cost mix to price verified intervals.
-  if (w.provider === "codex" && w.policy.pool && !w.mac && cost / rate > total) return null;
+  // An over-meter model price cannot explain a multi-member split.
+  // A confirmed sole seat still needs its capped local estimate for an
+  // explicit "Pause anyway" policy, including the first poll after restart.
+  const soleSeat = w.shared && w.members.length === 1;
+  if (w.provider === "codex" && w.policy.pool && !soleSeat && !w.mac && cost / rate > total) return null;
   const used = Math.min(total, cost / rate);
   for (const model of Object.keys(byModel)) byModel[model] = cost ? (byModel[model] * used) / cost : 0;
   return {

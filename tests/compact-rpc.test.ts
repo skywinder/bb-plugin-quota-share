@@ -1177,13 +1177,21 @@ it.each([[12, 0], [76, 0], [78, 0], [78, 60000]])("keeps Hermes separate from th
     renderToStaticMarkup(createElement(UsageGrid, { windows: [row], now, onSelect: () => {} })),
   ]) {
     const legend = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(legend).toMatch(/Hermes ≈?1\.25% · separate estimate/);
-    expect(legend.includes("assumed plan rate")).toBe(local === 76);
-    expect(legend.includes("Estimates exceed plan usage")).toBe(local + 1.5 + 1.25 > 78);
+    if (html.includes('class="aq-grid"')) {
+      expect(legend).toContain("Hermes 1.25%");
+      expect(legend).not.toMatch(/separate estimate|as of|assumed plan rate|Estimates exceed/);
+      expect(html).toContain("separate estimate outside the bar");
+      expect(html.includes("Saved · " + dateTime(now - lag))).toBe(!!lag);
+      expect(legend.includes("!")).toBe(local + 1.5 + 1.25 > 78);
+    } else {
+      expect(legend).toContain("Hermes ≈1.25% · separate estimate");
+      expect(legend.includes("separate estimate · as of")).toBe(!!lag);
+    }
+    expect(html.includes("assumed plan rate")).toBe(local === 76);
+    expect(html.includes("Estimates exceed plan usage")).toBe(local + 1.5 + 1.25 > 78);
     expect(legend).not.toContain("(partial)");
     expect(legend).toMatch(/Me ≈?\d/);
     expect(legend).toMatch(/guest ≈?\d/);
-    expect(legend.includes("separate estimate · as of")).toBe(!!lag);
     const segments = [...html.matchAll(/<i class="aq-(me|p\d+|source-2)" title="[^"]+" style="width:([\d.]+)%/g)];
     expect(segments).toHaveLength(2);
     expect(Number(segments[0][2])).toBeCloseTo(row.me!);

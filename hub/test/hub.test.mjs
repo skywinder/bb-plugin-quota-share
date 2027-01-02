@@ -1236,7 +1236,8 @@ test('activity follows only new work between equal meter readings, survives rest
 })
 
 test('activity uses direct compatible weights before proxy, rejecting malformed and stale evidence', t => {
-  const {hub,desktop,mac} = setup(t,{HUB_ADMIN:'me/desktop'})
+  const state = setup(t,{HUB_ADMIN:'me/desktop'})
+  const {hub,desktop,mac} = state
   hub.plan('codex',{me:{cap:70,devices:{desktop:100}},friend:{cap:30,devices:{mac:100}}})
   const upload = (units, signature='b'.repeat(16)) => ({
     records:[record(null,100)],reports:[{...week,points:null,tokens:100,scale:'a'.repeat(16),meter:16,at:start,partial:true,
@@ -1251,4 +1252,27 @@ test('activity uses direct compatible weights before proxy, rejecting malformed 
   const off=upload(3)
   delete off.reports[0].activity
   assert.equal(find(hub.sync(desktop,off)).activity,undefined)
+  hub.sync(desktop,upload(3))
+  state.restart()
+  const checkpoint = () => state.hub.db.prepare('SELECT state FROM meter_steps').get().state
+  const before = checkpoint()
+  assert.equal(find(state.hub.sync(desktop,upload(3))).activity,undefined)
+  assert.equal(checkpoint(),before)
+  const legacy = upload(1)
+  delete legacy.reports[0].activity
+  assert.equal(find(state.hub.sync(mac,legacy)).activity,undefined)
+  assert.equal(checkpoint(),before)
+  assert.deepEqual(find(state.hub.sync(mac,upload(1))).members.map(m=>m.independent),[4,12])
+})
+
+test('a flat poll after a long absence anchors new counters before the next increase', async () => {
+  const {advance} = await import('../calibration.mjs')
+  const sample = (minutes,meter,a,b) => ({
+    scope:'same',at:start+minutes*60000,meter,
+    inputs:[a,b].map(n=>({parts:[['m',n,1]],missing:0})),
+  })
+  const previous = advance(undefined,sample(0,20,1,1))
+  const flat = advance(previous,sample(31,20,9,1))
+  const next = advance(flat,sample(32,22,9,3))
+  assert.deepEqual(next.shares,[10,12])
 })

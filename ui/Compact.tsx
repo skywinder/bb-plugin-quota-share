@@ -427,12 +427,12 @@ export function UsageBar({
 
 const waiting = (cap?: number) => (cap == null ? "Waiting" : "Waiting · cap " + percent(cap));
 
-export function HermesPreview({ value, at, byPlan, conflict, compact }: {
-  value: number; at?: number; byPlan?: boolean; conflict?: boolean; compact?: boolean;
+export function HermesPreview({ value, at, byPlan, conflict }: {
+  value: number; at?: number; byPlan?: boolean; conflict?: boolean;
 }) {
   return (
     <span className="aq-stamp" title="Excluded from the bar and quota controls.">
-      Hermes <strong>{portionPercent(value, !compact)}</strong> · separate estimate
+      Hermes <strong>{portionPercent(value, true)}</strong> · separate estimate
       {at != null && <> · as of {clock(at)} <SavedMark at={at} /></>}
       {byPlan && " · assumed plan rate"}
       {conflict && <strong className="warn"> · Estimates exceed plan usage</strong>}
@@ -549,11 +549,14 @@ export function UsageGrid({ windows, now, onSelect }: GridProps) {
                 p.name + (p.savedAt ? " · " + savedTitle(p.savedAt) + " · " : " ") + p.value,
               );
               const previewAt = shared ? w.partialHermesAt : undefined;
-              if (preview != null)
-                shares.push("Hermes " + portionPercent(preview, true) + " · separate estimate" +
-                  (previewAt == null ? "" : " · " + savedTitle(previewAt)) +
-                  (shared && w.hermesByPlan ? " · assumed plan rate" : "") +
-                  (shared && w.hermesConflict ? " · Estimates exceed plan usage" : ""));
+              const previewHint = preview == null ? undefined : [
+                "Hermes " + portionPercent(preview, true),
+                "separate estimate outside the bar",
+                previewAt != null && savedTitle(previewAt),
+                w.hermesByPlan && "assumed plan rate",
+                w.hermesConflict && "Estimates exceed plan usage",
+              ].filter(Boolean).join(" · ");
+              if (previewHint) shares.push(previewHint);
               return (
                 <button
                   type="button"
@@ -594,7 +597,7 @@ export function UsageGrid({ windows, now, onSelect }: GridProps) {
                   <span className="aq-time" title={reset || undefined}>
                     {w.approximateStart || isLocalMonth(w) ? "—" : remaining(w.end, now)}
                   </span>
-                  {legend.length > 0 && (
+                  {(legend.length > 0 || preview != null) && (
                     <span className="aq-people">
                       {legend.map(({ color, name, value, savedAt, hint }, i) => (
                         <span key={i} className={value.startsWith("—") ? "qs-no-estimate" : undefined}
@@ -610,13 +613,19 @@ export function UsageGrid({ windows, now, onSelect }: GridProps) {
                           </strong>
                         </span>
                       ))}
+                      {preview != null && (
+                        <span className="qs-no-estimate" title={previewHint}>
+                          <ColorDot color="aq-source-2" />
+                          Hermes
+                          <strong>{portionPercent(preview, false)}{previewAt != null && <SavedMark at={previewAt} />}</strong>
+                          {w.hermesConflict && <b className="warn" aria-hidden="true">!</b>}
+                        </span>
+                      )}
                       {shared && plan && !separateHermes(w.me, w.apps) && (
                         <AppList apps={w.apps} me={w.me} compact />
                       )}
                     </span>
                   )}
-                  {shared && preview != null && <HermesPreview compact value={preview} at={previewAt}
-                    byPlan={w.hermesByPlan} conflict={w.hermesConflict} />}
                 </button>
               );
             })}

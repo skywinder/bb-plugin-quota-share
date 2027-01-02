@@ -197,7 +197,7 @@ function Details({
                 </small>
               ) : (
                 <span>
-                  {m.independent != null && (
+                  {m.independent != null && !m.assumedAstra && (
                     <small>
                       Estimate {percent(m.independent * d.scale, true)} ·
                     </small>
@@ -205,7 +205,7 @@ function Details({
                   {m.previousShare != null && (
                     <small>Previous share {percent(m.previousShare, true)} · </small>
                   )}
-                  {m.used === null && m.independent == null && m.previousShare == null && (
+                  {m.used === null && (m.independent == null || m.assumedAstra) && m.previousShare == null && (
                     <small title={memberHint({ w, now: data.now, hub: data.hub }, m, null)}>— · </small>
                   )}
                   {m.used !== null && (

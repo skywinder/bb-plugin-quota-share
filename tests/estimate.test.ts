@@ -405,3 +405,15 @@ it("ignores a single ahead tick only for completed-band partial estimates", () =
   costs.set(5, 2);
   expect(bandShare(w, "Pro", costs, gaps)).toBeUndefined();
 });
+
+it("retains an explicit single-seat hold after restart when the model estimate exceeds the meter", () => {
+  const { l, observe } = setup();
+  const w = observe(1, 60, 4e6);
+  const pooled = {
+    ...w, shared: true, cap: 50, allowance: 50, deviceShare: 100,
+    members: [{ member: "owner", cap: 50, used: null, tokens: w.tokens, models: [], lastSeen: w.asOf }],
+    policy: { ...w.policy, enabled: true, pool: "solo", autoPause: "always" as const },
+  };
+  expect(withInsights(new Ledger(l.db), pooled)).toMatchObject({ blocked: true, used: 60 });
+  expect(withInsights(l, { ...pooled, policy: { ...pooled.policy, autoPause: "observed" } }).blocked).toBe(false);
+});
